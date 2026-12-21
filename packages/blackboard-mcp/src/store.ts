@@ -1,13 +1,29 @@
-import { mkdirSync, writeFileSync, readFileSync, existsSync, readdirSync, renameSync } from "fs";
+import {
+  mkdirSync,
+  writeFileSync,
+  readFileSync,
+  existsSync,
+  readdirSync,
+  renameSync,
+  statSync,
+  unlinkSync,
+} from "fs";
+import { randomUUID } from "crypto";
 import { join } from "path";
 import type { Blackboard } from "./types.js";
 
 const PROJECT_DIR = process.env.CLAUDE_PROJECT_DIR || process.cwd();
 export const STORE_ROOT = join(PROJECT_DIR, ".blackboard");
 export const blackboards = new Map<string, Blackboard>();
+const loadedMtimeMs = new Map<string, number>();
 
 let entryCounter = 0;
 let signalCounter = 0;
+
+function sleepSync(ms: number): void {
+  const sab = new SharedArrayBuffer(4);
+  Atomics.wait(new Int32Array(sab), 0, 0, ms);
+}
 
 export function genEntryId(): string {
   return `e${++entryCounter}`;
@@ -23,21 +39,7 @@ export function stateDir(bbId: string): string {
   return d;
 }
 
-export function saveState(bb: Blackboard): void {
-  const d = stateDir(bb.id);
-  bb.updated_at = new Date().toISOString();
-  const tmp = join(d, "state.tmp");
-  const target = join(d, "state.json");
-  writeFileSync(tmp, JSON.stringify(bb, null, 2), "utf-8");
-  renameSync(tmp, target);
-}
-
-export function loadState(bbId: string): Blackboard | null {
-  if (blackboards.has(bbId)) return blackboards.get(bbId)!;
-  const f = join(stateDir(bbId), "state.json");
-  if (!existsSync(f)) return null;
-  const bb: Blackboard = JSON.parse(readFileSync(f, "utf-8"));
-  blackboards.set(bbId, bb);
+function syncCounters(bb: Blackboard): void {
   for (const e of bb.entries) {
     const n = parseInt(e.id.slice(1));
     if (n > entryCounter) entryCounter = n;
@@ -46,6 +48,52 @@ export function loadState(bbId: string): Blackboard | null {
     const n = parseInt(s.id.slice(1));
     if (n > signalCounter) signalCounter = n;
   }
+}
+
+export function saveState(bb: Blackboard): void {
+  const d = stateDir(bb.id);
+  bb.updated_at = new Date().toISOString();
+  // Use a unique per-write temp file to prevent collisions across concurrent processes.
+  const tmp = join(d, `state.${process.pid}.${randomUUID()}.tmp`);
+  const target = join(d, "state.json");
+  writeFileSync(tmp, JSON.stringify(bb, null, 2), "utf-8");
+
+  const maxAttempts = 8;
+  for (let attempt = 1; attempt <= maxAttempts; attempt++) {
+    try {
+      renameSync(tmp, target);
+      try {
+        loadedMtimeMs.set(bb.id, statSync(target).mtimeMs);
+      } catch { /* ignore */ }
+      return;
+    } catch (err: unknown) {
+      const code = (err as NodeJS.ErrnoException)?.code;
+      if ((code === "EPERM" || code === "EACCES") && attempt < maxAttempts) {
+        sleepSync(attempt * 5);
+        continue;
+      }
+      try {
+        unlinkSync(tmp);
+      } catch { /* ignore */ }
+      throw err;
+    }
+  }
+}
+
+export function loadState(bbId: string): Blackboard | null {
+  const f = join(stateDir(bbId), "state.json");
+  if (!existsSync(f)) return null;
+
+  // Reload from disk when another process updated state.json since our last load.
+  const mtimeMs = statSync(f).mtimeMs;
+  if (blackboards.has(bbId) && loadedMtimeMs.get(bbId) === mtimeMs) {
+    return blackboards.get(bbId)!;
+  }
+
+  const bb: Blackboard = JSON.parse(readFileSync(f, "utf-8"));
+  blackboards.set(bbId, bb);
+  loadedMtimeMs.set(bbId, mtimeMs);
+  syncCounters(bb);
   return bb;
 }
 
