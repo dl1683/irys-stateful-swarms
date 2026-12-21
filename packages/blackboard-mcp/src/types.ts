@@ -4,6 +4,34 @@ export interface EntrySource {
   evidence: string;
 }
 
+export type WitnessKind = "source" | "file" | "url";
+export type WitnessState = "holds" | "broken" | "unreachable" | "unchecked";
+
+export interface Witness {
+  kind: WitnessKind;
+  /** source: document id; file: path relative to the project; url: http(s) URL */
+  target: string;
+  /** Text that must still be present (whitespace- and case-insensitive). If absent, the fingerprint is compared instead. */
+  expect?: string;
+  /** sha256 of the normalized target content when the witness was attached (used when expect is absent) */
+  fingerprint?: string;
+  state: WitnessState;
+  attached_at: string;
+  last_checked_at?: string;
+  checks: number;
+  /** Human-readable note from the last check, e.g. why it broke */
+  detail?: string;
+}
+
+export interface EntryRisk {
+  /** The stale, superseded or retracted entries this one rested on */
+  lost: string[];
+  reason: string;
+  at: string;
+  /** True when the path to a lost fact runs through an inferred (not stated) link */
+  probable?: boolean;
+}
+
 export interface Entry {
   id: string;
   type: "observation" | "analysis" | "calculation" | "strategy" | "gap";
@@ -11,7 +39,7 @@ export interface Entry {
   content: string;
   source: EntrySource | null;
   confidence: number;
-  status: "active" | "disputed" | "superseded" | "retracted";
+  status: "active" | "disputed" | "superseded" | "retracted" | "stale" | "at_risk";
   tags: string[];
   created_by: string;
   iteration: number;
@@ -20,11 +48,21 @@ export interface Entry {
   contradicts_entries: string[];
   supersedes_entries: string[];
   addresses_signals: string[];
+  /** Live Witness: when this entry was recorded */
+  observed_at?: string;
+  /** Live Witness: entries this one rests on (stated by the agent) */
+  derived_from?: string[];
+  /** Live Witness: entries this one probably rests on (inferred from mentions and shared anchors) */
+  inferred_from?: string[];
+  witness?: Witness;
+  risk?: EntryRisk;
+  /** Status before Live Witness marked it at_risk, restored by bb_reaffirm */
+  prior_status?: Entry["status"];
 }
 
 export interface Signal {
   id: string;
-  type: "question" | "convergence_gap" | "contradiction_resolution" | "source_gap";
+  type: "question" | "convergence_gap" | "contradiction_resolution" | "source_gap" | "reverification";
   content: string;
   origin_entry: string;
   priority: "low" | "medium" | "high" | "critical";
@@ -40,6 +78,8 @@ export interface Document {
   sections: string[];
   sections_read: string[];
   read_status: "unread" | "partially_read" | "fully_read";
+  /** Live Witness: earlier versions of this document, newest last */
+  versions?: Array<{ sha256: string; replaced_at: string; length: number }>;
 }
 
 export interface Blackboard {

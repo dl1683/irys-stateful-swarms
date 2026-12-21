@@ -1,5 +1,6 @@
 import type { Blackboard, Entry, Signal, EntrySource, BbSummary } from "./types.js";
 import { genEntryId, genSignalId } from "./store.js";
+import { inferPremises, autoSourceWitness, ripple, type RippleResult, type WitnessSpec } from "./witness.js";
 
 export function bbSummary(bb: Blackboard): BbSummary {
   const active = bb.entries.filter(e => e.status === "active");
@@ -18,10 +19,21 @@ export function bbSummary(bb: Blackboard): BbSummary {
   };
 }
 
-export function addEntriesToBb(bb: Blackboard, rawEntries: unknown[], workerId: string): { newEntries: Entry[]; newSignals: Signal[] } {
+export interface AddEntriesResult {
+  newEntries: Entry[];
+  newSignals: Signal[];
+  /** Live Witness: agent-specified file/url witnesses still to be attached (they need I/O) */
+  witnessSpecs: Array<{ entry: Entry; spec: WitnessSpec }>;
+  ripples: RippleResult[];
+}
+
+export function addEntriesToBb(bb: Blackboard, rawEntries: unknown[], workerId: string): AddEntriesResult {
   const validTypes = new Set(["observation", "analysis", "calculation", "strategy", "gap"]);
   const newEntries: Entry[] = [];
   const newSignals: Signal[] = [];
+  const witnessSpecs: Array<{ entry: Entry; spec: WitnessSpec }> = [];
+  const ripples: RippleResult[] = [];
+  const knownIds = new Set(bb.entries.map(e => e.id));
 
   for (const raw of rawEntries) {
     if (typeof raw !== "object" || raw === null) continue;
@@ -64,10 +76,46 @@ export function addEntriesToBb(bb: Blackboard, rawEntries: unknown[], workerId: 
       contradicts_entries: strList(ed.contradicts_entries),
       supersedes_entries: strList(ed.supersedes_entries),
       addresses_signals: strList(ed.addresses_signals),
+      observed_at: new Date().toISOString(),
     };
+    const derived = strList(ed.derived_from).filter(id => knownIds.has(id));
+    if (derived.length) entry.derived_from = derived;
 
     bb.entries.push(entry);
     newEntries.push(entry);
+    knownIds.add(entry.id);
+
+    // Live Witness: lineage the agent didn't write, and a witness for quoted evidence.
+    const inferred = inferPremises(bb, entry);
+    if (inferred.length) entry.inferred_from = inferred;
+    autoSourceWitness(bb, entry);
+    if (ed.witness && typeof ed.witness === "object") {
+      const w = ed.witness as Record<string, unknown>;
+      const kind = String(w.kind || "");
+      if (kind === "source" || kind === "file" || kind === "url") {
+        witnessSpecs.push({
+          entry,
+          spec: { kind, target: typeof w.target === "string" ? w.target : undefined, expect: typeof w.expect === "string" ? w.expect : undefined },
+        });
+      }
+    }
+
+    // Built on something that has already stopped holding? Then it starts at risk.
+    const lost = new Set<string>();
+    let probable = true;
+    for (const [ids, inf] of [[entry.derived_from ?? [], false], [entry.inferred_from ?? [], true]] as const) {
+      for (const pid of ids) {
+        const p = bb.entries.find(e => e.id === pid);
+        if (!p) continue;
+        if (p.status === "stale" || p.status === "superseded" || p.status === "retracted") { lost.add(p.id); probable &&= inf; }
+        else if (p.status === "at_risk" && p.risk) { p.risk.lost.forEach(x => lost.add(x)); probable &&= inf || !!p.risk.probable; }
+      }
+    }
+    if (lost.size) {
+      entry.prior_status = "active";
+      entry.status = "at_risk";
+      entry.risk = { lost: [...lost], reason: "built on a fact that no longer holds", at: entry.observed_at!, probable };
+    }
 
     for (const q of entry.opens_questions) {
       if (!q.trim()) continue;
@@ -108,7 +156,16 @@ export function addEntriesToBb(bb: Blackboard, rawEntries: unknown[], workerId: 
 
     for (const sId of entry.supersedes_entries) {
       const target = bb.entries.find(e => e.id === sId);
-      if (target) target.status = "superseded";
+      if (!target || target.status === "superseded") continue;
+      const wasStale = target.status === "stale";
+      target.status = "superseded";
+      delete target.prior_status;
+      delete target.risk;
+      // Live Witness: whatever was built on the old version has to be re-checked against the new one.
+      if (!wasStale) {
+        const r = ripple(bb, sId, `superseded by ${entry.id}`, new Set([entry.id]));
+        if (r.at_risk.length) ripples.push(r);
+      }
     }
 
     for (const sId of entry.supports_entries) {
@@ -119,7 +176,7 @@ export function addEntriesToBb(bb: Blackboard, rawEntries: unknown[], workerId: 
     }
   }
 
-  return { newEntries, newSignals };
+  return { newEntries, newSignals, witnessSpecs, ripples };
 }
 
 export function entryDict(e: Entry): Record<string, unknown> {
@@ -135,6 +192,14 @@ export function entryDict(e: Entry): Record<string, unknown> {
   if (e.contradicts_entries.length) d.contradicts_entries = e.contradicts_entries;
   if (e.supersedes_entries.length) d.supersedes_entries = e.supersedes_entries;
   if (e.addresses_signals.length) d.addresses_signals = e.addresses_signals;
+  if (e.observed_at) d.observed_at = e.observed_at;
+  if (e.derived_from?.length) d.derived_from = e.derived_from;
+  if (e.inferred_from?.length) d.inferred_from = e.inferred_from;
+  if (e.witness) {
+    const w = e.witness;
+    d.witness = { kind: w.kind, target: w.target, ...(w.expect ? { expect: w.expect } : {}), state: w.state, checks: w.checks, ...(w.last_checked_at ? { last_checked_at: w.last_checked_at } : {}), ...(w.detail ? { detail: w.detail } : {}) };
+  }
+  if (e.risk) d.risk = e.risk;
   return d;
 }
 

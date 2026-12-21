@@ -18,6 +18,8 @@ import {
 } from "./render/fmt.js";
 import { renderMermaidDiagram } from "./render/mermaid.js";
 import { renderBlackboardExportHtml } from "./render/html.js";
+import { verify, impact, reaffirm, makeWitness, sha256, type WitnessSpec } from "./witness.js";
+import { renderVerify, renderImpact, renderReaffirm, renderWitnessAttach, liveWitnessNotes } from "./render/witness_fmt.js";
 
 // ── Output Mode ───────────────────────────────────────────────────────
 
@@ -70,7 +72,14 @@ Entry types: observation (source-grounded fact), analysis (interpretation), calc
 
 Every entry SHOULD include a short label (3-6 words) — this is what appears on graph nodes and cross-reference buttons in the visualization. Good labels: "Revenue growth decelerating", "Auth middleware race condition", "Missing test coverage for edge cases". Bad labels: "e4", "finding 1", "observation".
 
-The blackboard automatically tracks contradictions, creates signals from open questions, and computes convergence. Your answer should be assembled from blackboard state — this ensures provenance and surfaces contradictions.`;
+The blackboard automatically tracks contradictions, creates signals from open questions, and computes convergence. Your answer should be assembled from blackboard state — this ensures provenance and surfaces contradictions.
+
+Live Witness — memory that notices when the world changes:
+- Any entry whose source.evidence quotes a registered document verbatim gets a witness automatically.
+- For facts about files or web pages, pass witness: {kind: "file"|"url", target, expect} on the entry (expect = short text that must still be there). Witness facts you will rely on later, especially values that can change: config, prices, versions, statutes, status.
+- Use derived_from on analyses to name the entries they rest on. Lineage is also inferred from entry IDs mentioned in the text and from shared numbers, sections and identifiers.
+- bb_synthesis re-checks only the witnesses the answer rests on. A fact whose witness breaks becomes stale, everything resting on it becomes at_risk, and a reverification signal opens. Re-check those with your own tools, then record the new value with supersedes_entries, or call bb_reaffirm.
+- bb_impact shows what would break if an entry were false. bb_verify checks witnesses on demand.`;
 
 const server = new McpServer({
   name: "blackboard",
@@ -152,7 +161,6 @@ server.tool(
     const bb = loadState(blackboard_id);
     if (!bb) return errorResult("Blackboard not found");
 
-    const docId = `doc_${bb.documents.length + 1}`;
     let detectedSections = sections || [];
     if (detectedSections.length === 0) {
       const headerPattern = /^#{1,4}\s+(.+)$/gm;
@@ -161,6 +169,32 @@ server.tool(
         detectedSections.push(match[1].trim());
       }
     }
+
+    // Live Witness: the same document registered again is a new version, not a second document.
+    const existing = bb.documents.find(d => d.name === name);
+    if (existing) {
+      if (sha256(existing.text) === sha256(text)) {
+        const payload = { doc_id: existing.id, name, text_length: text.length, sections: existing.sections, unchanged: true, summary: bbSummary(bb) };
+        return toolResult(payload, renderAddDocument(existing.id, name, text.length, existing.sections, bb.documents, bbSummary(bb), bb) + `\nLive Witness: ${existing.id} is unchanged.`);
+      }
+      existing.versions = [...(existing.versions ?? []), { sha256: sha256(existing.text), replaced_at: new Date().toISOString(), length: existing.text.length }];
+      existing.text = text;
+      existing.sections = detectedSections;
+      existing.sections_read = existing.sections_read.filter(sec => detectedSections.includes(sec));
+      const onDoc = bb.entries.filter(e => e.witness?.kind === "source" && e.witness.target === existing.id).map(e => e.id);
+      const report = await verify(bb, { scope: onDoc, withAncestors: false });
+      saveState(bb);
+      const payload = {
+        doc_id: existing.id, name, text_length: text.length, sections: existing.sections,
+        new_version: existing.versions.length + 1,
+        live_witness: report,
+        summary: bbSummary(bb),
+      };
+      return toolResult(payload, renderAddDocument(existing.id, name, text.length, existing.sections, bb.documents, bbSummary(bb), bb)
+        + `\nLive Witness: ${existing.id} updated to version ${existing.versions.length + 1}.` + (onDoc.length ? "\n" + renderVerify(bb, report) : ""));
+    }
+
+    const docId = `doc_${bb.documents.length + 1}`;
     const doc: Document = {
       id: docId,
       name,
@@ -208,6 +242,12 @@ server.tool(
         contradicts_entries: z.array(z.string()).optional().describe("Entry IDs this contradicts."),
         supersedes_entries: z.array(z.string()).optional().describe("Entry IDs this supersedes."),
         addresses_signals: z.array(z.string()).optional().describe("Signal IDs this resolves."),
+        derived_from: z.array(z.string()).optional().describe("Live Witness: entry IDs this entry rests on. If they stop holding, this entry is put at risk."),
+        witness: z.object({
+          kind: z.enum(["source", "file", "url"]).describe("source: a registered document; file: a project file; url: a web page."),
+          target: z.string().optional().describe("Document ID, project-relative file path, or http(s) URL. Defaults to source.document for kind source."),
+          expect: z.string().optional().describe("Short text that must still be present. Omit to compare a fingerprint of the whole content instead."),
+        }).optional().describe("Live Witness: how to check later that this fact still holds."),
       })),
       z.string().describe("JSON array of entry objects (legacy string format)."),
     ]).describe("Array of entry objects, or a JSON string encoding such an array."),
@@ -231,16 +271,26 @@ server.tool(
       rawEntries = entries;
     }
 
-    const { newEntries, newSignals } = addEntriesToBb(bb, rawEntries, worker_id || "agent");
+    const { newEntries, newSignals, witnessSpecs, ripples } = addEntriesToBb(bb, rawEntries, worker_id || "agent");
+    const witnessErrors: Array<{ id: string; error: string }> = [];
+    for (const { entry, spec } of witnessSpecs) {
+      const r = await makeWitness(bb, entry, spec);
+      if (r.witness) entry.witness = r.witness;
+      else witnessErrors.push({ id: entry.id, error: r.error! });
+    }
     saveState(bb);
 
     const payload = {
       created_entries: newEntries.map(entryDict),
       new_signals: newSignals.map(signalDict),
+      live_witness: {
+        ripples: ripples.map(r => ({ root: r.root, at_risk: r.at_risk, signal: r.signal?.id })),
+        witness_errors: witnessErrors,
+      },
       summary: bbSummary(bb),
     };
 
-    return toolResult(payload, renderAddEntries(newEntries, newSignals, bb));
+    return toolResult(payload, renderAddEntries(newEntries, newSignals, bb) + liveWitnessNotes(bb, { entries: newEntries, ripples, witnessErrors }));
   }
 );
 
@@ -299,14 +349,14 @@ server.tool(
   "Inspect the current blackboard state: entries, signals, documents, and reasoning graph.",
   {
     blackboard_id: z.string().describe("The blackboard ID."),
-    entry_status: z.string().optional().describe("Comma-separated entry statuses to include (default: active,disputed)."),
+    entry_status: z.string().optional().describe("Comma-separated entry statuses to include (default: active,disputed,at_risk,stale)."),
     max_entries: z.number().optional().describe("Maximum entries to return (default: 100)."),
   },
   async ({ blackboard_id, entry_status, max_entries }) => {
     const bb = loadState(blackboard_id);
     if (!bb) return errorResult("Blackboard not found");
 
-    const statuses = new Set((entry_status || "active,disputed").split(","));
+    const statuses = new Set((entry_status || "active,disputed,at_risk,stale").split(","));
     const filtered = bb.entries.filter(e => statuses.has(e.status)).slice(0, max_entries || 100);
     const openSigs = bb.signals.filter(s => s.status === "open");
 
@@ -440,11 +490,15 @@ server.tool(
     const disputed = bb.entries.filter(e => e.status === "disputed");
     const unread = bb.documents.filter(d => d.read_status === "unread");
     const partial = bb.documents.filter(d => d.read_status === "partially_read");
+    const stale = bb.entries.filter(e => e.status === "stale");
+    const atRisk = bb.entries.filter(e => e.status === "at_risk");
 
     const blockers: string[] = [];
     if (critical.length) blockers.push(`${critical.length} critical signal(s) unresolved`);
     if (disputed.length) blockers.push(`${disputed.length} disputed entry/entries`);
     if (unread.length) blockers.push(`${unread.length} document(s) completely unread`);
+    if (stale.length) blockers.push(`${stale.length} fact(s) no longer hold (stale)`);
+    if (atRisk.length) blockers.push(`${atRisk.length} entry/entries rest on facts that changed (at_risk)`);
 
     const payload = {
       converged: blockers.length === 0,
@@ -452,6 +506,8 @@ server.tool(
       critical_signals: critical.map(signalDict),
       high_signals: high.map(signalDict),
       disputed_entries: disputed.map(entryDict),
+      stale_entries: stale.map(entryDict),
+      at_risk_entries: atRisk.map(entryDict),
       unread_documents: unread.map(docDict),
       partially_read_documents: partial.map(docDict),
       summary: bbSummary(bb),
@@ -465,13 +521,18 @@ server.tool(
 
 server.tool(
   "bb_synthesis",
-  "Get everything needed to synthesize a final answer. Returns must-include entries, disputed entries, and open signals. Base your answer on THIS, not on memory.",
+  "Get everything needed to synthesize a final answer. Returns must-include entries, disputed entries, and open signals. Live Witness first re-checks the witnesses the answer rests on, so facts that changed are flagged, not cited. Base your answer on THIS, not on memory.",
   {
     blackboard_id: z.string().describe("The blackboard ID."),
+    verify: z.boolean().optional().describe("Re-check the witnesses the answer rests on first (default: true)."),
+    max_age_seconds: z.number().optional().describe("Skip witnesses checked within this many seconds (default: 60)."),
   },
-  async ({ blackboard_id }) => {
+  async ({ blackboard_id, verify: doVerify, max_age_seconds }) => {
     const bb = loadState(blackboard_id);
     if (!bb) return errorResult("Blackboard not found");
+
+    const verification = doVerify === false ? undefined : await verify(bb, { scope: "answer", maxAgeSeconds: max_age_seconds ?? 60 });
+    if (verification && (verification.checked || verification.closed_signals.length)) saveState(bb);
 
     const active = bb.entries.filter(e => e.status === "active");
     const highConf = active.filter(e => e.confidence >= 0.6);
@@ -482,12 +543,17 @@ server.tool(
       task: bb.task,
       must_include_entries: highConf.map(entryDict),
       disputed_entries: disputed.map(entryDict),
+      changed_since_recorded: {
+        stale_entries: bb.entries.filter(e => e.status === "stale").map(entryDict),
+        at_risk_entries: bb.entries.filter(e => e.status === "at_risk").map(entryDict),
+      },
+      verification,
       open_signals: openSigs.map(signalDict),
       documents: bb.documents.map(d => ({ name: d.name, read_status: d.read_status })),
       summary: bbSummary(bb),
     };
 
-    return toolResult(payload, renderSynthesis(bb));
+    return toolResult(payload, renderSynthesis(bb) + liveWitnessNotes(bb, { verify: verification }));
   }
 );
 
@@ -641,6 +707,93 @@ server.tool(
     };
 
     return toolResult(payload, renderExportConfirmation(outPath, bb, counts.nodes, counts.edges));
+  }
+);
+
+// ── Live Witness tools ────────────────────────────────────────────────
+
+server.tool(
+  "bb_witness",
+  "Live Witness: attach or replace a witness on existing entries, so the blackboard can later check that each fact still holds. The witness must hold now, or it is rejected.",
+  {
+    blackboard_id: z.string().describe("The blackboard ID."),
+    witnesses: z.array(z.object({
+      entry_id: z.string().describe("Entry to witness."),
+      kind: z.enum(["source", "file", "url"]).describe("source: a registered document; file: a project file; url: a web page."),
+      target: z.string().optional().describe("Document ID, project-relative file path, or http(s) URL. Defaults to the entry's source document for kind source."),
+      expect: z.string().optional().describe("Short text that must still be present. Omit to compare a fingerprint of the whole content."),
+    })).describe("Witnesses to attach."),
+  },
+  async ({ blackboard_id, witnesses }) => {
+    const bb = loadState(blackboard_id);
+    if (!bb) return errorResult("Blackboard not found");
+    const attached = [];
+    const errors: Array<{ id: string; error: string }> = [];
+    for (const w of witnesses) {
+      const e = bb.entries.find(x => x.id === w.entry_id);
+      if (!e) { errors.push({ id: w.entry_id, error: "entry not found" }); continue; }
+      const spec: WitnessSpec = { kind: w.kind, target: w.target, expect: w.expect };
+      const r = await makeWitness(bb, e, spec);
+      if (r.witness) { e.witness = r.witness; attached.push(e); }
+      else errors.push({ id: e.id, error: r.error! });
+    }
+    saveState(bb);
+    const payload = { attached: attached.map(entryDict), errors, summary: bbSummary(bb) };
+    return toolResult(payload, renderWitnessAttach(bb, attached, errors));
+  }
+);
+
+server.tool(
+  "bb_verify",
+  "Live Witness: check that facts still hold. scope 'answer' (default) checks only the witnesses the current answer rests on; 'all' checks every witness; or pass entry IDs. Broken facts become stale and everything resting on them becomes at_risk.",
+  {
+    blackboard_id: z.string().describe("The blackboard ID."),
+    scope: z.union([z.enum(["answer", "all"]), z.array(z.string())]).optional().describe("'answer', 'all', or a list of entry IDs (their premises are checked too)."),
+    max_age_seconds: z.number().optional().describe("Skip witnesses checked within this many seconds (default: 0, check everything in scope)."),
+    timeout_ms: z.number().optional().describe("Per-check timeout for URL witnesses (default: 5000)."),
+  },
+  async ({ blackboard_id, scope, max_age_seconds, timeout_ms }) => {
+    const bb = loadState(blackboard_id);
+    if (!bb) return errorResult("Blackboard not found");
+    const report = await verify(bb, { scope: scope ?? "answer", maxAgeSeconds: max_age_seconds ?? 0, timeoutMs: timeout_ms });
+    saveState(bb);
+    const payload = { ...report, summary: bbSummary(bb) };
+    return toolResult(payload, renderVerify(bb, report));
+  }
+);
+
+server.tool(
+  "bb_impact",
+  "Live Witness: read-only what-if. If this entry were false, which entries would be at risk, which cited conclusions are affected, and what does it rest on?",
+  {
+    blackboard_id: z.string().describe("The blackboard ID."),
+    entry_id: z.string().describe("The entry to imagine false."),
+  },
+  async ({ blackboard_id, entry_id }) => {
+    const bb = loadState(blackboard_id);
+    if (!bb) return errorResult("Blackboard not found");
+    if (!bb.entries.some(e => e.id === entry_id)) return errorResult("Entry not found");
+    const report = impact(bb, entry_id);
+    return toolResult(report, renderImpact(bb, report));
+  }
+);
+
+server.tool(
+  "bb_reaffirm",
+  "Live Witness: settle entries after re-checking them yourself. 'holds' restores at_risk or stale entries (a stale entry's broken witness is dropped; attach a new one with bb_witness). 'retract' withdraws them and puts their own dependents at risk. To record a new value instead, add an entry with supersedes_entries.",
+  {
+    blackboard_id: z.string().describe("The blackboard ID."),
+    entry_ids: z.array(z.string()).describe("Entries you re-checked."),
+    verdict: z.enum(["holds", "retract"]).describe("What you found."),
+    worker_id: z.string().optional().describe("Who re-checked them (default: agent)."),
+  },
+  async ({ blackboard_id, entry_ids, verdict, worker_id }) => {
+    const bb = loadState(blackboard_id);
+    if (!bb) return errorResult("Blackboard not found");
+    const r = reaffirm(bb, entry_ids, verdict, worker_id || "agent");
+    saveState(bb);
+    const payload = { ...r, rippled: r.rippled.map(x => ({ root: x.root, at_risk: x.at_risk, signal: x.signal?.id })), summary: bbSummary(bb) };
+    return toolResult(payload, renderReaffirm(bb, verdict, r));
   }
 );
 

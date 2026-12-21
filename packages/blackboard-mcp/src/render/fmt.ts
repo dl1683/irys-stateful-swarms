@@ -8,7 +8,7 @@ const TYPE_BADGE: Record<string, string> = {
 };
 
 const STATUS_ICON: Record<string, string> = {
-  active: "✓", disputed: "✕", superseded: "↻", retracted: "↻",
+  active: "✓", disputed: "✕", superseded: "↻", retracted: "↻", stale: "✗", at_risk: "△",
 };
 
 const SIG_STATUS_ICON: Record<string, string> = {
@@ -39,7 +39,7 @@ function pctBar(pct: number, width = 10): string {
   return "▰".repeat(filled) + "▱".repeat(width - filled);
 }
 
-function badge(type: string): string {
+export function badge(type: string): string {
   return `[${TYPE_BADGE[type] || type.slice(0, 3).toUpperCase()}]`;
 }
 
@@ -51,7 +51,7 @@ function sigIcon(status: string): string {
   return SIG_STATUS_ICON[status] || "?";
 }
 
-function truncate(s: string, max: number): string {
+export function truncate(s: string, max: number): string {
   if (s.length <= max) return s;
   return s.slice(0, max - 1) + "…";
 }
@@ -68,26 +68,26 @@ function edgeStr(e: Entry): string {
 
 // ── Box Drawing ───────────────────────────────────────────────────────
 
-const BOX_W = 76;
+export const BOX_W = 76;
 
-function boxTop(title: string, tool: string): string {
+export function boxTop(title: string, tool: string): string {
   const inner = ` ${title} `;
   const toolTag = ` ${tool} ─`;
   const fill = BOX_W - 3 - inner.length - toolTag.length;
   return `╭─${inner}${"─".repeat(Math.max(0, fill))}${toolTag}╮`;
 }
 
-function boxMid(title: string): string {
+export function boxMid(title: string): string {
   const inner = ` ${title} `;
   const fill = BOX_W - 3 - inner.length;
   return `├─${inner}${"─".repeat(Math.max(0, fill))}┤`;
 }
 
-function boxBot(): string {
+export function boxBot(): string {
   return `╰${"─".repeat(BOX_W - 1)}╯`;
 }
 
-function boxLine(text: string): string {
+export function boxLine(text: string): string {
   const padded = text.length < BOX_W - 4 ? text + " ".repeat(BOX_W - 4 - text.length) : text;
   return `│ ${padded} │`;
 }
@@ -104,13 +104,17 @@ export function convergenceScore(bb: Blackboard): { score: number; status: strin
   const high = openSigs.filter(s => s.priority === "high").length;
   const disputed = bb.entries.filter(e => e.status === "disputed").length;
   const unread = bb.documents.filter(d => d.read_status === "unread").length;
+  const stale = bb.entries.filter(e => e.status === "stale").length;
+  const atRisk = bb.entries.filter(e => e.status === "at_risk").length;
 
   const blockers: string[] = [];
   if (critical) blockers.push(`critical ${critical === 1 ? "signal" : "signals"} ${critical}`);
   if (disputed) blockers.push(`disputed ${disputed === 1 ? "entry" : "entries"} ${disputed}`);
   if (unread) blockers.push(`unread ${unread === 1 ? "doc" : "docs"} ${unread}`);
+  if (stale) blockers.push(`stale ${stale === 1 ? "fact" : "facts"} ${stale}`);
+  if (atRisk) blockers.push(`at-risk ${atRisk === 1 ? "entry" : "entries"} ${atRisk}`);
 
-  const score = Math.max(0, Math.min(100, 100 - critical * 22 - high * 9 - disputed * 7 - unread * 11));
+  const score = Math.max(0, Math.min(100, 100 - critical * 22 - high * 9 - disputed * 7 - unread * 11 - stale * 9 - atRisk * 5));
   const status = blockers.length === 0 ? "✓ converged" : "⚠ blocked";
 
   return { score, status, blockers };
@@ -589,6 +593,21 @@ export function renderSynthesis(bb: Blackboard): string {
     }
   }
 
+  const stale = bb.entries.filter(e => e.status === "stale");
+  const atRisk = bb.entries.filter(e => e.status === "at_risk");
+  if (stale.length || atRisk.length) {
+    lines.push(boxMid("Changed Since Recorded (Do Not Cite)"));
+    for (const e of stale) {
+      lines.push(boxLine(`${e.id.padEnd(4)} ${badge(e.type)} ✗ ${truncate(e.label || e.content, BOX_W - 20)}`));
+      if (e.witness?.detail) lines.push(boxLine(`     ${truncate(e.witness.detail, BOX_W - 10)}`));
+    }
+    for (const e of atRisk) {
+      const how = e.risk?.probable ? "probably rests on" : "rests on";
+      lines.push(boxLine(`${e.id.padEnd(4)} ${badge(e.type)} △ ${truncate(e.label || e.content, BOX_W - 20)}`));
+      lines.push(boxLine(`     ${how} ${e.risk?.lost.join(", ") ?? "?"}: ${truncate(e.risk?.reason ?? "", BOX_W - 30)}`));
+    }
+  }
+
   if (addressedSigs.length) {
     lines.push(boxMid("Contradiction Handling"));
     for (const s of addressedSigs) {
@@ -599,7 +618,8 @@ export function renderSynthesis(bb: Blackboard): string {
   if (openSigs.length) {
     lines.push(boxMid("Open Signals"));
     for (const s of openSigs) {
-      lines.push(boxLine(`⚠ ${s.id} ${s.priority} ${s.type}: ${truncate(s.content, BOX_W - 30)}`));
+      const head = `⚠ ${s.id} ${s.priority} ${s.type}: `;
+      lines.push(boxLine(head + truncate(s.content, Math.max(20, BOX_W - 4 - head.length))));
     }
   } else {
     lines.push(boxMid("Open Signals"));

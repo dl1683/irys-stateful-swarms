@@ -519,8 +519,8 @@ var entries=bb.entries||[],signals=bb.signals||[],docs=bb.documents||[];
 var colors={observation:"#6dd6ff",analysis:"#c792ea",calculation:"#ffd166",strategy:"#7ee787",gap:"#ff7b72"};
 var typeLabels={observation:"Observation",analysis:"Analysis",calculation:"Calculation",strategy:"Strategy",gap:"Gap"};
 var types=["observation","analysis","calculation","strategy","gap"];
-var statuses=["active","disputed","superseded","retracted"];
-var statusLabels={active:"Active",disputed:"Disputed",superseded:"Superseded",retracted:"Retracted"};
+var statuses=["active","disputed","at_risk","stale","superseded","retracted"];
+var statusLabels={active:"Active",disputed:"Disputed",at_risk:"At risk",stale:"Stale",superseded:"Superseded",retracted:"Retracted"};
 var $=function(id){return document.querySelector(id)};
 var esc=function(s){return String(s==null?"":s).replace(/[&<>"']/g,function(c){return({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"})[c]})};
 var _expId=0;
@@ -2320,7 +2320,7 @@ types.forEach(function(t){
 });
 statuses.forEach(function(s){
   var b=document.createElement("button");b.textContent=statusLabels[s]||s;b.className="on";b.style.fontSize="11px";b.style.padding="3px 8px";
-  b.title={active:"Currently valid",disputed:"Conflicts with others",superseded:"Replaced by newer",retracted:"Withdrawn"}[s]||"";
+  b.title={active:"Currently valid",disputed:"Conflicts with others",at_risk:"Rests on a fact that changed",stale:"Its witness broke: no longer true",superseded:"Replaced by newer",retracted:"Withdrawn"}[s]||"";
   b.onclick=function(){fil.statuses.has(s)?fil.statuses.delete(s):fil.statuses.add(s);b.classList.toggle("on");applyFilters()};
   $("#statusF").appendChild(b);
 });

@@ -12,7 +12,7 @@
     "build": "tsc",
     "prepublishOnly": "npm run build && npm test",
     "start": "node dist/index.js",
-    "test": "node test/test_workflow.mjs",
+    "test": "node test/test_workflow.mjs && node test/test_live_witness.mjs",
     "dev": "tsc --watch"
   },
   "dependencies": {

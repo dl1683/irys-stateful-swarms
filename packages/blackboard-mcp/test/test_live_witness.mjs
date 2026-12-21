@@ -1,0 +1,260 @@
+// Live Witness tests: facts that check themselves.
+// Runs the real MCP server over stdio against a throwaway project directory.
+import { spawn } from "child_process";
+import { createServer } from "http";
+import { mkdtempSync, writeFileSync, rmSync } from "fs";
+import { tmpdir } from "os";
+import { join, dirname } from "path";
+import { fileURLToPath } from "url";
+
+const __dirname = dirname(fileURLToPath(import.meta.url));
+const SERVER_PATH = join(__dirname, "..", "dist", "index.js");
+
+let pass = 0;
+let fail = 0;
+function check(label, cond, extra) {
+  if (cond) { console.log(`  PASS: ${label}`); pass++; }
+  else { console.log(`  FAIL: ${label}${extra !== undefined ? "  → " + JSON.stringify(extra).slice(0, 400) : ""}`); fail++; }
+}
+
+class Client {
+  constructor(projectDir) {
+    this.proc = spawn("node", [SERVER_PATH], {
+      stdio: ["pipe", "pipe", "pipe"],
+      env: { ...process.env, BLACKBOARD_MCP_OUTPUT: "json", CLAUDE_PROJECT_DIR: projectDir },
+    });
+    this.nextId = 1;
+    this.pending = new Map();
+    let buf = "";
+    this.proc.stdout.on("data", d => {
+      buf += d.toString();
+      let i;
+      while ((i = buf.indexOf("\n")) >= 0) {
+        const line = buf.slice(0, i); buf = buf.slice(i + 1);
+        if (!line.trim()) continue;
+        let msg; try { msg = JSON.parse(line); } catch { continue; }
+        const p = this.pending.get(msg.id);
+        if (p) { this.pending.delete(msg.id); p(msg); }
+      }
+    });
+    this.proc.stderr.on("data", () => {});
+  }
+  request(method, params) {
+    const id = this.nextId++;
+    return new Promise((resolve, reject) => {
+      const t = setTimeout(() => reject(new Error(`timeout: ${method}`)), 15000);
+      this.pending.set(id, msg => { clearTimeout(t); resolve(msg); });
+      this.proc.stdin.write(JSON.stringify({ jsonrpc: "2.0", id, method, params }) + "\n");
+    });
+  }
+  async init() {
+    await this.request("initialize", { protocolVersion: "2025-03-26", capabilities: {}, clientInfo: { name: "test", version: "0.1" } });
+    this.proc.stdin.write(JSON.stringify({ jsonrpc: "2.0", method: "notifications/initialized" }) + "\n");
+  }
+  async call(name, args) {
+    const r = await this.request("tools/call", { name, arguments: args });
+    const text = r?.result?.content?.[0]?.text;
+    try { return JSON.parse(text); } catch { return { _raw: text, _error: r?.error }; }
+  }
+  close() { this.proc.kill(); }
+}
+
+const byId = (state, id) => state.entries.find(e => e.id === id);
+
+async function main() {
+  console.log("=== Live Witness Tests ===\n");
+  const project = mkdtempSync(join(tmpdir(), "live-witness-"));
+  const c = new Client(project);
+  await c.init();
+
+  // ── 1. Source witness + inferred lineage + document re-registration ──
+  console.log("1. A statute is amended: source witness breaks, conclusions ripple, no links written");
+  const { blackboard_id: bb } = await c.call("bb_create", { task: "Is our delivery-staff contract compliant with the labour code?" });
+  const v1 = "## Section 12\nOvertime shall be paid at twice the ordinary rate of wages.\n\n## Section 19\nA worker may be engaged for at most 48 hours in a week.\n";
+  const d1 = await c.call("bb_add_document", { blackboard_id: bb, name: "labour_code.txt", text: v1 });
+  check("document registered", d1.doc_id === "doc_1", d1);
+
+  const add1 = await c.call("bb_add_entries", {
+    blackboard_id: bb,
+    entries: [
+      { type: "observation", label: "Overtime at twice wages", content: "Section 12 requires overtime at twice the ordinary rate.", source: { document: "doc_1", section: "Section 12", evidence: "Overtime shall be paid at twice the ordinary rate of wages" }, confidence: 0.9 },
+      { type: "observation", label: "48-hour weekly cap", content: "Section 19 caps work at 48 hours a week.", source: { document: "doc_1", section: "Section 19", evidence: "at most 48 hours in a week" }, confidence: 0.9 },
+    ],
+  });
+  const [obsOT, obsHours] = add1.created_entries.map(e => e.id);
+  check("quoted evidence gets a source witness automatically", add1.created_entries.every(e => e.witness?.kind === "source" && e.witness.state === "holds"), add1.created_entries);
+
+  // The agent writes conclusions with NO supports/derived_from links (as agents usually do).
+  const add2 = await c.call("bb_add_entries", {
+    blackboard_id: bb,
+    entries: [
+      { type: "analysis", label: "Contract overtime compliant", content: "The contract pays overtime at twice the rate, which meets Section 12.", confidence: 0.85 },
+      { type: "analysis", label: "Shift pattern compliant", content: "Shifts total 46 hours a week, under the 48 hours cap.", confidence: 0.8 },
+    ],
+  });
+  const [anlOT, anlHours] = add2.created_entries.map(e => e.id);
+  check("lineage inferred from shared section anchor", (add2.created_entries[0].inferred_from || []).includes(obsOT), add2.created_entries[0]);
+  check("lineage inferred from shared quantity anchor", (add2.created_entries[1].inferred_from || []).includes(obsHours), add2.created_entries[1]);
+  check("unrelated observation not inferred", !(add2.created_entries[1].inferred_from || []).includes(obsOT), add2.created_entries[1]);
+
+  const same = await c.call("bb_add_document", { blackboard_id: bb, name: "labour_code.txt", text: v1 });
+  check("re-registering identical text is a no-op", same.unchanged === true && same.doc_id === "doc_1", same);
+
+  const v2 = v1.replace("at most 48 hours in a week", "at most 44 hours in a week");
+  const d2 = await c.call("bb_add_document", { blackboard_id: bb, name: "labour_code.txt", text: v2 });
+  check("amended text updates the same document in place", d2.doc_id === "doc_1" && d2.new_version === 2, d2);
+  check("only the witness on the changed section breaks", d2.live_witness?.broken?.length === 1 && d2.live_witness.broken[0].entry === obsHours, d2.live_witness);
+  check("blast radius reaches the conclusion through the inferred link", d2.live_witness?.broken?.[0]?.at_risk?.includes(anlHours), d2.live_witness);
+
+  let st = await c.call("bb_get_state", { blackboard_id: bb });
+  check("changed fact is stale", byId(st, obsHours)?.status === "stale", byId(st, obsHours));
+  check("conclusion resting on it is at_risk, marked probable", byId(st, anlHours)?.status === "at_risk" && byId(st, anlHours)?.risk?.probable === true, byId(st, anlHours));
+  check("untouched fact and conclusion stay active", byId(st, obsOT)?.status === "active" && byId(st, anlOT)?.status === "active");
+  const sig = st.signals.find(s => s.type === "reverification" && s.origin_entry === obsHours);
+  check("critical reverification signal opened", sig?.priority === "critical", st.signals);
+
+  let syn = await c.call("bb_synthesis", { blackboard_id: bb });
+  const cited = syn.must_include_entries.map(e => e.id);
+  check("synthesis does not cite the stale fact or at-risk conclusion", !cited.includes(obsHours) && !cited.includes(anlHours), cited);
+  check("synthesis lists them under changed_since_recorded", syn.changed_since_recorded.stale_entries.length === 1 && syn.changed_since_recorded.at_risk_entries.length === 1, syn.changed_since_recorded);
+  const conv = await c.call("bb_convergence", { blackboard_id: bb });
+  check("convergence is blocked", conv.converged === false && conv.blockers.some(b => b.includes("stale")), conv.blockers);
+
+  // The agent records the new value, superseding the stale fact, then re-checks the conclusion.
+  const add3 = await c.call("bb_add_entries", {
+    blackboard_id: bb,
+    entries: [{ type: "observation", label: "44-hour weekly cap", content: "Amended Section 19 caps work at 44 hours a week.", source: { document: "doc_1", section: "Section 19", evidence: "at most 44 hours in a week" }, supersedes_entries: [obsHours], confidence: 0.9 }],
+  });
+  check("new value gets its own witness", add3.created_entries[0].witness?.state === "holds", add3.created_entries[0]);
+  st = await c.call("bb_get_state", { blackboard_id: bb, entry_status: "active,disputed,at_risk,stale,superseded" });
+  check("stale fact is now superseded", byId(st, obsHours)?.status === "superseded");
+  check("conclusion stays at_risk until re-checked", byId(st, anlHours)?.status === "at_risk");
+  const re = await c.call("bb_reaffirm", { blackboard_id: bb, entry_ids: [anlHours], verdict: "retract" });
+  check("retracting the conclusion closes the signal", re.retracted.includes(anlHours) && re.closed_signals.includes(sig.id), re);
+  check("retracting a conclusion nothing rests on opens no new signal", re.rippled.every(r => !r.signal) && re.closed_signals.length === 1, re);
+  const conv2 = await c.call("bb_convergence", { blackboard_id: bb });
+  check("convergence no longer blocked by Live Witness", !conv2.blockers.some(b => b.includes("stale") || b.includes("at_risk")), conv2.blockers);
+
+  // ── 2. Silent drift in a project file ──
+  console.log("\n2. Silent drift: a config file changes and nobody tells the blackboard");
+  writeFileSync(join(project, "config.yaml"), "retry:\n  max_attempts: 3\n  backoff_ms: 200\n");
+  const { blackboard_id: bb2 } = await c.call("bb_create", { task: "Why do payment calls time out?" });
+  const f1 = await c.call("bb_add_entries", {
+    blackboard_id: bb2,
+    entries: [
+      { type: "observation", label: "Retries capped at 3", content: "config.yaml sets max_attempts: 3 for payment retries.", witness: { kind: "file", target: "config.yaml", expect: "max_attempts: 3" }, confidence: 0.9 },
+      { type: "observation", label: "Backoff 200ms", content: "Backoff is 200 ms between attempts.", witness: { kind: "file", target: "config.yaml", expect: "backoff_ms: 200" }, confidence: 0.9 },
+    ],
+  });
+  const [obsRetry, obsBackoff] = f1.created_entries.map(e => e.id);
+  check("file witnesses attached", f1.created_entries.every(e => e.witness?.kind === "file" && e.witness.state === "holds"), f1);
+  const bad = await c.call("bb_add_entries", { blackboard_id: bb2, entries: [{ content: "Timeout is 10s.", witness: { kind: "file", target: "config.yaml", expect: "timeout: 10s" } }] });
+  check("a witness that does not hold now is rejected", bad.live_witness.witness_errors.length === 1, bad.live_witness);
+  const outside = await c.call("bb_add_entries", { blackboard_id: bb2, entries: [{ content: "Hosts file.", witness: { kind: "file", target: "../../../../etc/hosts" } }] });
+  check("files outside the project are refused", outside.live_witness.witness_errors[0]?.error.includes("outside the project"), outside.live_witness);
+
+  const f2 = await c.call("bb_add_entries", {
+    blackboard_id: bb2,
+    entries: [{ type: "calculation", label: "Worst-case retry time", content: `Worst case is 3 attempts × 200 ms = 600 ms before giving up (from ${obsRetry} and ${obsBackoff}).`, confidence: 0.85 }],
+  });
+  const calc = f2.created_entries[0].id;
+  check("lineage inferred from entry IDs in the text", ["inferred_from"].every(k => (f2.created_entries[0][k] || []).includes(obsRetry) && f2.created_entries[0][k].includes(obsBackoff)), f2.created_entries[0]);
+
+  const imp = await c.call("bb_impact", { blackboard_id: bb2, entry_id: obsRetry });
+  check("bb_impact shows the blast radius without changing anything", imp.blast_radius.some(b => b.id === calc) && imp.cited_conclusions_affected.includes(calc), imp);
+
+  // Someone edits the file. No tool call, no announcement.
+  writeFileSync(join(project, "config.yaml"), "retry:\n  max_attempts: 5\n  backoff_ms: 200\n");
+  syn = await c.call("bb_synthesis", { blackboard_id: bb2, max_age_seconds: 0 });
+  check("synthesis catches the silent change before answering", syn.verification.broken.some(b => b.entry === obsRetry), syn.verification);
+  check("the calculation built on it is withheld", !syn.must_include_entries.some(e => e.id === calc) && syn.changed_since_recorded.at_risk_entries.some(e => e.id === calc), syn);
+  check("the unchanged fact is still cited", syn.must_include_entries.some(e => e.id === obsBackoff));
+
+  // The file is reverted: the fact holds again and heals itself.
+  writeFileSync(join(project, "config.yaml"), "retry:\n  max_attempts: 3\n  backoff_ms: 200\n");
+  const heal = await c.call("bb_verify", { blackboard_id: bb2, scope: "all" });
+  check("reverted file restores the fact", heal.restored.some(r => r.entry === obsRetry && r.released.includes(calc)), heal);
+  check("and closes its reverification signal", heal.closed_signals.length === 1, heal);
+
+  // ── 3. Verify only what the answer rests on ──
+  console.log("\n3. Cost: only witnesses on the answer's path are checked");
+  const { blackboard_id: bb3 } = await c.call("bb_create", { task: "Footprint test" });
+  const docText = Array.from({ length: 40 }, (_, i) => `Fact number ${i} says the value is ${1000 + i} units.`).join("\n");
+  await c.call("bb_add_document", { blackboard_id: bb3, name: "facts.txt", text: docText });
+  const many = await c.call("bb_add_entries", {
+    blackboard_id: bb3,
+    entries: Array.from({ length: 40 }, (_, i) => ({ content: `Value ${i}`, source: { document: "doc_1", evidence: `Fact number ${i} says the value is ${1000 + i} units` }, confidence: i < 3 ? 0.9 : 0.4 })),
+  });
+  check("40 witnessed facts", many.created_entries.filter(e => e.witness).length === 40);
+  const fp = await c.call("bb_verify", { blackboard_id: bb3 });
+  check("answer scope checks 3 of 40 witnesses", fp.witnesses_on_board === 40 && fp.in_scope === 3 && fp.checked === 3, fp);
+  const cache = await c.call("bb_verify", { blackboard_id: bb3, max_age_seconds: 600 });
+  check("fresh results come from cache", cache.checked === 0 && cache.cached === 3, cache);
+
+  // ── 4. URL witnesses ──
+  console.log("\n4. URL witnesses: changed, gone, and unreachable pages");
+  let page = "<html><body><h1>Rates</h1><p>GST on restaurant services is 5%.</p><script>x='18%'</script></body></html>";
+  let status = 200;
+  const http = createServer((req, res) => { res.writeHead(status, { "content-type": "text/html" }); res.end(page); });
+  await new Promise(r => http.listen(0, "127.0.0.1", r));
+  const url = `http://127.0.0.1:${http.address().port}/rates`;
+  const { blackboard_id: bb4 } = await c.call("bb_create", { task: "URL test" });
+  const scriptOnly = await c.call("bb_add_entries", { blackboard_id: bb4, entries: [{ content: "18%", witness: { kind: "url", target: url, expect: "18%" } }] });
+  check("text inside <script> does not count", scriptOnly.live_witness.witness_errors.length === 1, scriptOnly.live_witness);
+  const u1 = await c.call("bb_add_entries", { blackboard_id: bb4, entries: [{ label: "GST 5%", content: "GST on restaurant services is 5%.", witness: { kind: "url", target: url, expect: "restaurant services is 5%" }, confidence: 0.9 }] });
+  const obsGst = u1.created_entries[0].id;
+  check("url witness attached", u1.created_entries[0].witness?.state === "holds", u1);
+  status = 503;
+  let uv = await c.call("bb_verify", { blackboard_id: bb4 });
+  check("server error is unreachable, not a change", uv.unreachable.length === 1 && uv.broken.length === 0, uv);
+  st = await c.call("bb_get_state", { blackboard_id: bb4 });
+  check("fact stays active while unreachable", byId(st, obsGst)?.status === "active");
+  status = 200; page = page.replace("is 5%", "is 18%");
+  uv = await c.call("bb_verify", { blackboard_id: bb4 });
+  check("changed page breaks the witness", uv.broken.some(b => b.entry === obsGst), uv);
+  status = 404;
+  const { blackboard_id: bb5 } = await c.call("bb_create", { task: "404 test" });
+  status = 200; page = "<p>Circular 12/2026 is in force.</p>";
+  const u2 = await c.call("bb_add_entries", { blackboard_id: bb5, entries: [{ content: "Circular 12/2026 is in force.", witness: { kind: "url", target: url, expect: "Circular 12/2026" }, confidence: 0.9 }] });
+  status = 404;
+  uv = await c.call("bb_verify", { blackboard_id: bb5 });
+  check("a page that is gone breaks the witness", uv.broken.length === 1 && uv.broken[0].entry === u2.created_entries[0].id, uv);
+  http.close();
+
+  // ── 5. Building on something already stale ──
+  console.log("\n5. New conclusions built on stale facts start at risk");
+  const late = await c.call("bb_add_entries", { blackboard_id: bb4, entries: [{ type: "analysis", content: "Menu prices must include GST.", derived_from: [obsGst], confidence: 0.8 }] });
+  check("starts at_risk", late.created_entries[0].status === "at_risk" && late.created_entries[0].risk.lost.includes(obsGst), late.created_entries[0]);
+  const keep = await c.call("bb_reaffirm", { blackboard_id: bb4, entry_ids: [obsGst], verdict: "holds" });
+  check("reaffirming a stale fact drops its broken witness and releases dependents", keep.restored.includes(obsGst) && keep.released.includes(late.created_entries[0].id), keep);
+
+  // ── 6. Supersede now ripples ──
+  console.log("\n6. Superseding a fact puts what was built on it at risk");
+  const { blackboard_id: bb6 } = await c.call("bb_create", { task: "Supersede test" });
+  const s1 = await c.call("bb_add_entries", { blackboard_id: bb6, entries: [{ label: "Launch on 3 March", content: "Launch is planned for 3 March.", confidence: 0.9 }] });
+  const s2 = await c.call("bb_add_entries", { blackboard_id: bb6, entries: [{ type: "analysis", content: "Marketing must start two weeks before launch.", supports_entries: [], derived_from: [s1.created_entries[0].id], confidence: 0.8 }] });
+  const s3 = await c.call("bb_add_entries", { blackboard_id: bb6, entries: [{ label: "Launch moved", content: "Launch moved to 10 March.", supersedes_entries: [s1.created_entries[0].id], confidence: 0.9 }] });
+  check("supersede ripples to the dependent", s3.live_witness.ripples[0]?.at_risk.includes(s2.created_entries[0].id), s3.live_witness);
+  st = await c.call("bb_get_state", { blackboard_id: bb6 });
+  check("the superseding entry itself is not put at risk", byId(st, s3.created_entries[0].id)?.status === "active");
+  const ok = await c.call("bb_reaffirm", { blackboard_id: bb6, entry_ids: [s2.created_entries[0].id], verdict: "holds" });
+  check("reaffirm holds restores it", ok.restored.length === 1 && ok.closed_signals.length === 1, ok);
+
+  // ── 7. Persistence ──
+  console.log("\n7. Witness state survives a restart");
+  c.close();
+  const c2 = new Client(project);
+  await c2.init();
+  st = await c2.call("bb_get_state", { blackboard_id: bb2 });
+  check("witness reloaded from disk", byId(st, obsRetry)?.witness?.kind === "file" && byId(st, obsRetry).witness.checks >= 2, byId(st, obsRetry));
+  writeFileSync(join(project, "config.yaml"), "retry:\n  max_attempts: 7\n");
+  uv = await c2.call("bb_verify", { blackboard_id: bb2 });
+  check("drift caught in a new session", uv.broken.some(b => b.entry === obsRetry) && uv.broken.some(b => b.entry === obsBackoff), uv);
+  c2.close();
+
+  rmSync(project, { recursive: true, force: true });
+  console.log(`\n=== Results: ${pass} passed, ${fail} failed ===`);
+  process.exit(fail ? 1 : 0);
+}
+
+main().catch(e => { console.error(e); process.exit(1); });
