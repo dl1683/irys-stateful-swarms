@@ -1,4 +1,5 @@
 import type { Blackboard, Entry, Signal, Document, BbSummary } from "../types.js";
+import type { StaleReport } from "../versions.js";
 
 // ── Theme Constants ───────────────────────────────────────────────────
 
@@ -236,6 +237,64 @@ export function renderAddDocument(
     lines.push(boxLine(`${d.id} ${icon} ${truncate(d.name, 30)}  ${bar} ${secStr}`));
   }
   lines.push(...miniConvergence(bb).split("\n"));
+  lines.push(boxBot());
+  return lines.join("\n");
+}
+
+const SETTLE = "To settle one: read both clauses, then bb_add_entries with supersedes_entries and addresses_signals.";
+
+export function renderAddDocumentVersion(doc: Document, replacements: Entry[], conclusions: Entry[], bb: Blackboard): string {
+  const checks = doc.version_checks ?? [];
+  const lines = [
+    boxTop("Blackboard MCP", "bb_add_document_version"),
+    boxLine(`✓ Registered ${doc.id} as a new version of ${doc.version_of}`),
+    boxLine(`Name: ${truncate(doc.name, BOX_W - 12)}`),
+    boxLine(`Re-checked ${checks.length} ${checks.length === 1 ? "finding" : "findings"} from earlier versions`),
+  ];
+  // Clauses are printed whole: a cut-off clause can hide the part that changed.
+  for (const [verdict, title] of [["changed", "Changed"], ["review", "Unclear, now disputed"], ["reworded", "Reworded, left active"]]) {
+    const group = checks.filter(c => c.verdict === verdict);
+    if (!group.length) continue;
+    lines.push(boxMid(title));
+    for (const c of group) {
+      const by = replacements.find(e => e.supersedes_entries.includes(c.entry_id));
+      lines.push(freeLines([
+        `${c.entry_id}${by ? ` ${EDGE_SYM.supersedes} replaced by ${by.id}` : ""}: ${c.reason}`,
+        `  old: ${c.old_text}`,
+        `  new: ${c.new_text ?? "(nothing found)"}`,
+      ]));
+    }
+  }
+  const held = checks.filter(c => c.verdict === "holds").map(c => c.entry_id);
+  if (held.length) lines.push(boxMid("Unchanged"), freeLines([held.join(" ")]));
+  if (conclusions.length) {
+    lines.push(boxMid("Conclusions To Work Out Again"));
+    lines.push(freeLines(conclusions.map(e => `${e.id} ${badge(e.type)} ${e.content}`)));
+  }
+  if (bb.entries.some(e => e.status === "disputed")) lines.push(boxMid("Next"), freeLines([SETTLE]));
+  lines.push(...miniConvergence(bb).split("\n"));
+  lines.push(boxBot());
+  return lines.join("\n");
+}
+
+export function renderStaleFindings(report: StaleReport): string {
+  const lines = [
+    boxTop("Blackboard MCP", "bb_stale_findings"),
+    boxLine(`${report.findings.length} stale ${report.findings.length === 1 ? "finding" : "findings"}, ${report.unresolved} ${report.unresolved === 1 ? "entry" : "entries"} still to settle`),
+  ];
+  if (report.findings.length) lines.push(boxMid("Findings"));
+  for (const f of report.findings) {
+    lines.push(freeLines([
+      `${f.entry_id} ${sIcon(f.status)} ${f.status}${f.replaced_by ? ` by ${f.replaced_by}` : ""} (${f.doc_id}): ${f.reason}`,
+      `  old: ${f.old_text}`,
+      `  new: ${f.new_text ?? "(nothing found)"}`,
+    ]));
+  }
+  if (report.conclusions.length) {
+    lines.push(boxMid("Conclusions Resting On Them"));
+    lines.push(freeLines(report.conclusions.map(c => `${c.entry_id} ${sIcon(c.status)} rests on ${c.rests_on}: ${c.content}`)));
+  }
+  if (report.unresolved) lines.push(boxMid("Next"), freeLines([SETTLE]));
   lines.push(boxBot());
   return lines.join("\n");
 }
