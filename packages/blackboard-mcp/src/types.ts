@@ -33,6 +33,15 @@ export interface Signal {
   iteration_created: number;
 }
 
+export interface VersionCheck {
+  entry_id: string;
+  /** holds and reworded: still good. changed: the clause now says something else. review: could not tell. */
+  verdict: "holds" | "reworded" | "changed" | "review";
+  reason: string;
+  old_text: string;
+  new_text: string | null;
+}
+
 export interface Document {
   id: string;
   name: string;
@@ -40,6 +49,10 @@ export interface Document {
   sections: string[];
   sections_read: string[];
   read_status: "unread" | "partially_read" | "fully_read";
+  /** ID of the document this one replaces */
+  version_of?: string;
+  /** What became of the entries that cited earlier versions, as judged when this one was added */
+  version_checks?: VersionCheck[];
 }
 
 export interface Blackboard {

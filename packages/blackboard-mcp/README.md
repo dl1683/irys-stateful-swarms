@@ -60,6 +60,7 @@ node dist/index.js
 - [Tools](#tools)
 - [Entry types](#entry-types)
 - [Relationships](#relationships)
+- [Document versions](#document-versions)
 - [Interactive HTML export](#interactive-html-export)
 - [Screenshots](#screenshots)
 - [Typical workflow](#typical-workflow)
@@ -120,7 +121,7 @@ When a new agent session starts in the same project directory, it calls `bb_list
 
 ## Tools
 
-Blackboard MCP exposes 14 tools:
+Blackboard MCP exposes 16 tools:
 
 ### Core workflow
 
@@ -128,6 +129,7 @@ Blackboard MCP exposes 14 tools:
 |------|-------------|
 | `bb_create` | Create a new blackboard with a task description |
 | `bb_add_document` | Register a document as a source (text content + metadata) |
+| `bb_add_document_version` | Register a revised document and re-check every finding that cites the old version |
 | `bb_add_entries` | Record findings: observations, analyses, calculations, strategies, gaps |
 | `bb_add_signal` | Flag an open question or gap that needs investigation |
 | `bb_iterate` | Advance the blackboard to the next iteration |
@@ -139,6 +141,7 @@ Blackboard MCP exposes 14 tools:
 | `bb_list` | List all blackboards in this project. **Call this first.** |
 | `bb_get_state` | Get full blackboard state: entries, signals, documents, health |
 | `bb_search` | Search entries by content, type, source, or confidence |
+| `bb_stale_findings` | List findings a newer document version changed, and the conclusions that rest on them |
 | `bb_mark_read` | Mark a document section as read (tracks reading progress) |
 
 ### Synthesis
@@ -179,6 +182,21 @@ Entries connect to each other explicitly:
 - **opens_questions**: this finding raises a new question
 
 These relationships form a directed graph. The HTML export visualizes this graph interactively, so you can see how evidence flows, where contradictions exist, and which conclusions are well-supported vs. fragile.
+
+## Document versions
+
+When a source document is revised, register it with `bb_add_document_version` and the ID it replaces. Each finding that cites an earlier version is matched to the new text by its `evidence` quote:
+
+| Verdict | Meaning | What happens to the finding |
+|---|---|---|
+| `holds` | The clause is unchanged | Stays active |
+| `reworded` | Different words, same amounts and conditions | Stays active, both clauses are shown |
+| `changed` | An amount, time limit, negation or condition differs | An observation is superseded by one quoting the new clause. Other types are disputed |
+| `review` | The clause is gone, or the match is unclear | Disputed |
+
+Conclusions that rest on a changed or disputed finding are disputed too, so `bb_convergence` blocks until they are worked out again. `bb_stale_findings` lists what is left.
+
+The check compares wording and makes no model calls. It can miss a change of meaning that touches no number, negation or condition word, and it cannot confirm a finding that has no exact quote in `evidence`.
 
 ## Interactive HTML export
 

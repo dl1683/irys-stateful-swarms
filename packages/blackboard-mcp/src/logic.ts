@@ -1,4 +1,4 @@
-import type { Blackboard, Entry, Signal, EntrySource, BbSummary } from "./types.js";
+import type { Blackboard, Document, Entry, Signal, EntrySource, BbSummary } from "./types.js";
 import { genEntryId, genSignalId } from "./store.js";
 
 export function bbSummary(bb: Blackboard): BbSummary {
@@ -16,6 +16,19 @@ export function bbSummary(bb: Blackboard): BbSummary {
     documents: bb.documents.length,
     documents_unread: bb.documents.filter(d => d.read_status === "unread").length,
   };
+}
+
+export function addDocumentToBb(bb: Blackboard, name: string, text: string, sections: string[] = []): Document {
+  const doc: Document = {
+    id: `doc_${bb.documents.length + 1}`,
+    name,
+    text,
+    sections: sections.length ? sections : [...text.matchAll(/^#{1,4}\s+(.+)$/gm)].map(m => m[1].trim()),
+    sections_read: [],
+    read_status: "unread",
+  };
+  bb.documents.push(doc);
+  return doc;
 }
 
 export function addEntriesToBb(bb: Blackboard, rawEntries: unknown[], workerId: string): { newEntries: Entry[]; newSignals: Signal[] } {
@@ -147,10 +160,11 @@ export function signalDict(s: Signal) {
   };
 }
 
-export function docDict(d: { id: string; name: string; text: string; sections: string[]; sections_read: string[]; read_status: string }) {
+export function docDict(d: Document) {
   return {
     id: d.id, name: d.name, sections: d.sections,
     sections_read: d.sections_read, read_status: d.read_status,
     text_length: d.text.length,
+    ...(d.version_of && { version_of: d.version_of }),
   };
 }

@@ -7,10 +7,12 @@ import { randomUUID } from "crypto";
 import { mkdirSync, writeFileSync } from "fs";
 import { join } from "path";
 
-import type { Blackboard, Document, Signal } from "./types.js";
+import type { Blackboard, Signal } from "./types.js";
 import { blackboards, saveState, loadState, listAllBlackboards, stateDir, genSignalId } from "./store.js";
-import { bbSummary, addEntriesToBb, entryDict, signalDict, docDict } from "./logic.js";
+import { bbSummary, addDocumentToBb, addEntriesToBb, entryDict, signalDict, docDict } from "./logic.js";
+import { recheckEntries, staleFindings, successorOf } from "./versions.js";
 import {
+  renderAddDocumentVersion, renderStaleFindings,
   renderCreate, renderList, renderAddDocument, renderAddEntries,
   renderAddSignal, renderGetState, renderMarkRead, renderSearch,
   renderConvergence, renderSynthesis, renderIterate, renderSnapshot,
@@ -60,7 +62,8 @@ Workflow — continuing from existing blackboard:
 1. Call bb_list and find the relevant blackboard.
 2. Call bb_get_state to see what was already recorded.
 3. Build on existing entries — add new findings, resolve open signals, address gaps.
-4. Call bb_convergence and bb_synthesis when ready.
+4. If a source document has been revised, call bb_add_document_version so that findings from the old version are re-checked.
+5. Call bb_convergence and bb_synthesis when ready.
 
 Visualization tools:
 - Call bb_diagram to generate a Mermaid graph of the reasoning topology.
@@ -141,7 +144,7 @@ server.tool(
 
 server.tool(
   "bb_add_document",
-  "Register a document's text on the blackboard for provenance tracking. Read the document yourself first, then pass the text here.",
+  "Register a document's text on the blackboard for provenance tracking. Read the document yourself first, then pass the text here. If it replaces a document already on the board, use bb_add_document_version instead.",
   {
     blackboard_id: z.string().describe("The blackboard ID."),
     name: z.string().describe("Document name or file path."),
@@ -152,35 +155,75 @@ server.tool(
     const bb = loadState(blackboard_id);
     if (!bb) return errorResult("Blackboard not found");
 
-    const docId = `doc_${bb.documents.length + 1}`;
-    let detectedSections = sections || [];
-    if (detectedSections.length === 0) {
-      const headerPattern = /^#{1,4}\s+(.+)$/gm;
-      let match;
-      while ((match = headerPattern.exec(text)) !== null) {
-        detectedSections.push(match[1].trim());
-      }
-    }
-    const doc: Document = {
-      id: docId,
-      name,
-      text,
-      sections: detectedSections,
-      sections_read: [],
-      read_status: "unread",
-    };
-    bb.documents.push(doc);
+    const doc = addDocumentToBb(bb, name, text, sections);
     saveState(bb);
 
     const payload = {
-      doc_id: docId,
+      doc_id: doc.id,
       name,
       text_length: text.length,
       sections: doc.sections,
       summary: bbSummary(bb),
     };
 
-    return toolResult(payload, renderAddDocument(docId, name, text.length, doc.sections, bb.documents, bbSummary(bb), bb));
+    return toolResult(payload, renderAddDocument(doc.id, name, text.length, doc.sections, bb.documents, bbSummary(bb), bb));
+  }
+);
+
+// ── Tool: bb_add_document_version ─────────────────────────────────────
+
+server.tool(
+  "bb_add_document_version",
+  "Register a new version of a document already on the blackboard and re-check every finding that cites the old one. Findings whose clause changed are superseded by the new clause; unclear ones, and conclusions resting on either, become disputed so bb_convergence blocks until they are settled.",
+  {
+    blackboard_id: z.string().describe("The blackboard ID."),
+    version_of: z.string().describe("Document ID this one replaces, e.g. doc_1."),
+    name: z.string().describe("Name of the new version."),
+    text: z.string().describe("The full text of the new version."),
+    sections: z.array(z.string()).optional().describe("Section headings found in the document."),
+  },
+  async ({ blackboard_id, version_of, name, text, sections }) => {
+    const bb = loadState(blackboard_id);
+    if (!bb) return errorResult("Blackboard not found");
+    if (!bb.documents.some(d => d.id === version_of)) return errorResult("Document not found");
+    if (!text.trim()) return errorResult("The new version has no text");
+    const newer = successorOf(bb, version_of);
+    if (newer) return errorResult(`${version_of} was already replaced by ${newer.id}. Pass the latest version as version_of.`);
+
+    const doc = addDocumentToBb(bb, name, text, sections);
+    doc.version_of = version_of;
+    const { replacements, conclusions } = recheckEntries(bb, doc);
+    saveState(bb);
+
+    const payload = {
+      doc_id: doc.id,
+      version_of,
+      checks: doc.version_checks,
+      replacements: replacements.map(entryDict),
+      disputed_conclusions: conclusions.map(entryDict),
+      summary: bbSummary(bb),
+    };
+
+    return toolResult(payload, renderAddDocumentVersion(doc, replacements, conclusions, bb));
+  }
+);
+
+// ── Tool: bb_stale_findings ───────────────────────────────────────────
+
+server.tool(
+  "bb_stale_findings",
+  "List findings that a newer document version changed or left unclear, with the old and new clause, plus every live conclusion resting on a superseded, retracted or disputed entry. Read-only.",
+  {
+    blackboard_id: z.string().describe("The blackboard ID."),
+    doc_id: z.string().optional().describe("Only findings affected by this document version (default: all)."),
+  },
+  async ({ blackboard_id, doc_id }) => {
+    const bb = loadState(blackboard_id);
+    if (!bb) return errorResult("Blackboard not found");
+    if (doc_id && !bb.documents.some(d => d.id === doc_id)) return errorResult("Document not found");
+
+    const report = staleFindings(bb, doc_id);
+    return toolResult(report, renderStaleFindings(report));
   }
 );
 

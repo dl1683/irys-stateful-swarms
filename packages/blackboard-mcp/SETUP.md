@@ -61,18 +61,20 @@ This calls `bb_list` — if it returns results, you're connected.
 npm test
 ```
 
-Expects 33/33 passing.
+Every check should pass.
 
-## Tools (14)
+## Tools (16)
 
 | Tool | Purpose |
 |------|---------|
 | `bb_create` | Create a new blackboard for a task |
 | `bb_list` | List all blackboards in this project |
 | `bb_add_document` | Register source text for provenance tracking |
+| `bb_add_document_version` | Register a revised document and re-check findings from the old one |
 | `bb_add_entries` | Record typed findings (observation, analysis, calculation, strategy, gap) |
 | `bb_add_signal` | Flag questions, gaps, and concerns |
 | `bb_get_state` | Get full blackboard state |
+| `bb_stale_findings` | List findings and conclusions affected by a newer version |
 | `bb_mark_read` | Mark document sections as read |
 | `bb_search` | Search entries by content |
 | `bb_convergence` | Check if analysis is complete (blockers: critical signals, disputed entries, unread docs) |
