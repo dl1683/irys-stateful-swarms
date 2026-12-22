@@ -27,6 +27,42 @@ export interface Witness {
   detail?: string;
 }
 
+export type Scalar = number | string;
+
+/** A named value a fact states, and the line of its source it was read from. */
+export interface TrackedValue {
+  name: string;
+  is: Scalar;
+  /** The source line holding the value, as it read at the last check */
+  line?: string;
+  /** Pattern that finds that line again, with the value as its first group */
+  pattern?: string;
+}
+
+/** A conclusion worked out from named values, re-run when they change. */
+export interface Rule {
+  /** e.g. "cart_total >= free_shipping_min" */
+  expr: string;
+  /** Values fixed by the question itself, e.g. { cart_total: 45 } */
+  given?: Record<string, Scalar | boolean>;
+  /** The result at the last run */
+  is?: Scalar | boolean;
+  /** What the entry says for each result: {"true": "...", "false": "..."}, or a template with {result} */
+  says?: { true?: string; false?: string } | string;
+}
+
+export interface Revision {
+  at: string;
+  from: Scalar | boolean;
+  to: Scalar | boolean;
+  reason: string;
+  content_before: string;
+  label_before: string;
+  /** For a value revision: the source line before and after */
+  line_before?: string;
+  line_after?: string;
+}
+
 export interface EntryRisk {
   /** The stale, superseded or retracted entries this one rested on */
   lost: string[];
@@ -60,6 +96,12 @@ export interface Entry {
   inferred_from?: string[];
   witness?: Witness;
   risk?: EntryRisk;
+  /** Reactive memory: the named value this fact states */
+  value?: TrackedValue;
+  /** Reactive memory: how this conclusion is worked out from named values */
+  rule?: Rule;
+  /** Reactive memory: changes made to this entry when its source or inputs changed */
+  revisions?: Revision[];
   /** Status before Live Witness marked it at_risk, restored by bb_reaffirm */
   prior_status?: Entry["status"];
 }

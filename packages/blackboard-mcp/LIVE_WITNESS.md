@@ -122,16 +122,73 @@ entry was marked superseded and everything built on it stayed active.
 Re-registering a document with the same name now updates it in place and
 re-checks every `source` witness on it, instead of creating a second copy.
 
+## v1.4: values, rules and receipts
+
+A stale flag tells you a fact may be wrong. It doesn't tell you what is right
+now. v1.4 closes that gap for the common case, where a source changes a value
+and nothing else.
+
+**Values.** A fact names the one value it states: `value: {name, is}`. When its
+witness attaches, the line that holds the value is found (digits or words up to
+ninety-nine, and "year" vs "years" are both understood). That line is kept as a
+pattern with the value cut out. When the witness later breaks, the pattern is
+matched against the new source:
+
+- If the line is still there with a different value, and every other line the
+  fact pinned is unchanged, the fact is **revised**. Its text and label are
+  rewritten with the new value, the old text is kept in `revisions`, and it
+  stays active.
+- Otherwise it goes stale as before. A line that is gone, a value that appears
+  twice, or another pinned line that changed all count as more than a value
+  change, and those need a person or an agent.
+
+**Rules.** A conclusion carries its working: `rule: {expr, given, says, name}`.
+`expr` is a small expression language (arithmetic, comparisons, and/or/not,
+`a ? b : c`, min/max/abs/round/floor/ceil) over named values. It is parsed by
+hand, with no `eval`. Its inputs become its lineage automatically. When a value
+is revised, every rule downstream runs again, in dependency order:
+
+- Same answer: the conclusion still holds, and nothing resting on it is
+  disturbed. This is where precision comes from. A blunt dependency graph would
+  flag everything downstream.
+- Different answer: the text is rewritten from `says`, and the change carries
+  on to rules that use its `name`.
+- Entries resting on a revised fact or a changed conclusion, but with no rule
+  of their own (advice in plain words), go `at_risk`. They are not rewritten,
+  because only an entry with a rule can be worked out again.
+
+**Receipts.** `bb_receipt` saves an answer: the question, the answer as given,
+and for each cited entry and everything under it, what it said, its value or
+rule result, and the exact source lines. `bb_check_receipt` re-runs those
+witnesses (which revises values and re-runs rules) and compares statement by
+statement. `blackboard-receipt <file>` does the same from a shell, exiting 0 if
+the answer holds and 1 if it changed. With `--offline`, or with no blackboard
+next to the receipt, it checks the pinned lines in the files and pages directly.
+
+**Memo view.** `bb_export` with `format: "memo"` writes the board as a numbered
+memo, grouped as sources, analysis and advice, with a source note beside each
+paragraph. After a change, "Now" shows the memo as a redline against what it
+said when written, with a change bar beside every paragraph that moved and a
+note saying why. `examples/legal_memo_demo.mjs` builds the gratuity example.
+
+What it does not do: rewrite prose. A paragraph of advice that rests on a
+changed conclusion is flagged, never reworded by string substitution. Values
+are matched within one line of the source; a value that moves to a different
+sentence makes the fact stale, not revised.
+
 ## Tools
 
 | Tool | What it does |
 |---|---|
-| `bb_add_entries` | Accepts `witness` and `derived_from` on each entry |
+| `bb_add_entries` | Accepts `witness`, `derived_from`, `value` and `rule` on each entry |
 | `bb_witness` | Attach or replace a witness on existing entries |
 | `bb_verify` | Run witnesses: `scope` is `answer` (default), `all`, or a list of entry IDs |
 | `bb_impact` | Read-only: if this entry were false, what breaks? |
 | `bb_reaffirm` | Settle at-risk entries: `holds` restores them, `retract` retracts them and ripples on |
 | `bb_synthesis` | Verifies the answer's witnesses first (`verify: false` to skip) |
+| `bb_receipt` | Save an answer with what it rests on, to check later |
+| `bb_check_receipt` | Check a receipt: holds, or what changed, from what to what, and why |
+| `bb_export` | `format: "memo"` writes the memo view |
 
 Blackboards without witnesses behave exactly as before.
 

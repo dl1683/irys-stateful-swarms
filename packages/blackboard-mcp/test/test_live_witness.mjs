@@ -1,8 +1,8 @@
 // Live Witness tests: facts that check themselves.
 // Runs the real MCP server over stdio against a throwaway project directory.
-import { spawn } from "child_process";
+import { spawn, spawnSync } from "child_process";
 import { createServer } from "http";
-import { mkdtempSync, writeFileSync, rmSync } from "fs";
+import { mkdtempSync, writeFileSync, rmSync, mkdirSync, copyFileSync, readFileSync } from "fs";
 import { tmpdir } from "os";
 import { join, dirname } from "path";
 import { fileURLToPath } from "url";
@@ -359,6 +359,111 @@ async function main() {
   check("the HTML export carries the blast-radius view", html.includes('id="blastBtn"') && html.includes('id="blastCard"') && html.includes("frameBlast"), exp);
   c4.close();
   http9.close();
+
+  // ── v1.4: values that follow their source, conclusions that recompute ──
+  console.log("\n10. A value moves at its source: the fact is revised, rules re-run, and only what changed is at risk");
+  mkdirSync(join(project, "shop"), { recursive: true });
+  writeFileSync(join(project, "shop/checkout.yaml"), "free_shipping_min: 50\nzone_west_rate: 6.50\n");
+  const c5 = new Client(project);
+  await c5.init();
+  const { blackboard_id: bb10 } = await c5.call("bb_create", { task: "v1.4 reactive" });
+  const r1 = await c5.call("bb_add_entries", { blackboard_id: bb10, entries: [
+    { label: "Free shipping from $50", content: "shop/checkout.yaml sets free shipping from $50.", value: { name: "free_shipping_min", is: 50 }, witness: { kind: "file", target: "shop/checkout.yaml", expect: "free_shipping_min: 50" }, confidence: 0.95 },
+    { label: "West zone rate $6.50", content: "shop/checkout.yaml sets the west zone rate at $6.50.", value: { name: "west_rate", is: 6.5 }, witness: { kind: "file", target: "shop/checkout.yaml", expect: "zone_west_rate: 6.50" }, confidence: 0.9 },
+  ] });
+  const [eMin, eRate] = r1.created_entries.map(e => e.id);
+  check("values are tracked at their source line", r1.created_entries.every(e => e.value?.tracked), r1.created_entries.map(e => e.value));
+  const r2 = await c5.call("bb_add_entries", { blackboard_id: bb10, entries: [
+    { type: "calculation", label: "$45 cart pays shipping", content: "", rule: { expr: "cart_total >= free_shipping_min", given: { cart_total: 45 }, says: { true: "A $45 cart ships free.", false: "A $45 cart pays shipping." } }, confidence: 0.9 },
+    { type: "calculation", label: "$45 cart total", content: "A $45 cart costs $51.50 with shipping.", rule: { expr: "cart_total + (cart_total >= free_shipping_min ? 0 : west_rate)", given: { cart_total: 45 }, says: "A $45 cart costs ${result} with shipping.", name: "cart45_total" }, confidence: 0.9 },
+    { type: "calculation", label: "$120 cart ships free", content: "", rule: { expr: "cart_total >= free_shipping_min", given: { cart_total: 120 }, says: { true: "A $120 cart ships free.", false: "A $120 cart pays shipping." } }, confidence: 0.9 },
+  ] });
+  const [eCalc, eTotal, eBig] = r2.created_entries;
+  check("a rule runs when added, and its text comes from says", eCalc.rule?.is === false && eCalc.content === "A $45 cart pays shipping.", eCalc);
+  check("a rule's inputs become its stated lineage", eCalc.derived_from?.includes(eMin) && eTotal.derived_from?.includes(eRate), [eCalc.derived_from, eTotal.derived_from]);
+  check("a template rule states its number", eTotal.rule?.is === 51.5, eTotal.rule);
+  const r3 = await c5.call("bb_add_entries", { blackboard_id: bb10, entries: [
+    { type: "strategy", label: "Support script", content: `Tell customers with a $45 cart that shipping is extra, per ${eCalc.id}.`, derived_from: [eCalc.id], confidence: 0.8 },
+    { type: "strategy", label: "Banner copy", content: `Banner: free shipping on orders over $50 (${eMin}).`, derived_from: [eMin], confidence: 0.8 },
+    { type: "strategy", label: "Big-cart email", content: `Email big-cart customers that their order ships free, per ${eBig.id}.`, derived_from: [eBig.id], confidence: 0.8 },
+  ] });
+  const [eScript, eBanner, eEmail] = r3.created_entries.map(e => e.id);
+  writeFileSync(join(project, "shop/checkout.yaml"), "free_shipping_min: 40\nzone_west_rate: 6.50\n");
+  let v10 = await c5.call("bb_verify", { blackboard_id: bb10, scope: "all" });
+  const rev = v10.revised?.[0];
+  check("the fact is revised in place, not marked stale", rev?.entry === eMin && rev.from === 50 && rev.to === 40 && v10.broken.length === 0, v10);
+  st = await c5.call("bb_get_state", { blackboard_id: bb10 });
+  check("its text now states the new value", byId(st, eMin).content.includes("$40") && byId(st, eMin).label === "Free shipping from $40" && byId(st, eMin).status === "active", byId(st, eMin));
+  check("the revision keeps what it said before", byId(st, eMin).revised?.was?.includes("$50"), byId(st, eMin).revised);
+  check("the $45 conclusion recomputes and flips", rev.recomputed.some(c => c.entry === eCalc.id && c.from === false && c.to === true) && byId(st, eCalc.id).content === "A $45 cart ships free.", [rev, byId(st, eCalc.id)]);
+  check("a chained total recomputes", byId(st, eTotal.id).content === "A $45 cart costs $45 with shipping.", byId(st, eTotal.id));
+  check("a rule whose answer did not change still holds", rev.still_hold.includes(eBig.id) && byId(st, eBig.id).status === "active", rev);
+  check("what rests on an unchanged rule is not disturbed", byId(st, eEmail).status === "active", byId(st, eEmail));
+  check("prose resting on a changed conclusion is at risk", byId(st, eScript).status === "at_risk", byId(st, eScript));
+  check("prose stating the old value is at risk", byId(st, eBanner).status === "at_risk", byId(st, eBanner));
+  writeFileSync(join(project, "shop/checkout.yaml"), "free_shipping: disabled\nzone_west_rate: 6.50\n");
+  v10 = await c5.call("bb_verify", { blackboard_id: bb10, scope: "all" });
+  check("when the line itself is gone, the fact goes stale as before", v10.broken.some(b => b.entry === eMin), v10);
+
+  console.log("\n11. A statute is amended: the cap is read again from the same sentence");
+  const { blackboard_id: bb11 } = await c5.call("bb_create", { task: "statute" });
+  const law1 = "## Section 19\nA worker may be engaged for at most 48 hours in a week.\n\n## Section 21\nOvertime shall be paid at twice the ordinary rate of wages.\n";
+  await c5.call("bb_add_document", { blackboard_id: bb11, name: "labour_code.txt", text: law1 });
+  const st1 = await c5.call("bb_add_entries", { blackboard_id: bb11, entries: [
+    { label: "Weekly cap 48 hours", content: "Section 19 caps work at 48 hours a week.", source: { document: "doc_1", section: "Section 19", evidence: "at most 48 hours in a week" }, value: { name: "weekly_cap", is: 48 }, confidence: 0.95 },
+  ] });
+  const eCap = st1.created_entries[0].id;
+  const st2 = await c5.call("bb_add_entries", { blackboard_id: bb11, entries: [
+    { type: "analysis", label: "46-hour roster compliant", content: "", rule: { expr: "roster_hours <= weekly_cap", given: { roster_hours: 46 }, says: { true: "The 46-hour delivery roster is within the Section 19 cap.", false: "The 46-hour delivery roster breaches the Section 19 cap." } }, confidence: 0.9 },
+  ] });
+  check("a source witness tracks the value in its sentence", st1.created_entries[0].value?.tracked === true, st1.created_entries[0]);
+  const reReg = await c5.call("bb_add_document", { blackboard_id: bb11, name: "labour_code.txt", text: law1.replace("48 hours", "44 hours") });
+  st = await c5.call("bb_get_state", { blackboard_id: bb11 });
+  check("the amendment revises the cap", byId(st, eCap).content === "Section 19 caps work at 44 hours a week." && byId(st, eCap).status === "active", [reReg.live_witness, byId(st, eCap)]);
+  check("the compliance conclusion flips to a breach", byId(st, st2.created_entries[0].id).content.includes("breaches"), byId(st, st2.created_entries[0].id));
+  const badRule = await c5.call("bb_add_entries", { blackboard_id: bb11, entries: [{ content: "x", rule: { expr: "hours <= nonexistent_cap" } }] });
+  check("a rule naming an unknown value is reported, not stored", (badRule.live_witness.value_errors ?? []).length === 1 && !badRule.created_entries[0].rule, badRule.live_witness);
+
+  console.log("\n12. Answer receipts: issue one, change a source, check it later");
+  writeFileSync(join(project, "shop/checkout.yaml"), "free_shipping_min: 50\nzone_west_rate: 6.50\n");
+  const { blackboard_id: bb12 } = await c5.call("bb_create", { task: "receipts" });
+  const q1 = await c5.call("bb_add_entries", { blackboard_id: bb12, entries: [
+    { label: "Free shipping from $50", content: "Free shipping starts at $50.", value: { name: "free_min", is: 50 }, witness: { kind: "file", target: "shop/checkout.yaml", expect: "free_shipping_min: 50" }, confidence: 0.95 },
+  ] });
+  const q2 = await c5.call("bb_add_entries", { blackboard_id: bb12, entries: [
+    { type: "calculation", label: "$45 cart pays shipping", content: "", rule: { expr: "cart >= free_min", given: { cart: 45 }, says: { true: "A $45 cart ships free.", false: "A $45 cart pays shipping." } }, confidence: 0.9 },
+  ] });
+  const cartId = q2.created_entries[0].id;
+  const rc = await c5.call("bb_receipt", { blackboard_id: bb12, question: "Does a $45 cart ship free?", answer: "No. A $45 cart pays shipping; free shipping starts at $50.", cites: [cartId] });
+  check("a receipt covers the cited conclusion and the fact under it", rc.items === 2 && rc.witnessed === 1 && rc.receipt.startsWith("rcpt-"), rc);
+  let ck = await c5.call("bb_check_receipt", { blackboard_id: bb12, receipt: rc.receipt });
+  check("checked straight away, it holds", ck.verdict === "holds" && ck.changes.length === 0, ck);
+  const cli = (f, extra = []) => spawnSync(process.execPath, [join(__dirname, "..", "dist", "receipt_cli.js"), f, ...extra], { encoding: "utf-8" });
+  let out = cli(rc.file);
+  check("the shell checker agrees, exit code 0", out.status === 0 && /still holds/.test(out.stdout), out);
+  writeFileSync(join(project, "shop/checkout.yaml"), "free_shipping_min: 40\nzone_west_rate: 6.50\n");
+  // Copy the receipt away from the board first, to check it later without the blackboard.
+  const loose = join(mkdtempSync(join(tmpdir(), "rcpt-")), "receipt.json");
+  copyFileSync(rc.file, loose);
+  ck = await c5.call("bb_check_receipt", { blackboard_id: bb12, receipt: rc.receipt });
+  const cc = ck.changes.find(c => c.entry === cartId);
+  check("after the change, the receipt says the answer no longer holds", ck.verdict === "changed" && /no longer holds/.test(ck.summary), ck);
+  check("it shows the cited statement was and now", cc?.was === "A $45 cart pays shipping." && cc?.now === "A $45 cart ships free." && cc?.role === "cited", cc);
+  check("and says why, in words", ck.changes.length === 2 && ck.changes.every(c => /free_min changed from 50 to 40/.test(c.why)) && /because free_min changed from 50 to 40/.test(ck.summary), ck);
+  out = cli(rc.file);
+  check("the shell checker reports the change, exit code 1", out.status === 1 && /was  A \$45 cart pays shipping/.test(out.stdout) && /now  A \$45 cart ships free/.test(out.stdout), out);
+  out = spawnSync(process.execPath, [join(__dirname, "..", "dist", "receipt_cli.js"), loose, "--offline"], { encoding: "utf-8", cwd: project });
+  check("without the blackboard, it checks the file itself and finds the change", out.status === 1 && /CHANGED/.test(out.stdout) && /free_shipping_min: 50/.test(out.stdout), out);
+  out = cli(join(project, "shop/checkout.yaml"));
+  check("a file that is not a receipt is refused, exit code 2", out.status === 2, out);
+  const list = await c5.call("bb_check_receipt", { blackboard_id: bb12 });
+  check("receipts can be listed", list.receipts?.length === 1, list);
+  const memoPath = join(project, "memo.html");
+  const mx = await c5.call("bb_export", { blackboard_id: bb12, path: memoPath, format: "memo", memo: { to: "Ops", re: "Shipping for a $45 cart" } });
+  const memoHtml = readFileSync(memoPath, "utf-8");
+  check("the memo export writes a self-contained page", mx.format === "memo" && memoHtml.includes("Memorandum") && !/<script[^>]+src=|<link[^>]+href=/.test(memoHtml), mx);
+  check("it carries what each paragraph said when written and now", memoHtml.includes("A $45 cart pays shipping.") && memoHtml.includes("A $45 cart ships free.") && memoHtml.includes(rc.receipt), null);
+  c5.close();
 
   rmSync(project, { recursive: true, force: true });
   console.log(`\n=== Results: ${pass} passed, ${fail} failed ===`);

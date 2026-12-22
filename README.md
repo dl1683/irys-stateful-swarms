@@ -1,6 +1,6 @@
 # irys — stateful swarms
 
-> **This fork adds Live Witness to Blackboard MCP.** Memory that persists across sessions goes stale when the world changes underneath it. Live Witness lets each fact check itself against its source and marks what rested on it. In a held-out test, agents answering from memory gave the old, now wrong, answer 2 times out of 10, against 10 out of 10 without it. [Read more](packages/blackboard-mcp/README.md#live-witness-memory-that-notices-when-it-goes-out-of-date).
+> **This fork adds Live Witness to Blackboard MCP.** Memory that persists across sessions goes stale when the world changes underneath it. Live Witness lets each fact check itself against its source. When only a value changed, the fact is rewritten, and every conclusion worked out from it is worked out again, with no model calls. Advice resting on it is flagged, and answers given earlier carry receipts that say whether they still hold. In a held-out test, agents answering from memory gave the old, now wrong, answer 2 times out of 10, against 10 out of 10 without it. [Read more](packages/blackboard-mcp/README.md#live-witness-memory-that-notices-when-it-goes-out-of-date).
 
 **The #1 all-pass rate on [Harvey LAB](https://github.com/harveyai/harvey-labs). No fine-tuning — just Gemini 3.7 Flash (no thinking) and a coordination architecture that makes cheap models outperform expensive ones.**
 

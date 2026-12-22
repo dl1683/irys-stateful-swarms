@@ -12,7 +12,7 @@ export function renderVerify(bb: Blackboard, r: VerifyReport): string {
     boxTop("Blackboard MCP", "bb_verify"),
     boxLine(`Live Witness · scope ${truncate(r.scope, 40)}`),
     boxLine(`${r.in_scope} of ${r.witnesses_on_board} witnesses in scope · ${r.checked} checked · ${r.cached} fresh from cache`),
-    boxLine(`✓ ${r.holds.length} hold   ✗ ${r.broken.length} broke   ? ${r.unreachable.length} unreachable   ↺ ${r.restored.length} restored`),
+    boxLine(`✓ ${r.holds.length} hold   ~ ${r.revised?.length ?? 0} revised   ✗ ${r.broken.length} broke   ? ${r.unreachable.length} unreachable   ↺ ${r.restored.length} restored`),
   ];
   if (r.broken.length) {
     lines.push(boxMid("Broken: No Longer True"));
@@ -21,6 +21,15 @@ export function renderVerify(bb: Blackboard, r: VerifyReport): string {
       lines.push(boxLine(`       ${truncate(b.detail, BOX_W - 12)}`));
       if (b.at_risk.length) lines.push(boxLine(`       blast radius: ${truncate(b.at_risk.join(", "), BOX_W - 26)}`));
       if (b.signal) lines.push(boxLine(`       opened ${b.signal}: re-verify before answering`));
+    }
+  }
+  if (r.revised?.length) {
+    lines.push(boxMid("Revised: Value Moved, Line Still There"));
+    for (const x of r.revised) {
+      lines.push(boxLine(`~ ${x.entry.padEnd(4)} ${truncate(x.detail, BOX_W - 12)}`));
+      for (const c of x.recomputed) lines.push(boxLine(`       recomputed ${c.entry}: ${String(c.from)} → ${String(c.to)}`));
+      if (x.still_hold.length) lines.push(boxLine(`       re-run, unchanged: ${truncate(x.still_hold.join(", "), BOX_W - 30)}`));
+      if (x.at_risk.length) lines.push(boxLine(`       at risk: ${truncate(x.at_risk.join(", "), BOX_W - 22)}`));
     }
   }
   if (r.restored.length) {
@@ -89,6 +98,7 @@ export function liveWitnessNotes(bb: Blackboard, opts: {
   entries?: Entry[];
   ripples?: RippleResult[];
   witnessErrors?: Array<{ id: string; error: string }>;
+  reactiveErrors?: Array<{ id: string; error: string }>;
   verify?: VerifyReport;
 }): string {
   const out: string[] = [];
@@ -100,9 +110,18 @@ export function liveWitnessNotes(bb: Blackboard, opts: {
   if (born.length) out.push(`Live Witness: ${born.map(e => e.id).join(", ")} start at risk: built on facts that no longer hold.`);
   for (const r of opts.ripples ?? []) if (r.at_risk.length) out.push(`Live Witness: ${r.root} changed; ${r.at_risk.join(", ")} now at risk${r.signal ? ` (${r.signal.id})` : ""}.`);
   for (const x of opts.witnessErrors ?? []) out.push(`Live Witness: no witness on ${x.id}: ${x.error}`);
+  for (const x of opts.reactiveErrors ?? []) out.push(`Live Witness: ${x.id}: ${x.error}`);
+  const ruled = (opts.entries ?? []).filter(e => e.rule);
+  if (ruled.length) out.push(`Live Witness: ${ruled.map(e => `${e.id} = ${e.rule!.expr} → ${String(e.rule!.is)}`).join("; ")}. Re-run when its inputs change.`);
   if (opts.verify) {
     const v = opts.verify;
     if (v.in_scope) out.push(`Live Witness: checked ${v.checked} of ${v.witnesses_on_board} witnesses (${v.cached} cached) · ${v.holds.length} hold, ${v.broken.length} broke${v.broken.length ? ` (${v.broken.map(b => b.entry).join(", ")})` : ""}, ${v.unreachable.length} unreachable.`);
+    for (const r of v.revised ?? []) {
+      out.push(`Live Witness: ${r.entry} REVISED: ${r.detail}. Its text now states the new value.`);
+      for (const c of r.recomputed) out.push(`Live Witness: ${c.entry} RECOMPUTED: was ${String(c.from)}, now ${String(c.to)}. Its text has been rewritten; cite the new text.`);
+      if (r.still_hold.length) out.push(`Live Witness: ${r.still_hold.join(", ")} re-run and unchanged: still hold.`);
+      if (r.at_risk.length) out.push(`Live Witness: ${r.at_risk.join(", ")} at risk: they state the old value in prose. Re-check and rewrite them.`);
+    }
     for (const b of v.broken) out.push(`Live Witness: ${b.entry} is STALE: ${b.detail}${b.at_risk.length ? `; ${b.at_risk.join(", ")} rest on it and are at risk` : ""}. Do not cite it: re-read the source and record what it says now.`);
   }
   const stale = bb.entries.filter(e => e.status === "stale");

@@ -1,6 +1,7 @@
 import type { Blackboard, Entry, Signal, EntrySource, BbSummary } from "./types.js";
 import { genEntryId, genSignalId } from "./store.js";
 import { inferPremises, autoSourceWitness, ripple, type RippleResult, type WitnessSpec } from "./witness.js";
+import { startRule } from "./reactive.js";
 
 export function bbSummary(bb: Blackboard): BbSummary {
   const active = bb.entries.filter(e => e.status === "active");
@@ -24,6 +25,8 @@ export interface AddEntriesResult {
   newSignals: Signal[];
   /** Live Witness: agent-specified file/url witnesses still to be attached (they need I/O) */
   witnessSpecs: Array<{ entry: Entry; spec: WitnessSpec }>;
+  /** Reactive memory: values or rules that could not be used, by entry */
+  reactiveErrors: Array<{ id: string; error: string }>;
   ripples: RippleResult[];
 }
 
@@ -32,6 +35,7 @@ export function addEntriesToBb(bb: Blackboard, rawEntries: unknown[], workerId: 
   const newEntries: Entry[] = [];
   const newSignals: Signal[] = [];
   const witnessSpecs: Array<{ entry: Entry; spec: WitnessSpec }> = [];
+  const reactiveErrors: Array<{ id: string; error: string }> = [];
   const ripples: RippleResult[] = [];
   const knownIds = new Set(bb.entries.map(e => e.id));
 
@@ -81,9 +85,34 @@ export function addEntriesToBb(bb: Blackboard, rawEntries: unknown[], workerId: 
     const derived = strList(ed.derived_from).filter(id => knownIds.has(id));
     if (derived.length) entry.derived_from = derived;
 
+    // Reactive memory: a named value this fact states, or a rule this conclusion follows.
+    if (ed.value && typeof ed.value === "object") {
+      const v = ed.value as Record<string, unknown>;
+      const name = typeof v.name === "string" ? v.name.trim() : "";
+      const raw = v.is;
+      const is = typeof raw === "number" ? raw : typeof raw === "string" && raw.trim() !== "" && !Number.isNaN(Number(raw.replace(/,/g, ""))) ? Number(raw.replace(/,/g, "")) : typeof raw === "string" ? raw : undefined;
+      if (/^[A-Za-z_]\w*$/.test(name) && is !== undefined) entry.value = { name, is };
+      else reactiveErrors.push({ id: entry.id, error: "value needs a name (letters, digits, _) and is (a number or text)" });
+    }
+    if (ed.rule && typeof ed.rule === "object") {
+      const r = ed.rule as Record<string, unknown>;
+      if (typeof r.expr === "string" && r.expr.trim()) {
+        entry.rule = { expr: r.expr.trim() };
+        if (r.given && typeof r.given === "object") entry.rule.given = r.given as Record<string, number | string | boolean>;
+        if (typeof r.says === "string" || (r.says && typeof r.says === "object")) entry.rule.says = r.says as never;
+        const asName = typeof r.name === "string" && /^[A-Za-z_]\w*$/.test(r.name) ? r.name : undefined;
+        if (asName) entry.value = { name: asName, is: 0 };
+      } else reactiveErrors.push({ id: entry.id, error: "rule needs expr" });
+    }
+
     bb.entries.push(entry);
     newEntries.push(entry);
     knownIds.add(entry.id);
+
+    if (entry.rule) {
+      const err = startRule(bb, entry);
+      if (err) { reactiveErrors.push({ id: entry.id, error: `rule not used: ${err}` }); if (entry.value?.is === 0 && !ed.value) delete entry.value; }
+    }
 
     // Live Witness: lineage the agent didn't write, and a witness for quoted evidence.
     const inferred = inferPremises(bb, entry);
@@ -176,7 +205,7 @@ export function addEntriesToBb(bb: Blackboard, rawEntries: unknown[], workerId: 
     }
   }
 
-  return { newEntries, newSignals, witnessSpecs, ripples };
+  return { newEntries, newSignals, witnessSpecs, reactiveErrors, ripples };
 }
 
 export function entryDict(e: Entry): Record<string, unknown> {
@@ -200,6 +229,12 @@ export function entryDict(e: Entry): Record<string, unknown> {
     d.witness = { kind: w.kind, target: w.target, ...(w.expect ? { expect: w.expect } : {}), ...(w.pins?.length ? { pins: w.pins.length } : {}), ...(w.also?.length ? { also_watching: w.also.map(a => a.target) } : {}), state: w.state, checks: w.checks, ...(w.last_checked_at ? { last_checked_at: w.last_checked_at } : {}), ...(w.detail ? { detail: w.detail } : {}) };
   }
   if (e.risk) d.risk = e.risk;
+  if (e.value) d.value = { name: e.value.name, is: e.value.is, ...(e.value.pattern ? { tracked: true } : {}) };
+  if (e.rule) d.rule = { expr: e.rule.expr, ...(e.rule.given ? { given: e.rule.given } : {}), is: e.rule.is };
+  if (e.revisions?.length) {
+    const r = e.revisions[e.revisions.length - 1];
+    d.revised = { at: r.at, from: r.from, to: r.to, reason: r.reason, was: r.content_before, times: e.revisions.length };
+  }
   return d;
 }
 

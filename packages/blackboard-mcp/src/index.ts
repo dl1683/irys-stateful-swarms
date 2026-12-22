@@ -19,6 +19,9 @@ import {
 import { renderMermaidDiagram } from "./render/mermaid.js";
 import { renderBlackboardExportHtml } from "./render/html.js";
 import { verify, impact, reaffirm, makeWitness, watchNamedFiles, sha256, type WitnessSpec, type VerifyReport } from "./witness.js";
+import { attachValue } from "./reactive.js";
+import { renderMemoHtml } from "./render/memo.js";
+import { issueReceipt, loadReceipt, listReceipts, compareReceipt, receiptPath } from "./receipt.js";
 import { renderVerify, renderImpact, renderReaffirm, renderWitnessAttach, liveWitnessNotes } from "./render/witness_fmt.js";
 
 // ── Output Mode ───────────────────────────────────────────────────────
@@ -81,7 +84,12 @@ Live Witness — memory that notices when the world changes:
 - Witness the place that shows the values, not a note that only says where they are: if a note sends you to a page, witness the page (kind url). A witness whose target holds none of the entry's values is refused.
 - Use derived_from on analyses to name the entries they rest on. Lineage is also inferred from entry IDs mentioned in the text and from shared numbers, sections and identifiers.
 - Reads check themselves: bb_get_state, bb_search and bb_synthesis re-check the witnesses of what they return (bb_synthesis: only what the answer rests on). A fact whose witness breaks becomes stale, everything resting on it becomes at_risk, and a reverification signal opens. Re-check those with your own tools, then record the new value with supersedes_entries, or call bb_reaffirm.
-- bb_impact shows what would break if an entry were false. bb_verify checks witnesses on demand.`;
+- bb_impact shows what would break if an entry were false. bb_verify checks witnesses on demand.
+
+Reactive memory — conclusions that recompute:
+- When a fact states one value that matters (a threshold, rate, cap, multiplier, date), add value: {name, is} alongside its witness. If the source later changes only that value, the fact is revised in place rather than going stale.
+- When a conclusion follows from values by arithmetic or comparison, add rule: {expr, given, says}. Example: {expr: "cart_total >= free_shipping_min", given: {cart_total: 45}, says: {true: "A $45 cart ships free.", false: "A $45 cart pays shipping."}}. The rule runs now; when an input changes it runs again, its text is rewritten from says, and if the answer did not change nothing downstream is disturbed.
+- Entries marked revised were updated from their source: cite the new text. Their earlier text is kept in revisions.`;
 
 const server = new McpServer({
   name: "blackboard",
@@ -253,6 +261,16 @@ server.tool(
         supersedes_entries: z.array(z.string()).optional().describe("Entry IDs this supersedes."),
         addresses_signals: z.array(z.string()).optional().describe("Signal IDs this resolves."),
         derived_from: z.array(z.string()).optional().describe("Live Witness: entry IDs this entry rests on. If they stop holding, this entry is put at risk."),
+        value: z.object({
+          name: z.string().describe("A name for the value, e.g. free_shipping_min, overtime_multiplier, weekly_hours_cap."),
+          is: z.union([z.number(), z.string()]).describe("The value as the source states it now, e.g. 50."),
+        }).optional().describe("Reactive memory: the one value this fact states. With a witness, the value is followed in its source: if only the value changes, the fact is revised in place and rules using it re-run."),
+        rule: z.object({
+          expr: z.string().describe("How the conclusion follows from named values, e.g. 'cart_total >= free_shipping_min' or 'base_pay * overtime_multiplier'. Operators: + - * / % < <= > >= == != and or not, a ? b : c, min max abs round floor ceil."),
+          given: z.record(z.union([z.number(), z.string(), z.boolean()])).optional().describe("Values fixed by the question, e.g. {cart_total: 45}."),
+          says: z.union([z.object({ true: z.string().optional(), false: z.string().optional() }), z.string()]).optional().describe("What the entry says for each result, e.g. {true: 'A $45 cart ships free.', false: 'A $45 cart pays shipping.'}, or a template like 'Overtime pay is ₹{result} an hour.' Used to rewrite the entry when the result changes."),
+          name: z.string().optional().describe("Name the result so later rules can use it."),
+        }).optional().describe("Reactive memory: a conclusion worked out from named values. It re-runs when they change; if its answer is the same, nothing built on it is disturbed."),
         witness: z.object({
           kind: z.enum(["source", "file", "url"]).describe("source: a registered document; file: a project file; url: a web page."),
           target: z.string().optional().describe("Document ID, project-relative file path, or http(s) URL. Defaults to source.document for kind source."),
@@ -281,11 +299,17 @@ server.tool(
       rawEntries = entries;
     }
 
-    const { newEntries, newSignals, witnessSpecs, ripples } = addEntriesToBb(bb, rawEntries, worker_id || "agent");
+    const { newEntries, newSignals, witnessSpecs, reactiveErrors, ripples } = addEntriesToBb(bb, rawEntries, worker_id || "agent");
     const witnessErrors: Array<{ id: string; error: string }> = [];
     for (const { entry, spec } of witnessSpecs) {
       const r = await makeWitness(bb, entry, spec);
-      if (r.witness) entry.witness = r.witness;
+      if (r.witness) {
+        entry.witness = r.witness;
+        if (entry.value && !entry.rule && r.content !== undefined) {
+          const err = attachValue(entry, r.content);
+          if (err) reactiveErrors.push({ id: entry.id, error: `value not tracked: ${err}` });
+        }
+      }
       else witnessErrors.push({ id: entry.id, error: r.error! });
     }
     for (const entry of newEntries) await watchNamedFiles(entry);
@@ -297,11 +321,12 @@ server.tool(
       live_witness: {
         ripples: ripples.map(r => ({ root: r.root, at_risk: r.at_risk, signal: r.signal?.id })),
         witness_errors: witnessErrors,
+        ...(reactiveErrors.length ? { value_errors: reactiveErrors } : {}),
       },
       summary: bbSummary(bb),
     };
 
-    return toolResult(payload, renderAddEntries(newEntries, newSignals, bb) + liveWitnessNotes(bb, { entries: newEntries, ripples, witnessErrors }));
+    return toolResult(payload, renderAddEntries(newEntries, newSignals, bb) + liveWitnessNotes(bb, { entries: newEntries, ripples, witnessErrors, reactiveErrors }));
   }
 );
 
@@ -706,10 +731,25 @@ server.tool(
   {
     blackboard_id: z.string().describe("The blackboard ID."),
     path: z.string().optional().describe("Output file path. Default: .blackboard/<id>/exports/<timestamp>.html"),
+    format: z.enum(["graph", "memo"]).optional().describe("graph (default): the interactive knowledge graph. memo: the board as a numbered memo with margin notes; if sources changed since it was written, it shows as a redline."),
+    memo: z.object({
+      to: z.string().optional(), from: z.string().optional(), date: z.string().optional(),
+      re: z.string().optional().describe("Subject line. Default: the board's task."),
+      note: z.string().optional().describe("Small print at the foot of the memo."),
+    }).optional().describe("Memo header, for format memo."),
   },
-  async ({ blackboard_id, path }) => {
+  async ({ blackboard_id, path, format, memo }) => {
     const bb = loadState(blackboard_id);
     if (!bb) return errorResult("Blackboard not found");
+
+    if (format === "memo") {
+      const html = renderMemoHtml(bb, memo ?? {});
+      const exportDir = join(stateDir(blackboard_id), "exports");
+      mkdirSync(exportDir, { recursive: true });
+      const outPath = path || join(exportDir, `${new Date().toISOString().replace(/[:.]/g, "-")}-memo.html`);
+      writeFileSync(outPath, html, "utf-8");
+      return toolResult({ path: outPath, blackboard_id: bb.id, format: "memo" }, `Memo exported to ${outPath}`);
+    }
 
     const { html, counts } = renderBlackboardExportHtml(bb);
 
@@ -754,7 +794,11 @@ server.tool(
       if (!e) { errors.push({ id: w.entry_id, error: "entry not found" }); continue; }
       const spec: WitnessSpec = { kind: w.kind, target: w.target, expect: w.expect };
       const r = await makeWitness(bb, e, spec);
-      if (r.witness) { e.witness = r.witness; await watchNamedFiles(e); attached.push(e); }
+      if (r.witness) {
+        e.witness = r.witness;
+        if (e.value && !e.rule && r.content !== undefined) { const err = attachValue(e, r.content); if (err) errors.push({ id: e.id, error: `value not tracked: ${err}` }); }
+        await watchNamedFiles(e); attached.push(e);
+      }
       else errors.push({ id: e.id, error: r.error! });
     }
     saveState(bb);
@@ -818,6 +862,65 @@ server.tool(
 );
 
 // ── Start ─────────────────────────────────────────────────────────────
+
+// ── Answer receipts ───────────────────────────────────────────────────
+
+server.tool(
+  "bb_receipt",
+  "Live Witness: issue a receipt for an answer you are giving. It records the question, the answer, and every fact and conclusion behind it with the exact source lines. Anyone can check it later with bb_check_receipt (or the blackboard-receipt command) to see whether the answer still holds, or exactly what changed.",
+  {
+    blackboard_id: z.string().describe("The blackboard ID."),
+    question: z.string().describe("The question the answer responds to."),
+    answer: z.string().describe("The answer as given."),
+    cites: z.array(z.string()).optional().describe("Entry IDs the answer cites. Default: every active entry the answer would cite."),
+  },
+  async ({ blackboard_id, question, answer, cites }) => {
+    const bb = loadState(blackboard_id);
+    if (!bb) return errorResult("Blackboard not found");
+    const verification = await verify(bb, { scope: cites?.length ? cites : "answer", maxAgeSeconds: 60 });
+    if (verification.checked) saveState(bb);
+    const notYet = (cites ?? []).filter(id => { const e = bb.entries.find(x => x.id === id); return !e || (e.status !== "active" && e.status !== "disputed"); });
+    const r = issueReceipt(bb, question, answer, cites);
+    const witnessed = r.items.filter(i => i.witness).length;
+    const payload = { receipt: r.id, file: receiptPath(bb.id, r.id), cites: r.cites, items: r.items.length, witnessed, ...(notYet.length ? { warning: `cited entries that do not currently hold: ${notYet.join(", ")}` } : {}), verification };
+    const text = `Receipt ${r.id} issued for "${question}".\nIt covers ${r.items.length} facts and conclusions (${witnessed} witnessed at their source).`
+      + (notYet.length ? `\nWarning: ${notYet.join(", ")} do not currently hold; the receipt records them as they are.` : "")
+      + `\nCheck it any time with bb_check_receipt, or from a shell: blackboard-receipt ${payload.file}`
+      + liveWitnessNotes(bb, { verify: verification });
+    return toolResult(payload, text);
+  }
+);
+
+server.tool(
+  "bb_check_receipt",
+  "Live Witness: check an answer receipt against its sources now. Re-runs every witness it rests on (revising values and re-running rules where the source moved) and says whether the answer still holds, or which statements changed, from what to what, and why.",
+  {
+    blackboard_id: z.string().describe("The blackboard ID."),
+    receipt: z.string().optional().describe("Receipt ID. Omit to list receipts."),
+  },
+  async ({ blackboard_id, receipt }) => {
+    const bb = loadState(blackboard_id);
+    if (!bb) return errorResult("Blackboard not found");
+    if (!receipt) {
+      const all = listReceipts(bb.id);
+      return toolResult({ receipts: all }, all.length ? all.map(r => `${r.id}  ${r.issued_at}  ${r.question}`).join("\n") : "No receipts on this blackboard yet.");
+    }
+    const r = loadReceipt(bb.id, receipt);
+    if (!r) return errorResult(`Receipt ${receipt} not found`);
+    const verification = await verify(bb, { scope: r.items.map(i => i.entry), maxAgeSeconds: 0 });
+    saveState(bb);
+    const check = compareReceipt(bb, r);
+    const lines = [check.summary];
+    for (const c of check.changes) {
+      lines.push(`\n${c.entry} (${c.role}) ${c.label}`);
+      if (c.now && c.now !== c.was) { lines.push(`  was: ${c.was}`); lines.push(`  now: ${c.now}`); }
+      else lines.push(`  ${c.was}`);
+      if (c.status_now !== c.status_was) lines.push(`  status: ${c.status_was} → ${c.status_now}`);
+      lines.push(`  why: ${c.why}`);
+    }
+    return toolResult({ ...check, verification }, lines.join("\n"));
+  }
+);
 
 async function main() {
   const transport = new StdioServerTransport();

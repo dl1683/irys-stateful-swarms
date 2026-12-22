@@ -8,12 +8,23 @@ Blackboard MCP gives any AI agent (Claude Code, Codex, or anything that speaks M
 
 Memory that persists has a catch. When a config file, a contract or a web page changes after a session, the blackboard still holds the old fact. The next agent reads it, trusts it and answers wrong, with full confidence. Stateful Codex measured exactly this: after an outside change, the memory-equipped agent got 0 of 10 first answers right, against 7.5 of 10 for an agent with no memory (SC-EVAL-034).
 
-Live Witness gives each fact a way to check itself, with no model calls:
+Live Witness gives each fact a way to check itself, and each conclusion a way to work itself out again, with no model calls:
 
 - **A witness on every fact.** A witness names where the fact came from (a registered document, a project file or a URL) and pins the lines that carry its values: numbers, names, versions, dates, the sentence it paraphrases. If any of those lines changes, the witness breaks. A witness has to hold the values it guards, so pointing one at a note that only says "see rooms.html" is refused, and the error names the page to witness instead.
 - **Reads check themselves.** `bb_get_state` and `bb_search` re-check the witnesses of the entries they return before returning them, so an agent never reads a stale fact as current.
+- **Values that follow their source.** A fact can name the one value it states: `value: {name: "qualifying_years", is: 5}`. The value is found in its source line, written in digits or in words ("five years", "forty-eight hours"). If a later version of the source changes only that value, the fact is rewritten with the new value, not just marked stale.
+- **Conclusions that work themselves out again.** A conclusion can carry its working as a rule, `contract_years >= qualifying_years`, with what it says for each outcome. When an input changes, the rule runs again and the conclusion is rewritten from those outcomes. If the answer comes out the same, nothing built on it is disturbed. If it differs, any advice written in plain words that rests on it is flagged for review, because only rules are rewritten automatically.
 - **Lineage the agent doesn't have to write.** Which facts a conclusion rests on is inferred from the entry IDs it mentions and the values it shares. When a witness breaks, the fact becomes `stale`, everything resting on it becomes `at_risk`, and a re-verification signal opens. If the source changes back, the fact heals.
-- **A blast-radius view.** `bb_export` replays how the break spread, as shown below.
+- **Answer receipts.** `bb_receipt` saves an answer with every fact and source line it rests on. Later, `bb_check_receipt` says whether the answer still holds, or which statements changed, from what to what, and why. The same check runs from a shell or CI: `blackboard-receipt <receipt.json>` exits 0 if the answer holds and 1 if it changed, even without the blackboard.
+- **A memo view.** `bb_export` with `format: "memo"` prints the board as a numbered memo with a source note beside each paragraph. If a source changed after it was written, the memo shows as a redline.
+
+Here, the gratuity rule for fixed-term staff changes from five years of service to one, as it did under India's Labour Codes in November 2025:
+
+![The memo after the rule changed: three paragraphs re-worked, one re-checked with the same answer, two flagged for review](docs/memo-redline.jpg)
+
+Paragraph 1 is rewritten from the source. The eligibility conclusion flips, and the money follows it: Rs 0 becomes Rs 20,769 per worker and Rs 24,92,280 in total. The supervisors' conclusion is re-checked and still holds, so the advice under it stays untouched. Two pieces of advice that said "no provision needed" are flagged for review, and the answer receipt issued that morning now says the answer no longer holds. The working-hours analysis is never re-run, because nothing it uses changed.
+
+When a fact breaks outright (the line is gone, not just the value), `bb_export` can replay how the break spread through the graph:
 
 ![Blast radius: one config change, four conclusions now at risk](docs/blast-radius.jpg)
 
@@ -30,12 +41,15 @@ Live Witness gives each fact a way to check itself, with no model calls:
 | Agent that can also read the files: changed facts right | 10 / 10 | 10 / 10 |
 | Tokens per session | 71.1k | 74.2k |
 
+The table measures witnesses, stale facts and at-risk conclusions. Values that follow their source, rules and receipts came later: `npm test` covers them, but they have not yet been run against agents.
+
 Both misses were facts from web pages. Each time, the agent witnessed a local note that pointed to the page, not the page itself. The refusal described above fixes that. It came after scoring, so the table doesn't include it. Caveats: one model, small numbers, and the scenario author was also a model, working from our brief. When an agent can re-read the files itself, it gets the same score either way. The difference shows when answers come from memory, which is the reason to have memory in the first place.
 
 - Design: [LIVE_WITNESS.md](LIVE_WITNESS.md)
 - Method, all three rounds and raw answers: [eval/silent_drift/RESULTS.md](eval/silent_drift/RESULTS.md)
-- Tests: `npm test` runs 124 checks: the original 50, plus 74 for Live Witness.
-- Demo board: `npm run build && node examples/blast_radius_demo.mjs "$PWD/dist/index.js" /tmp/blast.html`, then open `/tmp/blast.html`.
+- Tests: `npm test` runs 154 checks: the original 50, plus 104 for Live Witness.
+- Legal memo demo: `npm run build`, then `node examples/legal_memo_demo.mjs build /tmp/memo` writes `/tmp/memo/memo.html` and an answer receipt. `node examples/legal_memo_demo.mjs amend /tmp/memo` changes the rule; open the memo again and switch between "As written" and "Now".
+- Blast-radius demo: `node examples/blast_radius_demo.mjs "$PWD/dist/index.js" /tmp/blast.html`, then open `/tmp/blast.html`.
 
 Blackboards without witnesses behave exactly as before.
 
@@ -156,7 +170,7 @@ When a new agent session starts in the same project directory, it calls `bb_list
 
 ## Tools
 
-Blackboard MCP exposes 18 tools:
+Blackboard MCP exposes 20 tools:
 
 ### Core workflow
 
@@ -200,6 +214,10 @@ Blackboard MCP exposes 18 tools:
 | `bb_verify` | Run witnesses: on what the answer cites (default), on everything, or on a list of entries |
 | `bb_impact` | Read-only: if this entry were false, what would break? |
 | `bb_reaffirm` | Settle at-risk entries: `holds` restores them, `retract` retracts them and the change ripples on |
+| `bb_receipt` | Save an answer with every fact and source line it rests on, to check later |
+| `bb_check_receipt` | Check a receipt now: does the answer still hold, and if not, what changed and why |
+
+`bb_add_entries` also takes `value` (the named value a fact states) and `rule` (how a conclusion is worked out from named values, and what it says for each outcome). The package also installs `blackboard-receipt`, which checks a receipt from a shell or CI.
 
 ## Entry types
 
@@ -227,7 +245,7 @@ These relationships form a directed graph. The HTML export visualizes this graph
 
 ## Interactive HTML export
 
-`bb_export` produces a self-contained HTML file with:
+`bb_export` produces a self-contained HTML file. With `format: "memo"` it is a numbered memo with source notes in the margin, shown as a redline if a source changed after it was written. The default is the graph view, with:
 
 - **Force-directed graph**: nodes are findings, edges are relationships, colors indicate type
 - **Briefing tab**: narrative summary with key conclusions, evidence chains, and contradictions

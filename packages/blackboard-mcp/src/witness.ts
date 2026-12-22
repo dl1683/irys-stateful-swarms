@@ -13,6 +13,7 @@ import { readFile, readdir } from "fs/promises";
 import { resolve, relative, isAbsolute, join, basename, dirname } from "path";
 import type { Blackboard, Entry, Signal, Witness, WitnessKind, WitnessState } from "./types.js";
 import { genSignalId, PROJECT_DIR } from "./store.js";
+import { attachValue, reviseValue, recompute, formatValue } from "./reactive.js";
 
 // ── Text helpers ──────────────────────────────────────────────────────
 
@@ -481,13 +482,14 @@ export function autoSourceWitness(bb: Blackboard, entry: Entry): void {
   const at = nowIso();
   const pins = pinLines(doc.text, `${entry.label} ${entry.content}`);
   entry.witness = { kind: "source", target: doc.id, expect: evidence, ...(pins.length ? { pins } : {}), state: "holds", attached_at: at, last_checked_at: at, checks: 1 };
+  if (entry.value && !entry.rule) attachValue(entry, doc.text);
 }
 
 /**
  * Build a witness from an agent's spec and take its first reading.
  * Returns an error instead of attaching a witness that does not hold right now.
  */
-export async function makeWitness(bb: Blackboard, entry: Entry, spec: WitnessSpec, timeoutMs = 5000): Promise<{ witness?: Witness; error?: string }> {
+export async function makeWitness(bb: Blackboard, entry: Entry, spec: WitnessSpec, timeoutMs = 5000): Promise<{ witness?: Witness; error?: string; content?: string }> {
   const kind = spec.kind;
   let target = spec.target?.trim() ?? "";
   let expect = spec.expect?.trim() || undefined;
@@ -523,7 +525,7 @@ export async function makeWitness(bb: Blackboard, entry: Entry, spec: WitnessSpe
   w.checks = 1;
   if (kind === "url") pageCheckedAt.set(target, Date.parse(at));
   w.detail = r.detail;
-  return { witness: w };
+  return { witness: w, content: r.content };
 }
 
 // ── Ripple ────────────────────────────────────────────────────────────
@@ -670,6 +672,8 @@ export interface VerifyReport {
   broken: Array<{ entry: string; detail: string; at_risk: string[]; signal?: string }>;
   unreachable: Array<{ entry: string; detail: string }>;
   restored: Array<{ entry: string; released: string[] }>;
+  /** Facts whose value changed at a source line that is still there: revised in place, with what that recomputed */
+  revised: Array<{ entry: string; name: string; from: unknown; to: unknown; detail: string; recomputed: Array<{ entry: string; from: unknown; to: unknown }>; still_hold: string[]; at_risk: string[]; signal?: string }>;
   closed_signals: string[];
 }
 
@@ -680,6 +684,57 @@ const pageCheckedAt = new Map<string, number>();
 export function answerFootprint(bb: Blackboard, g: Graph = buildGraph(bb)): Set<string> {
   const cited = bb.entries.filter(isCited).map(e => e.id);
   return new Set([...cited, ...ancestors(g, cited).keys()]);
+}
+
+/**
+ * A fact's source changed, but the line that states its value is still there with a new value.
+ * Revise the fact, re-run the rules that use it, and put at risk only what the change reaches:
+ * a conclusion whose rule gives the same answer shields everything resting on it.
+ * Returns false (so the caller marks the fact stale) when the change is more than the value.
+ */
+function reviseInPlace(bb: Blackboard, e: Entry, content: string, detail: string, report: VerifyReport): boolean {
+  const w = e.witness!;
+  const v = e.value!;
+  const oldLine = v.line;
+  const text = norm(content);
+  // Any other line the fact rests on that changed means more than the value moved.
+  const otherLost = (w.pins ?? []).some(p => p !== oldLine && !text.includes(norm(p)));
+  if (otherLost) return false;
+  const rev = reviseValue(e, content, detail);
+  if (!rev) return false;
+  w.pins = pinLines(content, `${e.label} ${e.content}`);
+  if (w.expect && !text.includes(norm(w.expect))) w.expect = v.line;
+  w.state = "holds";
+  const where = w.kind === "source" ? findDoc(bb, w.target)?.name ?? w.target : w.target;
+  const reason = `${rev.name} changed from ${formatValue(rev.from)} to ${formatValue(rev.to)} in ${where}`;
+  w.detail = reason;
+  e.revisions![e.revisions!.length - 1].reason = reason;
+
+  const g = buildGraph(bb);
+  const dependentsOf = (id: string) => [...(g.dependents.get(id)?.keys() ?? [])];
+  const rc = recompute(bb, [e.id], dependentsOf, reason);
+  const rules = new Set(bb.entries.filter(x => x.rule).map(x => x.id));
+  const atRisk: string[] = [];
+  let signal: string | undefined;
+  for (const root of [e.id, ...rc.changed.map(c => c.entry)]) {
+    // What this change reaches without passing through a rule (rules were re-run instead).
+    const reach = new Set<string>();
+    const queue = [root];
+    while (queue.length) {
+      for (const d of dependentsOf(queue.shift()!)) {
+        if (rules.has(d) || reach.has(d) || d === e.id) continue;
+        reach.add(d);
+        queue.push(d);
+      }
+    }
+    if (!reach.size) continue;
+    const exclude = new Set([...descendants(g, [root]).keys()].filter(id => !reach.has(id)));
+    const rr = ripple(bb, root, reason, exclude);
+    atRisk.push(...rr.at_risk.filter(x => !atRisk.includes(x)));
+    signal ??= rr.signal?.id;
+  }
+  report.revised.push({ entry: e.id, name: rev.name, from: rev.from, to: rev.to, detail: reason, recomputed: rc.changed, still_hold: rc.held, at_risk: atRisk, signal });
+  return true;
 }
 
 export async function verify(bb: Blackboard, opts: VerifyOptions = {}): Promise<VerifyReport> {
@@ -712,7 +767,7 @@ export async function verify(bb: Blackboard, opts: VerifyOptions = {}): Promise<
     in_scope: inScope.length,
     checked: due.length,
     cached: inScope.length - due.length,
-    holds: [], broken: [], unreachable: [], restored: [], closed_signals: [],
+    holds: [], broken: [], unreachable: [], restored: [], revised: [], closed_signals: [],
   };
 
   const results = new Map<string, CheckResult>();
@@ -738,6 +793,8 @@ export async function verify(bb: Blackboard, opts: VerifyOptions = {}): Promise<
         unstale(e);
         report.restored.push({ entry: e.id, released: release(bb, e.id) });
       }
+    } else if (r.state === "broken" && e.value?.pattern && !e.rule && r.content !== undefined && reviseInPlace(bb, e, r.content, r.detail, report)) {
+      if (e.status === "stale") { unstale(e); release(bb, e.id); }
     } else if (r.state === "broken") {
       const already = e.status === "stale";
       const rr = markStale(bb, e, r.detail);
