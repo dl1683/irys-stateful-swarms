@@ -102,15 +102,17 @@ blast radius can show "rests on" and "probably rests on" differently.
 4. `bb_synthesis` leaves stale and at-risk entries out of must-include evidence
    and lists them under their own heading, with what changed.
 
-**The blast-radius view.** `bb_export` writes an HTML view of the board in
-which a stale fact gets a red ring and a cross, and the conclusions resting on
-it get a dashed amber ring. On open, and whenever you press `B`, the view plays
-the ripple: a shockwave from the broken witness, a spark along each lineage
-link, and a flash as each dependent is reached, hop by hop. Beside it, a card
-shows what broke, why (the witness's own words), and each fact now at risk,
-with its hop count and whether the link was inferred. Lineage links
-(`derived_from`, inferred premises) are drawn too, solid or dotted.
-`examples/blast_radius_demo.mjs` builds a demo board.
+**The blast-radius view.** In the HTML that `bb_export` writes, a stale fact
+gets a red ring and a cross, and each conclusion resting on it gets a dashed
+amber ring. When the page opens, and whenever you press `B`, the view replays
+the ripple. A thin ring pulses from the broken fact, and a red line travels
+along each lineage link, so each dependent turns amber as the line reaches it.
+Beside the graph, a card says what broke and why, in the witness's own words.
+It also lists every conclusion that rested on the fact, with the link it was
+reached through and whether that link was inferred. Lineage links
+(`derived_from`, inferred premises) are drawn as solid or dotted lines. The
+export uses a light theme. Run `examples/blast_radius_demo.mjs` to build a
+demo board.
 
 ![Blast radius](docs/blast-radius.jpg)
 

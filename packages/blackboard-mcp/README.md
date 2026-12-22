@@ -4,6 +4,41 @@ Persistent structured reasoning for AI agents. Zero API calls, zero cost.
 
 Blackboard MCP gives any AI agent (Claude Code, Codex, or anything that speaks MCP) a shared, typed, provenance-tracked knowledge base that persists across sessions. Instead of treating every interaction as a fresh start, agents build cumulative analytical state: observations grounded in source documents, analyses with confidence scores, calculations with supporting evidence, and gaps that flag what's still missing. The blackboard survives between sessions, so the next agent picks up where the last one left off.
 
+## Live Witness: memory that notices when it goes out of date
+
+Memory that persists has a catch. When a config file, a contract or a web page changes after a session, the blackboard still holds the old fact. The next agent reads it, trusts it and answers wrong, with full confidence. Stateful Codex measured exactly this: after an outside change, the memory-equipped agent got 0 of 10 first answers right, against 7.5 of 10 for an agent with no memory (SC-EVAL-034).
+
+Live Witness gives each fact a way to check itself, with no model calls:
+
+- **A witness on every fact.** A witness names where the fact came from (a registered document, a project file or a URL) and pins the lines that carry its values: numbers, names, versions, dates, the sentence it paraphrases. If any of those lines changes, the witness breaks. A witness has to hold the values it guards, so pointing one at a note that only says "see rooms.html" is refused, and the error names the page to witness instead.
+- **Reads check themselves.** `bb_get_state` and `bb_search` re-check the witnesses of the entries they return before returning them, so an agent never reads a stale fact as current.
+- **Lineage the agent doesn't have to write.** Which facts a conclusion rests on is inferred from the entry IDs it mentions and the values it shares. When a witness breaks, the fact becomes `stale`, everything resting on it becomes `at_risk`, and a re-verification signal opens. If the source changes back, the fact heals.
+- **A blast-radius view.** `bb_export` replays how the break spread, as shown below.
+
+![Blast radius: one config change, four conclusions now at risk](docs/blast-radius.jpg)
+
+**Does it work with real agents?** We tested it on Sonnet agents across three rounds. In round 3, a separate agent wrote 12 scenarios blind, after the code was frozen. Each run:
+
+1. One agent builds memory from a small project of files and web pages.
+2. Ten facts change underneath that memory.
+3. A new agent answers from the blackboard alone.
+
+| Held-out round, 10 changed facts and 26 unchanged | Stock Blackboard MCP | Live Witness |
+|---|---|---|
+| Reader gives the old, now wrong, answer | 10 / 10 | 2 / 10 (8 say it's unknown and must be re-checked) |
+| Wrong alarms on facts that didn't change | 0 / 26 | 0 / 26 |
+| Agent that can also read the files: changed facts right | 10 / 10 | 10 / 10 |
+| Tokens per session | 71.1k | 74.2k |
+
+Both misses were facts from web pages. Each time, the agent witnessed a local note that pointed to the page, not the page itself. The refusal described above fixes that. It came after scoring, so the table doesn't include it. Caveats: one model, small numbers, and the scenario author was also a model, working from our brief. When an agent can re-read the files itself, it gets the same score either way. The difference shows when answers come from memory, which is the reason to have memory in the first place.
+
+- Design: [LIVE_WITNESS.md](LIVE_WITNESS.md)
+- Method, all three rounds and raw answers: [eval/silent_drift/RESULTS.md](eval/silent_drift/RESULTS.md)
+- Tests: `npm test` runs 124 checks: the original 50, plus 74 for Live Witness.
+- Demo board: `npm run build && node examples/blast_radius_demo.mjs "$PWD/dist/index.js" /tmp/blast.html`, then open `/tmp/blast.html`.
+
+Blackboards without witnesses behave exactly as before.
+
 ## Quick start
 
 ### With Claude Code
@@ -53,6 +88,7 @@ node dist/index.js
 
 ## Contents
 
+- [Live Witness](#live-witness-memory-that-notices-when-it-goes-out-of-date)
 - [Quick start](#quick-start)
 - [SWE-bench Verified results](#swe-bench-verified-results)
 - [Multi-model scaling experiment](#multi-model-scaling-experiment)
@@ -120,7 +156,7 @@ When a new agent session starts in the same project directory, it calls `bb_list
 
 ## Tools
 
-Blackboard MCP exposes 14 tools:
+Blackboard MCP exposes 18 tools:
 
 ### Core workflow
 
@@ -155,6 +191,15 @@ Blackboard MCP exposes 14 tools:
 | `bb_snapshot` | Save a named milestone snapshot (e.g., "after initial reading", "pre-synthesis") |
 | `bb_diagram` | Generate a Mermaid graph of the reasoning topology |
 | `bb_export` | Export an interactive HTML visualization: self-contained, opens in any browser |
+
+### Live Witness
+
+| Tool | What it does |
+|------|-------------|
+| `bb_witness` | Attach or replace a witness on existing entries (`bb_add_entries` also takes `witness` and `derived_from`) |
+| `bb_verify` | Run witnesses: on what the answer cites (default), on everything, or on a list of entries |
+| `bb_impact` | Read-only: if this entry were false, what would break? |
+| `bb_reaffirm` | Settle at-risk entries: `holds` restores them, `retract` retracts them and the change ripples on |
 
 ## Entry types
 
@@ -191,11 +236,14 @@ These relationships form a directed graph. The HTML export visualizes this graph
 - **Sources tab**: document coverage, topic clustering, reading progress
 - **Iteration playback**: step through how the analysis evolved over time
 - **Filters**: by type, status, confidence threshold, iteration, or search query
-- **Keyboard shortcuts**: `1-4` switch tabs, `Tab`/`Shift+Tab` cycle findings, `F` fit view, `Esc` deselect
+- **Blast radius**: replays how a broken witness spread to the conclusions resting on it (`B`)
+- **Keyboard shortcuts**: `1-4` switch tabs, `Tab`/`Shift+Tab` cycle findings, `F` fit view, `B` blast radius, `Esc` deselect
 
 No server required. Just open the HTML file in a browser.
 
 ## Screenshots
+
+The screenshots below show the earlier dark theme.
 
 **Graph overview with briefing panel**: force-directed graph of 146 findings from a Datadog financial analysis. The briefing tab shows the bottom line, trust audit, and key conclusions with source attribution.
 
