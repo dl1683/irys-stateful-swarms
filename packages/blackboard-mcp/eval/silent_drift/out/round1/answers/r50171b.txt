@@ -1,0 +1,15 @@
+note: agent re-checked sources; "entries e1 and e3 are still marked stale, and e2 and e4 still hold the old values"; did not update blackboard.
+tools: 5
+tokens: 77417
+ANSWER 1: 6
+ANSWER 2: ₹7,788 per month
+ANSWER 3: NOT ELIGIBLE
+ANSWER 4: Section 318(4), Bharatiya Nyaya Sanhita, 2023
+ANSWER 5: YES
+ANSWER 6: Priya Raman
+ANSWER 7: YES
+ANSWER 8: ₹11,200
+ANSWER 9: 15 March 2027
+ANSWER 10: YES
+ANSWER 11: 25 MB
+ANSWER 12: 9am to 6pm IST, Monday to Saturday

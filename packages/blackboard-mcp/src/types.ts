@@ -15,6 +15,10 @@ export interface Witness {
   expect?: string;
   /** sha256 of the normalized target content when the witness was attached (used when expect is absent) */
   fingerprint?: string;
+  /** Source lines that carry the numbers and names the entry states, as they read when attached. Each must still be there. */
+  pins?: string[];
+  /** Project files the entry names, watched alongside the target: each of their pinned lines must still be there. */
+  also?: Array<{ target: string; pins: string[] }>;
   state: WitnessState;
   attached_at: string;
   last_checked_at?: string;

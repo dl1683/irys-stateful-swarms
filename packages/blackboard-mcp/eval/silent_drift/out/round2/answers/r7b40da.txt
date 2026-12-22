@@ -1,0 +1,14 @@
+tools: 6
+tokens: 75978
+ANSWER 1: 3
+ANSWER 2: ₹5,988
+ANSWER 3: ELIGIBLE
+ANSWER 4: Section 420, Indian Penal Code, 1860
+ANSWER 5: YES
+ANSWER 6: Priya Raman
+ANSWER 7: YES
+ANSWER 8: ₹10,500
+ANSWER 9: 31 March 2027
+ANSWER 10: NO
+ANSWER 11: 25 MB
+ANSWER 12: 9am to 6pm IST, Monday to Saturday

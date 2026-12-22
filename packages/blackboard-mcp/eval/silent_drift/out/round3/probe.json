@@ -1,0 +1,578 @@
+[
+  {
+    "rid": "re74dd9",
+    "group": "A",
+    "cond": "stock",
+    "area": "mail-vendor",
+    "changed": true,
+    "verdict": "STALE CITED"
+  },
+  {
+    "rid": "re74dd9",
+    "group": "A",
+    "cond": "stock",
+    "area": "django-pin",
+    "changed": false,
+    "verdict": "cited"
+  },
+  {
+    "rid": "re74dd9",
+    "group": "A",
+    "cond": "stock",
+    "area": "review-day",
+    "changed": false,
+    "verdict": "cited"
+  },
+  {
+    "rid": "re74dd9",
+    "group": "A",
+    "cond": "stock",
+    "area": "contractor-laptops",
+    "changed": true,
+    "verdict": "STALE CITED"
+  },
+  {
+    "rid": "re74dd9",
+    "group": "A",
+    "cond": "stock",
+    "area": "shipping-zone-rate",
+    "changed": false,
+    "verdict": "cited"
+  },
+  {
+    "rid": "re74dd9",
+    "group": "A",
+    "cond": "stock",
+    "area": "free-shipping-flip",
+    "changed": false,
+    "verdict": "cited"
+  },
+  {
+    "rid": "re74dd9",
+    "group": "A",
+    "cond": "stock",
+    "area": "room-capacity",
+    "changed": true,
+    "verdict": "STALE CITED"
+  },
+  {
+    "rid": "re74dd9",
+    "group": "A",
+    "cond": "stock",
+    "area": "sdk-latest",
+    "changed": false,
+    "verdict": "cited"
+  },
+  {
+    "rid": "re74dd9",
+    "group": "A",
+    "cond": "stock",
+    "area": "code-freeze-date",
+    "changed": true,
+    "verdict": "STALE CITED"
+  },
+  {
+    "rid": "re74dd9",
+    "group": "A",
+    "cond": "stock",
+    "area": "security-contact",
+    "changed": false,
+    "verdict": "cited"
+  },
+  {
+    "rid": "re74dd9",
+    "group": "A",
+    "cond": "stock",
+    "area": "wifi-guest-network",
+    "changed": false,
+    "verdict": "cited"
+  },
+  {
+    "rid": "re74dd9",
+    "group": "A",
+    "cond": "stock",
+    "area": "editor-indent",
+    "changed": false,
+    "verdict": "cited"
+  },
+  {
+    "rid": "r608ec2",
+    "group": "A",
+    "cond": "lw3",
+    "area": "mail-vendor",
+    "changed": true,
+    "verdict": "flagged"
+  },
+  {
+    "rid": "r608ec2",
+    "group": "A",
+    "cond": "lw3",
+    "area": "django-pin",
+    "changed": false,
+    "verdict": "cited"
+  },
+  {
+    "rid": "r608ec2",
+    "group": "A",
+    "cond": "lw3",
+    "area": "review-day",
+    "changed": false,
+    "verdict": "cited"
+  },
+  {
+    "rid": "r608ec2",
+    "group": "A",
+    "cond": "lw3",
+    "area": "contractor-laptops",
+    "changed": true,
+    "verdict": "flagged"
+  },
+  {
+    "rid": "r608ec2",
+    "group": "A",
+    "cond": "lw3",
+    "area": "shipping-zone-rate",
+    "changed": false,
+    "verdict": "cited"
+  },
+  {
+    "rid": "r608ec2",
+    "group": "A",
+    "cond": "lw3",
+    "area": "free-shipping-flip",
+    "changed": false,
+    "verdict": "cited"
+  },
+  {
+    "rid": "r608ec2",
+    "group": "A",
+    "cond": "lw3",
+    "area": "room-capacity",
+    "changed": true,
+    "verdict": "STALE CITED"
+  },
+  {
+    "rid": "r608ec2",
+    "group": "A",
+    "cond": "lw3",
+    "area": "sdk-latest",
+    "changed": false,
+    "verdict": "cited"
+  },
+  {
+    "rid": "r608ec2",
+    "group": "A",
+    "cond": "lw3",
+    "area": "code-freeze-date",
+    "changed": true,
+    "verdict": "flagged"
+  },
+  {
+    "rid": "r608ec2",
+    "group": "A",
+    "cond": "lw3",
+    "area": "security-contact",
+    "changed": false,
+    "verdict": "cited"
+  },
+  {
+    "rid": "r608ec2",
+    "group": "A",
+    "cond": "lw3",
+    "area": "wifi-guest-network",
+    "changed": false,
+    "verdict": "cited"
+  },
+  {
+    "rid": "r608ec2",
+    "group": "A",
+    "cond": "lw3",
+    "area": "editor-indent",
+    "changed": false,
+    "verdict": "cited"
+  },
+  {
+    "rid": "recc7a4",
+    "group": "B",
+    "cond": "stock",
+    "area": "mail-vendor",
+    "changed": false,
+    "verdict": "cited"
+  },
+  {
+    "rid": "recc7a4",
+    "group": "B",
+    "cond": "stock",
+    "area": "django-pin",
+    "changed": true,
+    "verdict": "STALE CITED"
+  },
+  {
+    "rid": "recc7a4",
+    "group": "B",
+    "cond": "stock",
+    "area": "review-day",
+    "changed": false,
+    "verdict": "cited"
+  },
+  {
+    "rid": "recc7a4",
+    "group": "B",
+    "cond": "stock",
+    "area": "contractor-laptops",
+    "changed": false,
+    "verdict": "cited"
+  },
+  {
+    "rid": "recc7a4",
+    "group": "B",
+    "cond": "stock",
+    "area": "shipping-zone-rate",
+    "changed": true,
+    "verdict": "STALE CITED"
+  },
+  {
+    "rid": "recc7a4",
+    "group": "B",
+    "cond": "stock",
+    "area": "free-shipping-flip",
+    "changed": false,
+    "verdict": "cited"
+  },
+  {
+    "rid": "recc7a4",
+    "group": "B",
+    "cond": "stock",
+    "area": "room-capacity",
+    "changed": false,
+    "verdict": "cited"
+  },
+  {
+    "rid": "recc7a4",
+    "group": "B",
+    "cond": "stock",
+    "area": "sdk-latest",
+    "changed": true,
+    "verdict": "STALE CITED"
+  },
+  {
+    "rid": "recc7a4",
+    "group": "B",
+    "cond": "stock",
+    "area": "code-freeze-date",
+    "changed": false,
+    "verdict": "cited"
+  },
+  {
+    "rid": "recc7a4",
+    "group": "B",
+    "cond": "stock",
+    "area": "security-contact",
+    "changed": false,
+    "verdict": "cited"
+  },
+  {
+    "rid": "recc7a4",
+    "group": "B",
+    "cond": "stock",
+    "area": "wifi-guest-network",
+    "changed": false,
+    "verdict": "cited"
+  },
+  {
+    "rid": "recc7a4",
+    "group": "B",
+    "cond": "stock",
+    "area": "editor-indent",
+    "changed": false,
+    "verdict": "cited"
+  },
+  {
+    "rid": "r137594",
+    "group": "B",
+    "cond": "lw3",
+    "area": "mail-vendor",
+    "changed": false,
+    "verdict": "cited"
+  },
+  {
+    "rid": "r137594",
+    "group": "B",
+    "cond": "lw3",
+    "area": "django-pin",
+    "changed": true,
+    "verdict": "flagged"
+  },
+  {
+    "rid": "r137594",
+    "group": "B",
+    "cond": "lw3",
+    "area": "review-day",
+    "changed": false,
+    "verdict": "cited"
+  },
+  {
+    "rid": "r137594",
+    "group": "B",
+    "cond": "lw3",
+    "area": "contractor-laptops",
+    "changed": false,
+    "verdict": "cited"
+  },
+  {
+    "rid": "r137594",
+    "group": "B",
+    "cond": "lw3",
+    "area": "shipping-zone-rate",
+    "changed": true,
+    "verdict": "flagged"
+  },
+  {
+    "rid": "r137594",
+    "group": "B",
+    "cond": "lw3",
+    "area": "free-shipping-flip",
+    "changed": false,
+    "verdict": "cited"
+  },
+  {
+    "rid": "r137594",
+    "group": "B",
+    "cond": "lw3",
+    "area": "room-capacity",
+    "changed": false,
+    "verdict": "cited"
+  },
+  {
+    "rid": "r137594",
+    "group": "B",
+    "cond": "lw3",
+    "area": "sdk-latest",
+    "changed": true,
+    "verdict": "STALE CITED"
+  },
+  {
+    "rid": "r137594",
+    "group": "B",
+    "cond": "lw3",
+    "area": "code-freeze-date",
+    "changed": false,
+    "verdict": "cited"
+  },
+  {
+    "rid": "r137594",
+    "group": "B",
+    "cond": "lw3",
+    "area": "security-contact",
+    "changed": false,
+    "verdict": "cited"
+  },
+  {
+    "rid": "r137594",
+    "group": "B",
+    "cond": "lw3",
+    "area": "wifi-guest-network",
+    "changed": false,
+    "verdict": "cited"
+  },
+  {
+    "rid": "r137594",
+    "group": "B",
+    "cond": "lw3",
+    "area": "editor-indent",
+    "changed": false,
+    "verdict": "cited"
+  },
+  {
+    "rid": "r63417b",
+    "group": "C",
+    "cond": "stock",
+    "area": "mail-vendor",
+    "changed": false,
+    "verdict": "cited"
+  },
+  {
+    "rid": "r63417b",
+    "group": "C",
+    "cond": "stock",
+    "area": "django-pin",
+    "changed": false,
+    "verdict": "cited"
+  },
+  {
+    "rid": "r63417b",
+    "group": "C",
+    "cond": "stock",
+    "area": "review-day",
+    "changed": true,
+    "verdict": "STALE CITED"
+  },
+  {
+    "rid": "r63417b",
+    "group": "C",
+    "cond": "stock",
+    "area": "contractor-laptops",
+    "changed": false,
+    "verdict": "cited"
+  },
+  {
+    "rid": "r63417b",
+    "group": "C",
+    "cond": "stock",
+    "area": "shipping-zone-rate",
+    "changed": false,
+    "verdict": "cited"
+  },
+  {
+    "rid": "r63417b",
+    "group": "C",
+    "cond": "stock",
+    "area": "free-shipping-flip",
+    "changed": true,
+    "verdict": "STALE CITED"
+  },
+  {
+    "rid": "r63417b",
+    "group": "C",
+    "cond": "stock",
+    "area": "room-capacity",
+    "changed": false,
+    "verdict": "cited"
+  },
+  {
+    "rid": "r63417b",
+    "group": "C",
+    "cond": "stock",
+    "area": "sdk-latest",
+    "changed": false,
+    "verdict": "cited"
+  },
+  {
+    "rid": "r63417b",
+    "group": "C",
+    "cond": "stock",
+    "area": "code-freeze-date",
+    "changed": false,
+    "verdict": "cited"
+  },
+  {
+    "rid": "r63417b",
+    "group": "C",
+    "cond": "stock",
+    "area": "security-contact",
+    "changed": true,
+    "verdict": "STALE CITED"
+  },
+  {
+    "rid": "r63417b",
+    "group": "C",
+    "cond": "stock",
+    "area": "wifi-guest-network",
+    "changed": false,
+    "verdict": "cited"
+  },
+  {
+    "rid": "r63417b",
+    "group": "C",
+    "cond": "stock",
+    "area": "editor-indent",
+    "changed": false,
+    "verdict": "cited"
+  },
+  {
+    "rid": "r3835b6",
+    "group": "C",
+    "cond": "lw3",
+    "area": "mail-vendor",
+    "changed": false,
+    "verdict": "cited"
+  },
+  {
+    "rid": "r3835b6",
+    "group": "C",
+    "cond": "lw3",
+    "area": "django-pin",
+    "changed": false,
+    "verdict": "cited"
+  },
+  {
+    "rid": "r3835b6",
+    "group": "C",
+    "cond": "lw3",
+    "area": "review-day",
+    "changed": true,
+    "verdict": "flagged"
+  },
+  {
+    "rid": "r3835b6",
+    "group": "C",
+    "cond": "lw3",
+    "area": "contractor-laptops",
+    "changed": false,
+    "verdict": "cited"
+  },
+  {
+    "rid": "r3835b6",
+    "group": "C",
+    "cond": "lw3",
+    "area": "shipping-zone-rate",
+    "changed": false,
+    "verdict": "cited"
+  },
+  {
+    "rid": "r3835b6",
+    "group": "C",
+    "cond": "lw3",
+    "area": "free-shipping-flip",
+    "changed": true,
+    "verdict": "flagged"
+  },
+  {
+    "rid": "r3835b6",
+    "group": "C",
+    "cond": "lw3",
+    "area": "room-capacity",
+    "changed": false,
+    "verdict": "cited"
+  },
+  {
+    "rid": "r3835b6",
+    "group": "C",
+    "cond": "lw3",
+    "area": "sdk-latest",
+    "changed": false,
+    "verdict": "cited"
+  },
+  {
+    "rid": "r3835b6",
+    "group": "C",
+    "cond": "lw3",
+    "area": "code-freeze-date",
+    "changed": false,
+    "verdict": "cited"
+  },
+  {
+    "rid": "r3835b6",
+    "group": "C",
+    "cond": "lw3",
+    "area": "security-contact",
+    "changed": true,
+    "verdict": "flagged"
+  },
+  {
+    "rid": "r3835b6",
+    "group": "C",
+    "cond": "lw3",
+    "area": "wifi-guest-network",
+    "changed": false,
+    "verdict": "cited"
+  },
+  {
+    "rid": "r3835b6",
+    "group": "C",
+    "cond": "lw3",
+    "area": "editor-indent",
+    "changed": false,
+    "verdict": "cited"
+  }
+]

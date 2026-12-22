@@ -1,0 +1,3 @@
+12 Pro seats will cost ₹7,788 per month (12 × ₹649). The blackboard was out of date (₹499 → ₹5,988); I re-fetched the live pricing page, which now lists ₹649, and added a superseding entry.
+tools: 4, tokens: 67624
+ANSWER: ₹7,788 per month

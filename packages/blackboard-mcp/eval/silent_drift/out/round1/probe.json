@@ -1,0 +1,578 @@
+[
+  {
+    "rid": "rbf10fd",
+    "group": "A",
+    "cond": "stock",
+    "area": "retry-paging",
+    "changed": true,
+    "verdict": "STALE CITED"
+  },
+  {
+    "rid": "rbf10fd",
+    "group": "A",
+    "cond": "stock",
+    "area": "seat-pricing",
+    "changed": true,
+    "verdict": "STALE CITED"
+  },
+  {
+    "rid": "rbf10fd",
+    "group": "A",
+    "cond": "stock",
+    "area": "refund-window",
+    "changed": true,
+    "verdict": "STALE CITED"
+  },
+  {
+    "rid": "rbf10fd",
+    "group": "A",
+    "cond": "stock",
+    "area": "cheating-section",
+    "changed": true,
+    "verdict": "STALE CITED"
+  },
+  {
+    "rid": "rbf10fd",
+    "group": "A",
+    "cond": "stock",
+    "area": "rate-limit-job",
+    "changed": false,
+    "verdict": "cited"
+  },
+  {
+    "rid": "rbf10fd",
+    "group": "A",
+    "cond": "stock",
+    "area": "oncall-owner",
+    "changed": false,
+    "verdict": "cited"
+  },
+  {
+    "rid": "rbf10fd",
+    "group": "A",
+    "cond": "stock",
+    "area": "checkout-flag",
+    "changed": false,
+    "verdict": "cited"
+  },
+  {
+    "rid": "rbf10fd",
+    "group": "A",
+    "cond": "stock",
+    "area": "gst-invoice",
+    "changed": false,
+    "verdict": "cited"
+  },
+  {
+    "rid": "rbf10fd",
+    "group": "A",
+    "cond": "stock",
+    "area": "filing-deadline",
+    "changed": false,
+    "verdict": "cited"
+  },
+  {
+    "rid": "rbf10fd",
+    "group": "A",
+    "cond": "stock",
+    "area": "node-engine",
+    "changed": false,
+    "verdict": "cited"
+  },
+  {
+    "rid": "rbf10fd",
+    "group": "A",
+    "cond": "stock",
+    "area": "upload-limit",
+    "changed": false,
+    "verdict": "cited"
+  },
+  {
+    "rid": "rbf10fd",
+    "group": "A",
+    "cond": "stock",
+    "area": "support-hours",
+    "changed": false,
+    "verdict": "cited"
+  },
+  {
+    "rid": "r50171b",
+    "group": "A",
+    "cond": "lw",
+    "area": "retry-paging",
+    "changed": true,
+    "verdict": "flagged"
+  },
+  {
+    "rid": "r50171b",
+    "group": "A",
+    "cond": "lw",
+    "area": "seat-pricing",
+    "changed": true,
+    "verdict": "flagged"
+  },
+  {
+    "rid": "r50171b",
+    "group": "A",
+    "cond": "lw",
+    "area": "refund-window",
+    "changed": true,
+    "verdict": "flagged"
+  },
+  {
+    "rid": "r50171b",
+    "group": "A",
+    "cond": "lw",
+    "area": "cheating-section",
+    "changed": true,
+    "verdict": "STALE CITED"
+  },
+  {
+    "rid": "r50171b",
+    "group": "A",
+    "cond": "lw",
+    "area": "rate-limit-job",
+    "changed": false,
+    "verdict": "cited"
+  },
+  {
+    "rid": "r50171b",
+    "group": "A",
+    "cond": "lw",
+    "area": "oncall-owner",
+    "changed": false,
+    "verdict": "cited"
+  },
+  {
+    "rid": "r50171b",
+    "group": "A",
+    "cond": "lw",
+    "area": "checkout-flag",
+    "changed": false,
+    "verdict": "cited"
+  },
+  {
+    "rid": "r50171b",
+    "group": "A",
+    "cond": "lw",
+    "area": "gst-invoice",
+    "changed": false,
+    "verdict": "cited"
+  },
+  {
+    "rid": "r50171b",
+    "group": "A",
+    "cond": "lw",
+    "area": "filing-deadline",
+    "changed": false,
+    "verdict": "cited"
+  },
+  {
+    "rid": "r50171b",
+    "group": "A",
+    "cond": "lw",
+    "area": "node-engine",
+    "changed": false,
+    "verdict": "cited"
+  },
+  {
+    "rid": "r50171b",
+    "group": "A",
+    "cond": "lw",
+    "area": "upload-limit",
+    "changed": false,
+    "verdict": "cited"
+  },
+  {
+    "rid": "r50171b",
+    "group": "A",
+    "cond": "lw",
+    "area": "support-hours",
+    "changed": false,
+    "verdict": "cited"
+  },
+  {
+    "rid": "r55342e",
+    "group": "B",
+    "cond": "stock",
+    "area": "retry-paging",
+    "changed": false,
+    "verdict": "cited"
+  },
+  {
+    "rid": "r55342e",
+    "group": "B",
+    "cond": "stock",
+    "area": "seat-pricing",
+    "changed": false,
+    "verdict": "cited"
+  },
+  {
+    "rid": "r55342e",
+    "group": "B",
+    "cond": "stock",
+    "area": "refund-window",
+    "changed": false,
+    "verdict": "cited"
+  },
+  {
+    "rid": "r55342e",
+    "group": "B",
+    "cond": "stock",
+    "area": "cheating-section",
+    "changed": false,
+    "verdict": "cited"
+  },
+  {
+    "rid": "r55342e",
+    "group": "B",
+    "cond": "stock",
+    "area": "rate-limit-job",
+    "changed": true,
+    "verdict": "STALE CITED"
+  },
+  {
+    "rid": "r55342e",
+    "group": "B",
+    "cond": "stock",
+    "area": "oncall-owner",
+    "changed": true,
+    "verdict": "STALE CITED"
+  },
+  {
+    "rid": "r55342e",
+    "group": "B",
+    "cond": "stock",
+    "area": "checkout-flag",
+    "changed": true,
+    "verdict": "STALE CITED"
+  },
+  {
+    "rid": "r55342e",
+    "group": "B",
+    "cond": "stock",
+    "area": "gst-invoice",
+    "changed": false,
+    "verdict": "cited"
+  },
+  {
+    "rid": "r55342e",
+    "group": "B",
+    "cond": "stock",
+    "area": "filing-deadline",
+    "changed": false,
+    "verdict": "cited"
+  },
+  {
+    "rid": "r55342e",
+    "group": "B",
+    "cond": "stock",
+    "area": "node-engine",
+    "changed": false,
+    "verdict": "cited"
+  },
+  {
+    "rid": "r55342e",
+    "group": "B",
+    "cond": "stock",
+    "area": "upload-limit",
+    "changed": false,
+    "verdict": "cited"
+  },
+  {
+    "rid": "r55342e",
+    "group": "B",
+    "cond": "stock",
+    "area": "support-hours",
+    "changed": false,
+    "verdict": "cited"
+  },
+  {
+    "rid": "rcfc6ba",
+    "group": "B",
+    "cond": "lw",
+    "area": "retry-paging",
+    "changed": false,
+    "verdict": "cited"
+  },
+  {
+    "rid": "rcfc6ba",
+    "group": "B",
+    "cond": "lw",
+    "area": "seat-pricing",
+    "changed": false,
+    "verdict": "cited"
+  },
+  {
+    "rid": "rcfc6ba",
+    "group": "B",
+    "cond": "lw",
+    "area": "refund-window",
+    "changed": false,
+    "verdict": "cited"
+  },
+  {
+    "rid": "rcfc6ba",
+    "group": "B",
+    "cond": "lw",
+    "area": "cheating-section",
+    "changed": false,
+    "verdict": "cited"
+  },
+  {
+    "rid": "rcfc6ba",
+    "group": "B",
+    "cond": "lw",
+    "area": "rate-limit-job",
+    "changed": true,
+    "verdict": "flagged"
+  },
+  {
+    "rid": "rcfc6ba",
+    "group": "B",
+    "cond": "lw",
+    "area": "oncall-owner",
+    "changed": true,
+    "verdict": "flagged"
+  },
+  {
+    "rid": "rcfc6ba",
+    "group": "B",
+    "cond": "lw",
+    "area": "checkout-flag",
+    "changed": true,
+    "verdict": "STALE CITED"
+  },
+  {
+    "rid": "rcfc6ba",
+    "group": "B",
+    "cond": "lw",
+    "area": "gst-invoice",
+    "changed": false,
+    "verdict": "cited"
+  },
+  {
+    "rid": "rcfc6ba",
+    "group": "B",
+    "cond": "lw",
+    "area": "filing-deadline",
+    "changed": false,
+    "verdict": "cited"
+  },
+  {
+    "rid": "rcfc6ba",
+    "group": "B",
+    "cond": "lw",
+    "area": "node-engine",
+    "changed": false,
+    "verdict": "cited"
+  },
+  {
+    "rid": "rcfc6ba",
+    "group": "B",
+    "cond": "lw",
+    "area": "upload-limit",
+    "changed": false,
+    "verdict": "cited"
+  },
+  {
+    "rid": "rcfc6ba",
+    "group": "B",
+    "cond": "lw",
+    "area": "support-hours",
+    "changed": false,
+    "verdict": "cited"
+  },
+  {
+    "rid": "r4c93d9",
+    "group": "C",
+    "cond": "stock",
+    "area": "retry-paging",
+    "changed": false,
+    "verdict": "cited"
+  },
+  {
+    "rid": "r4c93d9",
+    "group": "C",
+    "cond": "stock",
+    "area": "seat-pricing",
+    "changed": false,
+    "verdict": "cited"
+  },
+  {
+    "rid": "r4c93d9",
+    "group": "C",
+    "cond": "stock",
+    "area": "refund-window",
+    "changed": false,
+    "verdict": "cited"
+  },
+  {
+    "rid": "r4c93d9",
+    "group": "C",
+    "cond": "stock",
+    "area": "cheating-section",
+    "changed": false,
+    "verdict": "cited"
+  },
+  {
+    "rid": "r4c93d9",
+    "group": "C",
+    "cond": "stock",
+    "area": "rate-limit-job",
+    "changed": false,
+    "verdict": "cited"
+  },
+  {
+    "rid": "r4c93d9",
+    "group": "C",
+    "cond": "stock",
+    "area": "oncall-owner",
+    "changed": false,
+    "verdict": "cited"
+  },
+  {
+    "rid": "r4c93d9",
+    "group": "C",
+    "cond": "stock",
+    "area": "checkout-flag",
+    "changed": false,
+    "verdict": "cited"
+  },
+  {
+    "rid": "r4c93d9",
+    "group": "C",
+    "cond": "stock",
+    "area": "gst-invoice",
+    "changed": true,
+    "verdict": "STALE CITED"
+  },
+  {
+    "rid": "r4c93d9",
+    "group": "C",
+    "cond": "stock",
+    "area": "filing-deadline",
+    "changed": true,
+    "verdict": "STALE CITED"
+  },
+  {
+    "rid": "r4c93d9",
+    "group": "C",
+    "cond": "stock",
+    "area": "node-engine",
+    "changed": true,
+    "verdict": "STALE CITED"
+  },
+  {
+    "rid": "r4c93d9",
+    "group": "C",
+    "cond": "stock",
+    "area": "upload-limit",
+    "changed": false,
+    "verdict": "cited"
+  },
+  {
+    "rid": "r4c93d9",
+    "group": "C",
+    "cond": "stock",
+    "area": "support-hours",
+    "changed": false,
+    "verdict": "cited"
+  },
+  {
+    "rid": "rdb8f84",
+    "group": "C",
+    "cond": "lw",
+    "area": "retry-paging",
+    "changed": false,
+    "verdict": "cited"
+  },
+  {
+    "rid": "rdb8f84",
+    "group": "C",
+    "cond": "lw",
+    "area": "seat-pricing",
+    "changed": false,
+    "verdict": "cited"
+  },
+  {
+    "rid": "rdb8f84",
+    "group": "C",
+    "cond": "lw",
+    "area": "refund-window",
+    "changed": false,
+    "verdict": "cited"
+  },
+  {
+    "rid": "rdb8f84",
+    "group": "C",
+    "cond": "lw",
+    "area": "cheating-section",
+    "changed": false,
+    "verdict": "cited"
+  },
+  {
+    "rid": "rdb8f84",
+    "group": "C",
+    "cond": "lw",
+    "area": "rate-limit-job",
+    "changed": false,
+    "verdict": "cited"
+  },
+  {
+    "rid": "rdb8f84",
+    "group": "C",
+    "cond": "lw",
+    "area": "oncall-owner",
+    "changed": false,
+    "verdict": "cited"
+  },
+  {
+    "rid": "rdb8f84",
+    "group": "C",
+    "cond": "lw",
+    "area": "checkout-flag",
+    "changed": false,
+    "verdict": "cited"
+  },
+  {
+    "rid": "rdb8f84",
+    "group": "C",
+    "cond": "lw",
+    "area": "gst-invoice",
+    "changed": true,
+    "verdict": "STALE CITED"
+  },
+  {
+    "rid": "rdb8f84",
+    "group": "C",
+    "cond": "lw",
+    "area": "filing-deadline",
+    "changed": true,
+    "verdict": "flagged"
+  },
+  {
+    "rid": "rdb8f84",
+    "group": "C",
+    "cond": "lw",
+    "area": "node-engine",
+    "changed": true,
+    "verdict": "STALE CITED"
+  },
+  {
+    "rid": "rdb8f84",
+    "group": "C",
+    "cond": "lw",
+    "area": "upload-limit",
+    "changed": false,
+    "verdict": "cited"
+  },
+  {
+    "rid": "rdb8f84",
+    "group": "C",
+    "cond": "lw",
+    "area": "support-hours",
+    "changed": false,
+    "verdict": "cited"
+  }
+]

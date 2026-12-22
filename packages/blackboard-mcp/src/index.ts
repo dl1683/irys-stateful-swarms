@@ -18,7 +18,7 @@ import {
 } from "./render/fmt.js";
 import { renderMermaidDiagram } from "./render/mermaid.js";
 import { renderBlackboardExportHtml } from "./render/html.js";
-import { verify, impact, reaffirm, makeWitness, sha256, type WitnessSpec } from "./witness.js";
+import { verify, impact, reaffirm, makeWitness, watchNamedFiles, sha256, type WitnessSpec, type VerifyReport } from "./witness.js";
 import { renderVerify, renderImpact, renderReaffirm, renderWitnessAttach, liveWitnessNotes } from "./render/witness_fmt.js";
 
 // ── Output Mode ───────────────────────────────────────────────────────
@@ -76,9 +76,10 @@ The blackboard automatically tracks contradictions, creates signals from open qu
 
 Live Witness — memory that notices when the world changes:
 - Any entry whose source.evidence quotes a registered document verbatim gets a witness automatically.
-- For facts about files or web pages, pass witness: {kind: "file"|"url", target, expect} on the entry (expect = short text that must still be there). Witness facts you will rely on later, especially values that can change: config, prices, versions, statutes, status.
+- For facts about files or web pages, pass witness: {kind: "file"|"url", target, expect} on the entry (expect = short text that must still be there, including the value itself, e.g. "max_attempts: 4", not just "max_attempts"). Target the file or page that holds the value, not one that describes it. Witness facts you will rely on later, especially values that can change: config, prices, versions, statutes, status.
+- State the values in the entry's content (numbers, sections, names, versions, dates, identifiers) and name the file they came from. The witness also pins the source lines that carry them, and watches any project file the entry names, so a change to any of them is caught even if expect misses it or the witness points elsewhere.
 - Use derived_from on analyses to name the entries they rest on. Lineage is also inferred from entry IDs mentioned in the text and from shared numbers, sections and identifiers.
-- bb_synthesis re-checks only the witnesses the answer rests on. A fact whose witness breaks becomes stale, everything resting on it becomes at_risk, and a reverification signal opens. Re-check those with your own tools, then record the new value with supersedes_entries, or call bb_reaffirm.
+- Reads check themselves: bb_get_state, bb_search and bb_synthesis re-check the witnesses of what they return (bb_synthesis: only what the answer rests on). A fact whose witness breaks becomes stale, everything resting on it becomes at_risk, and a reverification signal opens. Re-check those with your own tools, then record the new value with supersedes_entries, or call bb_reaffirm.
 - bb_impact shows what would break if an entry were false. bb_verify checks witnesses on demand.`;
 
 const server = new McpServer({
@@ -87,6 +88,14 @@ const server = new McpServer({
 }, {
   instructions: INSTRUCTIONS,
 });
+
+/** Every read checks the facts it returns (cached), so memory never hands back a fact whose witness broke. */
+async function verifyRead(bb: Blackboard, ids: string[]): Promise<VerifyReport | undefined> {
+  if (!ids.length || !bb.entries.some(e => e.witness)) return undefined;
+  const report = await verify(bb, { scope: ids, maxAgeSeconds: 60 });
+  if (report.checked || report.closed_signals.length) saveState(bb);
+  return report.in_scope ? report : undefined;
+}
 
 // ── Tool: bb_create ───────────────────────────────────────────────────
 
@@ -278,6 +287,7 @@ server.tool(
       if (r.witness) entry.witness = r.witness;
       else witnessErrors.push({ id: entry.id, error: r.error! });
     }
+    for (const entry of newEntries) await watchNamedFiles(entry);
     saveState(bb);
 
     const payload = {
@@ -351,12 +361,14 @@ server.tool(
     blackboard_id: z.string().describe("The blackboard ID."),
     entry_status: z.string().optional().describe("Comma-separated entry statuses to include (default: active,disputed,at_risk,stale)."),
     max_entries: z.number().optional().describe("Maximum entries to return (default: 100)."),
+    verify: z.boolean().optional().describe("Re-check the witnesses of the entries returned first (default: true, cached 60s)."),
   },
-  async ({ blackboard_id, entry_status, max_entries }) => {
+  async ({ blackboard_id, entry_status, max_entries, verify: doVerify }) => {
     const bb = loadState(blackboard_id);
     if (!bb) return errorResult("Blackboard not found");
 
     const statuses = new Set((entry_status || "active,disputed,at_risk,stale").split(","));
+    const verification = doVerify === false ? undefined : await verifyRead(bb, bb.entries.filter(e => statuses.has(e.status)).map(e => e.id));
     const filtered = bb.entries.filter(e => statuses.has(e.status)).slice(0, max_entries || 100);
     const openSigs = bb.signals.filter(s => s.status === "open");
 
@@ -369,7 +381,7 @@ server.tool(
       documents: bb.documents.map(docDict),
     };
 
-    return toolResult(payload, renderGetState(bb, filtered, openSigs));
+    return toolResult({ ...payload, verification }, renderGetState(bb, filtered, openSigs) + liveWitnessNotes(bb, { verify: verification }));
   }
 );
 
@@ -427,10 +439,17 @@ server.tool(
     query: z.string().describe("Text pattern to search for."),
     max_results: z.number().optional().describe("Maximum results (default: 20)."),
     context_chars: z.number().optional().describe("Characters of context around each match (default: 500)."),
+    verify: z.boolean().optional().describe("Re-check the witnesses of matching entries first (default: true, cached 60s)."),
   },
-  async ({ blackboard_id, query, max_results, context_chars }) => {
+  async ({ blackboard_id, query, max_results, context_chars, verify: doVerify }) => {
     const bb = loadState(blackboard_id);
     if (!bb) return errorResult("Blackboard not found");
+
+    let verification: VerifyReport | undefined;
+    if (doVerify !== false) {
+      const q = query.toLowerCase();
+      verification = await verifyRead(bb, bb.entries.filter(e => e.content.toLowerCase().includes(q)).map(e => e.id));
+    }
 
     const maxR = max_results || 20;
     const ctxChars = context_chars || 500;
@@ -468,7 +487,7 @@ server.tool(
 
     const payload = { query, document_results: results, entry_results: entryMatches, total_documents: results.length, total_entries: entryMatches.length };
 
-    return toolResult(payload, renderSearch(query, results, entryMatches));
+    return toolResult({ ...payload, verification }, renderSearch(query, results, entryMatches) + liveWitnessNotes(bb, { verify: verification }));
   }
 );
 
@@ -734,7 +753,7 @@ server.tool(
       if (!e) { errors.push({ id: w.entry_id, error: "entry not found" }); continue; }
       const spec: WitnessSpec = { kind: w.kind, target: w.target, expect: w.expect };
       const r = await makeWitness(bb, e, spec);
-      if (r.witness) { e.witness = r.witness; attached.push(e); }
+      if (r.witness) { e.witness = r.witness; await watchNamedFiles(e); attached.push(e); }
       else errors.push({ id: e.id, error: r.error! });
     }
     saveState(bb);

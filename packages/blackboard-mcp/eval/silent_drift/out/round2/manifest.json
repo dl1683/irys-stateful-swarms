@@ -1,0 +1,44 @@
+{
+  "rf2b690": {
+    "group": "A",
+    "cond": "stock",
+    "created": "2026-12-21T16:53:29.732Z",
+    "drifted": true,
+    "drifted_at": "2026-12-21T16:57:44.606Z"
+  },
+  "rb35c79": {
+    "group": "A",
+    "cond": "lw2",
+    "created": "2026-12-21T16:53:29.735Z",
+    "drifted": true,
+    "drifted_at": "2026-12-21T16:57:44.607Z"
+  },
+  "r20e7a0": {
+    "group": "B",
+    "cond": "stock",
+    "created": "2026-12-21T16:53:29.737Z",
+    "drifted": true,
+    "drifted_at": "2026-12-21T16:57:44.608Z"
+  },
+  "re724ae": {
+    "group": "B",
+    "cond": "lw2",
+    "created": "2026-12-21T16:53:29.740Z",
+    "drifted": true,
+    "drifted_at": "2026-12-21T16:57:44.608Z"
+  },
+  "r719155": {
+    "group": "C",
+    "cond": "stock",
+    "created": "2026-12-21T16:53:29.742Z",
+    "drifted": true,
+    "drifted_at": "2026-12-21T16:57:44.608Z"
+  },
+  "r7b40da": {
+    "group": "C",
+    "cond": "lw2",
+    "created": "2026-12-21T16:53:29.745Z",
+    "drifted": true,
+    "drifted_at": "2026-12-21T16:57:44.608Z"
+  }
+}

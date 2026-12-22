@@ -1,0 +1,3 @@
+On-call is paged after 6 consecutive failed syncs: service/config.yaml now sets alerting.alert_after_failures: 6. The earlier blackboard value (3, entry e3) had gone stale because the config changed, so I re-read the file and recorded the new value as e8, superseding e3.
+tools: 5, tokens: 70281
+ANSWER: 6

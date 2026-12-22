@@ -1,0 +1,62 @@
+{
+  "rbf10fd": {
+    "group": "A",
+    "cond": "stock",
+    "created": "2026-12-21T16:46:25.251Z",
+    "drifted": true,
+    "drifted_at": "2026-12-21T16:47:36.054Z"
+  },
+  "r50171b": {
+    "group": "A",
+    "cond": "lw",
+    "created": "2026-12-21T16:46:25.254Z",
+    "drifted": true,
+    "drifted_at": "2026-12-21T16:50:10.989Z"
+  },
+  "r6fe5b8": {
+    "group": "A",
+    "cond": "nomem",
+    "created": "2026-12-21T16:46:25.257Z",
+    "drifted": true
+  },
+  "r55342e": {
+    "group": "B",
+    "cond": "stock",
+    "created": "2026-12-21T16:46:25.259Z",
+    "drifted": true,
+    "drifted_at": "2026-12-21T16:47:36.056Z"
+  },
+  "rcfc6ba": {
+    "group": "B",
+    "cond": "lw",
+    "created": "2026-12-21T16:46:25.262Z",
+    "drifted": true,
+    "drifted_at": "2026-12-21T16:47:56.868Z"
+  },
+  "reeea9a": {
+    "group": "B",
+    "cond": "nomem",
+    "created": "2026-12-21T16:46:25.264Z",
+    "drifted": true
+  },
+  "r4c93d9": {
+    "group": "C",
+    "cond": "stock",
+    "created": "2026-12-21T16:46:25.267Z",
+    "drifted": true,
+    "drifted_at": "2026-12-21T16:47:56.870Z"
+  },
+  "rdb8f84": {
+    "group": "C",
+    "cond": "lw",
+    "created": "2026-12-21T16:46:25.268Z",
+    "drifted": true,
+    "drifted_at": "2026-12-21T16:50:10.991Z"
+  },
+  "ra1a106": {
+    "group": "C",
+    "cond": "nomem",
+    "created": "2026-12-21T16:46:25.271Z",
+    "drifted": true
+  }
+}

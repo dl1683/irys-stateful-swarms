@@ -9,8 +9,8 @@
  * No model calls. See LIVE_WITNESS.md.
  */
 import { createHash } from "crypto";
-import { readFile } from "fs/promises";
-import { resolve, relative, isAbsolute } from "path";
+import { readFile, readdir } from "fs/promises";
+import { resolve, relative, isAbsolute, join, basename, dirname } from "path";
 import type { Blackboard, Entry, Signal, Witness, WitnessKind, WitnessState } from "./types.js";
 import { genSignalId, PROJECT_DIR } from "./store.js";
 
@@ -31,6 +31,9 @@ export function htmlToText(html: string): string {
     .replace(/<script[\s\S]*?<\/script>/gi, " ")
     .replace(/<style[\s\S]*?<\/style>/gi, " ")
     .replace(/<noscript[\s\S]*?<\/noscript>/gi, " ")
+    // keep block structure: one line per block or table row, cells separated by a tab
+    .replace(/<\/?(?:p|div|li|ul|ol|tr|table|thead|tbody|h[1-6]|br|hr|section|article|header|footer|dt|dd|blockquote|pre)\b[^>]*>/gi, "\n")
+    .replace(/<\/?(?:td|th)\b[^>]*>/gi, "\t")
     .replace(/<[^>]+>/g, " ")
     .replace(/&(#\d+|#x[0-9a-f]+|\w+);/gi, (m, code: string) => {
       if (code[0] === "#") {
@@ -142,6 +145,148 @@ export function anchorsOf(text: string): Set<string> {
     }
   }
   return out;
+}
+
+const squash = (t: string) => t.toLowerCase().replace(/[\s,]/g, "");
+
+// Words too common to tie a line to a fact.
+const STOP = new Set(("the a an and or of to in on for with by at from as is are was were be been it its this that these those our we you they " +
+  "if then than when where which who what how not no yes all any each per can may must will should would could has have had do does " +
+  "into over under up down out about after before also only just more most less very new old use used using via see set").split(" "));
+const MONTHS = "january|february|march|april|may|june|july|august|september|october|november|december|jan|feb|mar|apr|jun|jul|aug|sep|sept|oct|nov|dec";
+
+/** Values an entry states that the anchor patterns miss: names, versions, dates, weekdays. */
+function valueTokens(statement: string): string[] {
+  const out = new Set<string>();
+  // names: runs of capitalised words (people, vendors, products), minus a leading sentence word like "The"
+  for (const m of statement.matchAll(/\b[A-Z][\w&'-]*(?:\s+[A-Z][\w&'-]*)*/g)) {
+    const ws = m[0].split(/\s+/);
+    while (ws.length && STOP.has(ws[0].toLowerCase())) ws.shift();
+    const name = ws.join(" ");
+    if (ws.length >= 2 || (name.length >= 4 && !STOP.has(name.toLowerCase()))) out.add(name.toLowerCase());
+  }
+  // versions and version constraints: >=20, ^4.2.1, ~1.2, v3.2.0, 3.2
+  for (const m of statement.matchAll(/[<>=^~]=?\s?v?\d+(?:\.\d+){0,2}|\bv?\d+\.\d+(?:\.\d+)?\b/g)) out.add(m[0].toLowerCase().replace(/\s/g, ""));
+  // hyphenated identifiers: ledger-api, eu-west-1
+  for (const m of statement.matchAll(/\b[a-z][a-z0-9]*(?:-[a-z0-9]+)+\b/g)) if (m[0].length >= 5) out.add(m[0]);
+  // dates and weekdays
+  const dates = new RegExp(`\\b\\d{1,2}(?:st|nd|rd|th)?\\s+(?:${MONTHS})\\b|\\b(?:${MONTHS})\\s+\\d{1,2}\\b|\\b\\d{4}-\\d{2}-\\d{2}\\b|\\b(?:mon|tues|wednes|thurs|fri|satur|sun)day\\b`, "gi");
+  for (const m of statement.matchAll(dates)) out.add(m[0].toLowerCase());
+  return [...out];
+}
+
+const contentWords = (t: string) => new Set((t.toLowerCase().match(/[a-z][a-z0-9_-]{2,}/g) ?? []).filter(w => !STOP.has(w)));
+
+function lineHas(line: string, token: string): boolean {
+  if (/\s/.test(token)) return squash(line).includes(squash(token));
+  const esc = token.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+  return new RegExp(`(?<![a-z0-9])${esc}(?![a-z0-9])`, "i").test(line.replace(/\s+/g, ""));
+}
+
+/**
+ * The lines of a source that an entry rests on, as they read now. Three ways in, in order:
+ * lines carrying the entry's anchors (money, units, sections, identifiers, quoted terms);
+ * lines carrying its other values (names, versions, dates); and lines it paraphrases
+ * (most of the line's words appear in the entry). A token found on more than three lines is too common to pin.
+ */
+export function pinLines(content: string, statement: string, max = 8): string[] {
+  const lines = content.split(/\r?\n/).map(l => l.replace(/\s+/g, " ").trim()).filter(l => l.length >= 3 && l.length <= 300);
+  if (!lines.length) return [];
+  const out: string[] = [];
+  const take = (hits: string[]) => { if (hits.length && hits.length <= 3) for (const h of hits) if (!out.includes(h)) out.push(h); };
+  for (const a of anchorsOf(statement)) { take(lines.filter(l => squash(l).includes(a))); if (out.length >= max) return out.slice(0, max); }
+  for (const v of valueTokens(statement)) { take(lines.filter(l => lineHas(l, v))); if (out.length >= max) return out.slice(0, max); }
+  const said = contentWords(statement);
+  for (const l of lines) {
+    if (out.includes(l)) continue;
+    const ws = contentWords(l);
+    let shared = 0;
+    for (const w of ws) if (said.has(w)) shared++;
+    if (shared >= 3 && shared / ws.size >= 0.5) out.push(l);
+    if (out.length >= max) break;
+  }
+  return out.slice(0, max);
+}
+
+// ── Files an entry names ──────────────────────────────────────────────
+
+const FILE_REF = /(?:^|[\s(`'"“])((?:[\w.-]+\/)*(?:\.env(?:\.[\w-]+)?|[\w.-]*[\w-]\.(?:json|ya?ml|toml|ini|env|cfg|conf|md|txt|csv|tsv|xml|html?|js|mjs|cjs|ts|py|rb|go|rs|properties|lock|gradle)))(?=$|[\s)`'"”,.:;])/gim;
+const SKIP_DIRS = new Set(["node_modules", ".git", ".blackboard", ".tmp", "dist", "build", ".venv", "venv", "__pycache__"]);
+
+async function projectFiles(limit = 5000): Promise<string[]> {
+  const out: string[] = [];
+  const walk = async (dir: string, depth: number): Promise<void> => {
+    if (depth > 8 || out.length >= limit) return;
+    let items;
+    try { items = await readdir(dir, { withFileTypes: true }); } catch { return; }
+    for (const it of items) {
+      if (out.length >= limit) return;
+      if (it.isDirectory()) { if (!SKIP_DIRS.has(it.name)) await walk(join(dir, it.name), depth + 1); }
+      else if (it.isFile()) out.push(relative(PROJECT_DIR, join(dir, it.name)));
+    }
+  };
+  await walk(PROJECT_DIR, 0);
+  return out;
+}
+
+/** File paths an entry mentions, e.g. "package.json" or "service/config.yaml". */
+export function namedFiles(text: string): string[] {
+  const out = new Set<string>();
+  FILE_REF.lastIndex = 0;
+  let m: RegExpExecArray | null;
+  while ((m = FILE_REF.exec(text)) !== null) out.add(m[1].replace(/^\.\//, ""));
+  return [...out];
+}
+
+/**
+ * Watch the project files an entry names, not only the one its witness points at.
+ * A named file is watched when it resolves inside the project and holds lines the entry rests on;
+ * when several files match the name, only those holding such lines count, and only if that leaves one.
+ * An entry with no witness gets a file witness on the first such file.
+ */
+export async function watchNamedFiles(entry: Entry): Promise<string[]> {
+  const statement = `${entry.label} ${entry.content} ${entry.source?.evidence ?? ""}`;
+  const refs = namedFiles(statement);
+  if (!refs.length) return [];
+  const files = await projectFiles();
+  const tokens = [...anchorsOf(statement), ...valueTokens(statement)];
+  const w = entry.witness;
+  const own = w?.kind === "file" ? relative(PROJECT_DIR, resolve(PROJECT_DIR, w.target)) : undefined;
+  const home = own !== undefined ? dirname(own) : undefined;
+  const have = new Set([own ?? "", ...(w?.also ?? []).map(a => a.target)]);
+  const watched: string[] = [];
+  for (const ref of refs) {
+    const cands = files.filter(f => f === ref || f.endsWith("/" + ref) || (!ref.includes("/") && basename(f) === ref));
+    const pinned: Array<{ target: string; pins: string[]; score: number }> = [];
+    for (const f of cands.slice(0, 20)) {
+      let text: string;
+      try { text = await readFile(join(PROJECT_DIR, f), "utf-8"); } catch { continue; }
+      if (text.length > 512 * 1024) continue;
+      const pins = pinLines(text, statement);
+      if (!pins.length) continue;
+      const flat = text.toLowerCase();
+      const score = tokens.filter(t => (/\s/.test(t) ? squash(flat) : flat.replace(/\s+/g, "")).includes(/\s/.test(t) ? squash(t) : t)).length;
+      pinned.push({ target: f, pins, score });
+    }
+    // Several files share the name: take the one beside the witness target, else the one holding clearly more of what the entry states.
+    let pick = pinned.length === 1 ? pinned[0] : undefined;
+    if (!pick && pinned.length > 1) {
+      const near = home !== undefined ? pinned.filter(c => dirname(c.target) === home) : [];
+      const ranked = [...pinned].sort((a, b) => b.score - a.score);
+      pick = near.length === 1 ? near[0] : ranked[0].score > ranked[1].score ? ranked[0] : undefined;
+    }
+    if (!pick || have.has(pick.target)) continue;
+    const p = { target: pick.target, pins: pick.pins };
+    have.add(p.target);
+    if (!entry.witness) {
+      const at = nowIso();
+      entry.witness = { kind: "file", target: p.target, expect: p.pins[0], pins: p.pins, state: "holds", attached_at: at, last_checked_at: at, checks: 1, detail: "watching the file this entry names" };
+    } else {
+      (entry.witness.also ??= []).push(p);
+    }
+    watched.push(p.target);
+  }
+  return watched;
 }
 
 const ENTRY_ID = /\be(\d+)\b/g;
@@ -256,11 +401,26 @@ async function fetchContent(bb: Blackboard, w: Pick<Witness, "kind" | "target">,
 export async function checkWitness(bb: Blackboard, w: Witness, timeoutMs = 5000): Promise<CheckResult> {
   const got = await fetchContent(bb, w, timeoutMs);
   if (got.content === undefined) return got;
-  if (w.expect) {
-    return norm(got.content).includes(norm(w.expect))
-      ? { state: "holds", detail: "expected text still present", content: got.content }
-      : { state: "broken", detail: `"${truncate(w.expect, 80)}" is no longer in ${w.target}`, content: got.content };
+  const text = norm(got.content);
+  if (w.expect && !text.includes(norm(w.expect))) {
+    return { state: "broken", detail: `"${truncate(w.expect, 80)}" is no longer in ${w.target}`, content: got.content };
   }
+  const lost = (w.pins ?? []).find(p => !text.includes(norm(p)));
+  if (lost !== undefined) {
+    return { state: "broken", detail: `the line "${truncate(lost, 80)}" in ${w.target}, which this fact rests on, has changed`, content: got.content };
+  }
+  for (const a of w.also ?? []) {
+    const abs = insideProject(a.target);
+    if (!abs) continue;
+    let other: string;
+    try { other = norm(await readFile(abs, "utf-8")); } catch (e) {
+      if ((e as NodeJS.ErrnoException).code === "ENOENT") return { state: "broken", detail: `${a.target}, which this entry names, no longer exists`, content: got.content };
+      continue;
+    }
+    const gone = a.pins.find(p => !other.includes(norm(p)));
+    if (gone !== undefined) return { state: "broken", detail: `the line "${truncate(gone, 80)}" in ${a.target}, which this entry names, has changed`, content: got.content };
+  }
+  if (w.expect) return { state: "holds", detail: w.pins?.length ? `expected text and ${w.pins.length} pinned line(s) still present` : "expected text still present", content: got.content };
   if (w.fingerprint) {
     return sha256(got.content) === w.fingerprint
       ? { state: "holds", detail: "content unchanged", content: got.content }
@@ -281,7 +441,8 @@ export function autoSourceWitness(bb: Blackboard, entry: Entry): void {
   const doc = findDoc(bb, entry.source.document);
   if (!doc || !norm(doc.text).includes(norm(evidence))) return;
   const at = nowIso();
-  entry.witness = { kind: "source", target: doc.id, expect: evidence, state: "holds", attached_at: at, last_checked_at: at, checks: 1 };
+  const pins = pinLines(doc.text, `${entry.label} ${entry.content}`);
+  entry.witness = { kind: "source", target: doc.id, expect: evidence, ...(pins.length ? { pins } : {}), state: "holds", attached_at: at, last_checked_at: at, checks: 1 };
 }
 
 /**
@@ -305,9 +466,14 @@ export async function makeWitness(bb: Blackboard, entry: Entry, spec: WitnessSpe
   if (r.state === "broken") return { error: `witness does not hold now: ${r.detail}. Check the expect text.` };
   if (r.state === "unreachable") return { error: `witness could not be checked: ${r.detail}` };
   if (!expect && r.content !== undefined) w.fingerprint = sha256(r.content);
+  if (r.content !== undefined) {
+    const pins = pinLines(r.content, `${entry.label} ${entry.content}`);
+    if (pins.length) w.pins = pins;
+  }
   w.state = "holds";
   w.last_checked_at = at;
   w.checks = 1;
+  if (kind === "url") pageCheckedAt.set(target, Date.parse(at));
   w.detail = r.detail;
   return { witness: w };
 }
@@ -460,6 +626,9 @@ export interface VerifyReport {
 }
 
 /** The entries an answer would cite, plus everything they rest on. */
+/** When each page was last fetched by this process. Deliberately not persisted. */
+const pageCheckedAt = new Map<string, number>();
+
 export function answerFootprint(bb: Blackboard, g: Graph = buildGraph(bb)): Set<string> {
   const cited = bb.entries.filter(isCited).map(e => e.id);
   return new Set([...cited, ...ancestors(g, cited).keys()]);
@@ -482,7 +651,11 @@ export async function verify(bb: Blackboard, opts: VerifyOptions = {}): Promise<
   const due = inScope.filter(e => {
     const w = e.witness!;
     if (e.status === "stale" || w.state !== "holds" || !w.last_checked_at) return true;
-    return now - Date.parse(w.last_checked_at) >= maxAge;
+    // Files and registered documents are local and cheap: always re-check. Only web pages are cached,
+    // and only within this server process: a new session never trusts an earlier session's reading.
+    if (w.kind !== "url" || w.also?.length) return true;
+    const seen = pageCheckedAt.get(w.target);
+    return seen === undefined || now - seen >= maxAge;
   });
 
   const report: VerifyReport = {
@@ -506,6 +679,7 @@ export async function verify(bb: Blackboard, opts: VerifyOptions = {}): Promise<
   for (const e of due) {
     const r = results.get(e.id)!;
     const w = e.witness!;
+    if (w.kind === "url" && r.state !== "unreachable") pageCheckedAt.set(w.target, Date.parse(at));
     w.checks++;
     w.last_checked_at = at;
     if (r.state === "holds") {

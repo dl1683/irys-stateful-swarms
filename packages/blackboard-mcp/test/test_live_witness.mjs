@@ -176,6 +176,23 @@ async function main() {
   check("reverted file restores the fact", heal.restored.some(r => r.entry === obsRetry && r.released.includes(calc)), heal);
   check("and closes its reverification signal", heal.closed_signals.length === 1, heal);
 
+  // Plain reads check too: an agent that only calls bb_get_state or bb_search still sees the change.
+  writeFileSync(join(project, "config.yaml"), "retry:\n  max_attempts: 5\n  backoff_ms: 200\n");
+  st = await c.call("bb_get_state", { blackboard_id: bb2 });
+  check("bb_get_state re-checks what it returns", byId(st, obsRetry)?.status === "stale" && byId(st, calc)?.status === "at_risk" && st.verification?.broken?.length === 1, st.verification);
+  writeFileSync(join(project, "config.yaml"), "retry:\n  max_attempts: 3\n  backoff_ms: 200\n");
+  const found = await c.call("bb_search", { blackboard_id: bb2, query: "max_attempts" });
+  check("bb_search re-checks matches: the fact heals", found.entry_results.some(e => e.entry_id === obsRetry && e.status === "active") && found.verification?.restored?.length === 1, found.verification);
+
+  // A weak expect does not hide a change: the witness also pins the lines that carry what the entry states.
+  writeFileSync(join(project, "flags.json"), '{\n  "new_checkout": { "enabled": true, "rollout_percent": 100 },\n  "dark_mode": { "enabled": false, "rollout_percent": 0 },\n  "saved_cards": { "enabled": true, "rollout_percent": 50 }\n}\n');
+  const fl = await c.call("bb_add_entries", { blackboard_id: bb2, entries: [{ label: "Live features", content: "new_checkout is live at 100%; saved_cards at 50%; dark_mode is off.", witness: { kind: "file", target: "flags.json", expect: '"dark_mode": { "enabled": false' }, confidence: 0.9 }] });
+  const flId = fl.created_entries[0].id;
+  check("witness pins the lines for each value the entry states", fl.created_entries[0].witness?.pins === 3, fl.created_entries[0].witness);
+  writeFileSync(join(project, "flags.json"), '{\n  "new_checkout": { "enabled": false, "rollout_percent": 0 },\n  "dark_mode": { "enabled": false, "rollout_percent": 0 },\n  "saved_cards": { "enabled": true, "rollout_percent": 50 }\n}\n');
+  const flv = await c.call("bb_verify", { blackboard_id: bb2, scope: [flId] });
+  check("a change the expect text does not cover still breaks the witness", flv.broken.some(b => b.entry === flId && b.detail.includes("new_checkout")), flv);
+
   // ── 3. Verify only what the answer rests on ──
   console.log("\n3. Cost: only witnesses on the answer's path are checked");
   const { blackboard_id: bb3 } = await c.call("bb_create", { task: "Footprint test" });
@@ -189,7 +206,7 @@ async function main() {
   const fp = await c.call("bb_verify", { blackboard_id: bb3 });
   check("answer scope checks 3 of 40 witnesses", fp.witnesses_on_board === 40 && fp.in_scope === 3 && fp.checked === 3, fp);
   const cache = await c.call("bb_verify", { blackboard_id: bb3, max_age_seconds: 600 });
-  check("fresh results come from cache", cache.checked === 0 && cache.cached === 3, cache);
+  check("local witnesses are always re-checked, never served from cache", cache.checked === 3 && cache.cached === 0, cache);
 
   // ── 4. URL witnesses ──
   console.log("\n4. URL witnesses: changed, gone, and unreachable pages");
@@ -212,6 +229,16 @@ async function main() {
   status = 200; page = page.replace("is 5%", "is 18%");
   uv = await c.call("bb_verify", { blackboard_id: bb4 });
   check("changed page breaks the witness", uv.broken.some(b => b.entry === obsGst), uv);
+  page = "<html><body><table><tr><td>Office furniture</td><td>GST 12%</td></tr><tr><td>Books</td><td>GST 0%</td></tr></table></body></html>";
+  const row = await c.call("bb_add_entries", { blackboard_id: bb4, entries: [{ content: "Order 1043: ₹10,000 office furniture at 12% GST = ₹11,200.", witness: { kind: "url", target: url, expect: "Office furniture" }, confidence: 0.9 }] });
+  check("a table row is one pinned line", row.created_entries[0].witness?.pins === 1, row.created_entries[0].witness);
+  page = page.replace("GST 12%", "GST 5%");
+  uv = await c.call("bb_verify", { blackboard_id: bb4, scope: [row.created_entries[0].id] });
+  check("the rate changing in that row breaks it, though the expect text is still there", uv.broken.some(b => b.entry === row.created_entries[0].id), uv);
+  page = "<html><body><h1>Rates</h1><p>GST on restaurant services is 18%.</p></body></html>";
+  const ucache = await c.call("bb_add_entries", { blackboard_id: bb4, entries: [{ content: "GST on restaurant services is 18%.", witness: { kind: "url", target: url, expect: "restaurant services is 18%" }, confidence: 0.9 }] });
+  uv = await c.call("bb_verify", { blackboard_id: bb4, scope: [ucache.created_entries[0].id], max_age_seconds: 600 });
+  check("a freshly checked page is served from cache", uv.cached === 1 && uv.checked === 0, uv);
   status = 404;
   const { blackboard_id: bb5 } = await c.call("bb_create", { task: "404 test" });
   status = 200; page = "<p>Circular 12/2026 is in force.</p>";
@@ -251,6 +278,46 @@ async function main() {
   uv = await c2.call("bb_verify", { blackboard_id: bb2 });
   check("drift caught in a new session", uv.broken.some(b => b.entry === obsRetry) && uv.broken.some(b => b.entry === obsBackoff), uv);
   c2.close();
+
+  // ── v1.2: names, versions, paraphrases, named files ──
+  console.log("\n8. Pins cover names, versions and paraphrased lines; entries watch the files they name");
+  const { mkdirSync } = await import("fs");
+  mkdirSync(join(project, "ops"), { recursive: true });
+  mkdirSync(join(project, "api"), { recursive: true });
+  mkdirSync(join(project, "web"), { recursive: true });
+  writeFileSync(join(project, "ops/oncall.json"), '{\n  "primary": "Priya Raman",\n  "secondary": "Dev Kapoor",\n  "escalation_minutes": 15\n}\n');
+  writeFileSync(join(project, "api/package.json"), '{\n  "name": "ledger-api",\n  "engines": { "node": ">=18" }\n}\n');
+  writeFileSync(join(project, "api/DEPLOY.md"), "Staging and production run Node 18 LTS.\n");
+  writeFileSync(join(project, "web/package.json"), '{\n  "name": "web",\n  "engines": { "node": ">=20" }\n}\n');
+  writeFileSync(join(project, "policy.md"), "# Devices\nContractors may use personal laptops for client work.\nEmployees get a company laptop.\n");
+  const c3 = new Client(project);
+  await c3.init();
+  const { blackboard_id: bb8 } = await c3.call("bb_create", { task: "v1.2" });
+  const v12 = await c3.call("bb_add_entries", { blackboard_id: bb8, entries: [
+    { content: "Payments on-call primary is Priya Raman; escalate to the secondary after 15 minutes.", witness: { kind: "file", target: "ops/oncall.json", expect: "\"escalation_minutes\": 15" }, confidence: 0.9 },
+    { content: "ledger-api package.json requires Node >=18; our hosts run Node 18 LTS, so they meet it.", witness: { kind: "file", target: "api/DEPLOY.md", expect: "Node 18 LTS" }, confidence: 0.9 },
+    { content: "Contractors may use personal laptops for client work.", witness: { kind: "file", target: "policy.md", expect: "personal laptops" }, confidence: 0.9 },
+    { content: "Escalation is in ops/oncall.json: the secondary is Dev Kapoor.", confidence: 0.9 },
+    { content: "Every app's package.json sets an engines field.", confidence: 0.6 },
+  ] });
+  const [eName, eNode, eProse, eAuto, eAmbig] = v12.created_entries;
+  check("a person's name pins its line", eName.witness?.pins >= 1, eName.witness);
+  check("a version constraint in a named file is watched, though the witness points elsewhere", (eNode.witness?.also_watching ?? []).includes("api/package.json"), eNode.witness);
+  check("a paraphrased line is pinned", eProse.witness?.pins >= 1, eProse.witness);
+  check("an entry with no witness gets one on the file it names", eAuto.witness?.kind === "file" && eAuto.witness.target === "ops/oncall.json", eAuto);
+  check("a file name that matches several files with no stated value is not watched", !eAmbig.witness, eAmbig);
+  let v8 = await c3.call("bb_verify", { blackboard_id: bb8, scope: "all" });
+  check("no false alarms before anything changes", v8.broken.length === 0, v8);
+  writeFileSync(join(project, "ops/oncall.json"), '{\n  "primary": "Arjun Mehta",\n  "secondary": "Dev Kapoor",\n  "escalation_minutes": 15\n}\n');
+  writeFileSync(join(project, "api/package.json"), '{\n  "name": "ledger-api",\n  "engines": { "node": ">=20" }\n}\n');
+  writeFileSync(join(project, "policy.md"), "# Devices\nContractors must not use personal laptops for client work.\nEmployees get a company laptop.\n");
+  v8 = await c3.call("bb_verify", { blackboard_id: bb8, scope: "all" });
+  const brokenIds = v8.broken.map(b => b.entry);
+  check("a changed name breaks the witness, though its expect still matches", brokenIds.includes(eName.id), v8);
+  check("a changed version in the named file breaks the witness", brokenIds.includes(eNode.id) && v8.broken.find(b => b.entry === eNode.id).detail.includes("api/package.json"), v8);
+  check("a changed modal verb breaks the paraphrase pin", brokenIds.includes(eProse.id), v8);
+  check("an unrelated line changing leaves the auto witness alone", !brokenIds.includes(eAuto.id), v8);
+  c3.close();
 
   rmSync(project, { recursive: true, force: true });
   console.log(`\n=== Results: ${pass} passed, ${fail} failed ===`);

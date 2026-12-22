@@ -103,6 +103,9 @@ export function liveWitnessNotes(bb: Blackboard, opts: {
   if (opts.verify) {
     const v = opts.verify;
     if (v.in_scope) out.push(`Live Witness: checked ${v.checked} of ${v.witnesses_on_board} witnesses (${v.cached} cached) · ${v.holds.length} hold, ${v.broken.length} broke${v.broken.length ? ` (${v.broken.map(b => b.entry).join(", ")})` : ""}, ${v.unreachable.length} unreachable.`);
+    for (const b of v.broken) out.push(`Live Witness: ${b.entry} is STALE: ${b.detail}${b.at_risk.length ? `; ${b.at_risk.join(", ")} rest on it and are at risk` : ""}. Do not cite it: re-read the source and record what it says now.`);
   }
+  const stale = bb.entries.filter(e => e.status === "stale");
+  if (stale.length && !opts.entries) out.push(`Live Witness: stale (do not cite until re-checked): ${stale.map(e => e.id).join(", ")}.`);
   return out.length ? "\n" + out.join("\n") : "";
 }

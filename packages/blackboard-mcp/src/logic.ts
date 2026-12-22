@@ -197,7 +197,7 @@ export function entryDict(e: Entry): Record<string, unknown> {
   if (e.inferred_from?.length) d.inferred_from = e.inferred_from;
   if (e.witness) {
     const w = e.witness;
-    d.witness = { kind: w.kind, target: w.target, ...(w.expect ? { expect: w.expect } : {}), state: w.state, checks: w.checks, ...(w.last_checked_at ? { last_checked_at: w.last_checked_at } : {}), ...(w.detail ? { detail: w.detail } : {}) };
+    d.witness = { kind: w.kind, target: w.target, ...(w.expect ? { expect: w.expect } : {}), ...(w.pins?.length ? { pins: w.pins.length } : {}), ...(w.also?.length ? { also_watching: w.also.map(a => a.target) } : {}), state: w.state, checks: w.checks, ...(w.last_checked_at ? { last_checked_at: w.last_checked_at } : {}), ...(w.detail ? { detail: w.detail } : {}) };
   }
   if (e.risk) d.risk = e.risk;
   return d;

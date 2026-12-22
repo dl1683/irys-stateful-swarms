@@ -26,16 +26,43 @@ A witness is a cheap check that the fact still holds:
 | `file` | A file in the project still contains `expect` (or still has the same hash) | By the agent |
 | `url` | A web page still contains `expect` (or its visible text has the same hash) | By the agent |
 
+Every witness also **pins the source lines that carry what the entry states**:
+the lines holding its numbers, money, percentages, sections and identifiers, as
+they read when it was recorded. Each pinned line must still be there. This
+matters because agents write weak `expect` text. In the real-agent eval one
+agent recorded "new_checkout live at 100%, saved_cards at 50%, dark_mode off"
+with `expect` pinned only to the dark_mode line; another used
+`expect: "Office furniture"` for a 12% GST rate. Pins catch both. HTML is read
+one block or table row per line, so a rate changing in one row of a table
+breaks only the facts that cite that row.
+
+Since v1.2, pins also cover people's and vendors' names, versions and version
+constraints (`>=18`, `v2.8.1`), dates and weekdays, and any line the entry
+paraphrases (most of the line's words appear in the entry), so a prose change
+like "may use" to "must not use" breaks it. And an entry **watches the project
+files it names**: if it says "package.json requires Node >=18" but its witness
+points at DEPLOY.md, the lines in package.json that carry its values are watched
+too. An entry with no witness at all gets a file witness on the file it names.
+When several files share the name, the one beside the witness target wins, else
+the one holding clearly more of the entry's values; if that is still a tie,
+nothing is watched rather than the wrong file.
+
 A witness has one of four states: `holds`, `broken`, `unreachable`, `unchecked`.
 `unreachable` never invalidates anything: a network failure is not evidence
 that a fact changed.
 
-### 2. Verify only what the answer rests on
+### 2. Reads check themselves, but only what they return
 
 Before `bb_synthesis` answers, it takes the conclusions the answer will cite,
 walks their lineage back to the facts underneath, and checks only those
 witnesses. A blackboard with 400 witnessed facts and an answer resting on 9 of
-them costs 9 checks, not 400. Each result is cached for `max_age_seconds`.
+them costs 9 checks, not 400. `bb_get_state` and `bb_search` do the same for
+the entries they return, so an agent that never calls `bb_synthesis` still
+never reads a fact whose witness broke.
+
+File and document checks are local reads and always run. Web pages are cached
+for `max_age_seconds`, and only inside the running server: a new session never
+trusts a page reading from an earlier one.
 
 ### 3. Lineage the agent doesn't have to write
 
