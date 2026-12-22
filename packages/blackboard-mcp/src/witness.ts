@@ -208,6 +208,42 @@ export function pinLines(content: string, statement: string, max = 8): string[] 
   return out.slice(0, max);
 }
 
+const URL_RE = /\bhttps?:\/\/[^\s)"'`<>\]]+/gi;
+
+/**
+ * The values an entry states that a source would have to show: numbers, money, units, sections,
+ * versions, dates. URLs and file names are left out, since a note that only points elsewhere names them too.
+ */
+export function statedValues(statement: string): string[] {
+  const bare = statement.replace(URL_RE, " ").replace(FILE_REF, " ");
+  const out = new Set<string>();
+  for (const a of anchorsOf(bare)) if (/\d/.test(a)) out.add(a);
+  for (const v of valueTokens(bare)) if (/\d/.test(v) || /day$/.test(v)) out.add(v);
+  for (const m of bare.matchAll(/(?<![\w.,])(?:\d{1,3}(?:,\d{3})+|\d+)(?:\.\d+)?(?![\w.,]*\d)/g)) out.add(m[0].replace(/,/g, ""));
+  return [...out];
+}
+
+/** Of the values an entry states, those a source shows. */
+export function valuesShown(content: string, statement: string): { stated: string[]; shown: string[] } {
+  const stated = statedValues(statement);
+  const flat = content.toLowerCase().replace(/(\d),(?=\d{3}\b)/g, "$1");
+  const squashed = squash(flat);
+  const shown = stated.filter(v => /^\d+(?:\.\d+)?$/.test(v)
+    ? new RegExp(`(?<![\\d.])${v.replace(".", "\\.")}(?![\\d]|\\.\\d)`).test(flat)
+    : /\s/.test(v) ? squashed.includes(squash(v)) : squashed.includes(v) || lineHas(flat, v));
+  return { stated, shown };
+}
+
+/** Where a pointer note sends the reader: the URLs and files it names. */
+function pointsTo(...texts: string[]): string[] {
+  const out = new Set<string>();
+  for (const t of texts) {
+    for (const m of t.matchAll(URL_RE)) out.add(m[0].replace(/[.,;:]+$/, ""));
+    for (const f of namedFiles(t)) out.add(f);
+  }
+  return [...out].slice(0, 4);
+}
+
 // ── Files an entry names ──────────────────────────────────────────────
 
 const FILE_REF = /(?:^|[\s(`'"“])((?:[\w.-]+\/)*(?:\.env(?:\.[\w-]+)?|[\w.-]*[\w-]\.(?:json|ya?ml|toml|ini|env|cfg|conf|md|txt|csv|tsv|xml|html?|js|mjs|cjs|ts|py|rb|go|rs|properties|lock|gradle)))(?=$|[\s)`'"”,.:;])/gim;
@@ -264,6 +300,8 @@ export async function watchNamedFiles(entry: Entry): Promise<string[]> {
       if (text.length > 512 * 1024) continue;
       const pins = pinLines(text, statement);
       if (!pins.length) continue;
+      const { stated, shown } = valuesShown(text, statement);
+      if (stated.length && !shown.length) continue; // a pointer to the values, not the values
       const flat = text.toLowerCase();
       const score = tokens.filter(t => (/\s/.test(t) ? squash(flat) : flat.replace(/\s+/g, "")).includes(/\s/.test(t) ? squash(t) : t)).length;
       pinned.push({ target: f, pins, score });
@@ -465,6 +503,16 @@ export async function makeWitness(bb: Blackboard, entry: Entry, spec: WitnessSpe
   const r = await checkWitness(bb, w, timeoutMs);
   if (r.state === "broken") return { error: `witness does not hold now: ${r.detail}. Check the expect text.` };
   if (r.state === "unreachable") return { error: `witness could not be checked: ${r.detail}` };
+  if (r.content !== undefined) {
+    // A witness has to hold the values the entry states. A note that only says where they live cannot notice them change.
+    const statement = `${entry.label} ${entry.content}`;
+    const { stated, shown } = valuesShown(r.content, statement);
+    if (stated.length && !shown.length) {
+      const there = pointsTo(r.content, statement).filter(p => p !== target);
+      return { error: `${target} holds none of the values this entry states (${stated.slice(0, 4).join(", ")}), so it cannot notice them change. ` +
+        (there.length ? `Witness where they are published instead: ${there.join(", ")}.` : "Witness the page or file that shows them.") };
+    }
+  }
   if (!expect && r.content !== undefined) w.fingerprint = sha256(r.content);
   if (r.content !== undefined) {
     const pins = pinLines(r.content, `${entry.label} ${entry.content}`);

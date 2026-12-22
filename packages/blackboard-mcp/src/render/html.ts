@@ -27,6 +27,12 @@ export function renderBlackboardExportHtml(bb: Blackboard): { html: string; coun
     for (const t of e.contradicts_entries) edges.push({ s: e.id, t, k: "contradicts" });
     for (const t of e.supersedes_entries) edges.push({ s: e.id, t, k: "supersedes" });
   }
+  const linked = new Set(edges.map(x => x.s + ">" + x.t));
+  for (const e of entries) {
+    for (const p of [...(e.derived_from ?? []), ...(e.inferred_from ?? [])]) {
+      if (p !== e.id && !linked.has(p + ">" + e.id)) { linked.add(p + ">" + e.id); edges.push({ s: p, t: e.id, k: "rests" }); }
+    }
+  }
 
   const activeEntries = entries.filter(e => e.status === "active").length;
   const disputedEntries = entries.filter(e => e.status === "disputed").length;
@@ -262,6 +268,22 @@ button:hover,button.on{border-color:var(--accent);background:rgba(72,215,255,.12
 .collapse-bar .cb-impact{display:flex;gap:4px;flex-shrink:0}
 .skeptic-btn{padding:4px 10px;font-size:11px;border-radius:var(--radius);transition:.15s}
 .skeptic-btn.active{background:rgba(255,92,122,.15);border-color:var(--bad);color:var(--bad)}
+.stage.blasting .insight-strip{display:none!important}
+.blast-btn{white-space:nowrap;padding:4px 10px;font-size:11px;border-radius:var(--radius);transition:.15s}
+.blast-btn.active{background:rgba(255,92,122,.15);border-color:var(--bad);color:var(--bad)}
+.blast-btn[disabled]{opacity:.35;cursor:default}
+.blast-card{position:absolute;top:12px;left:12px;width:min(380px,48%);padding:12px 14px;border-radius:var(--radius);background:rgba(20,8,12,.92);border:1px solid rgba(255,92,122,.45);box-shadow:0 10px 40px rgba(255,92,122,.12);font-size:12px;line-height:1.45;opacity:0;pointer-events:none;transition:opacity .3s;z-index:6}
+.blast-card.show{opacity:1;pointer-events:auto}
+@media(max-width:700px){.blast-card{left:4%;width:92%}}
+.blast-card h4{margin:0 0 4px;font-size:11px;letter-spacing:.06em;text-transform:uppercase;color:var(--bad)}
+.blast-card .why{color:var(--soft);margin-bottom:6px}
+.blast-card .why code{font-family:var(--mono);font-size:11px;color:#ffd0d8}
+.blast-card ol{margin:6px 0 0;padding-left:18px;color:var(--soft)}
+.blast-card li{opacity:0;transform:translateY(3px);transition:opacity .25s,transform .25s}
+.blast-card li.in{opacity:1;transform:none}
+.blast-card li b{color:var(--warn);font-weight:600}
+.blast-card .foot{margin-top:8px;color:var(--muted);font-size:11px}
+
 .audit-badge{display:inline-flex;align-items:center;gap:4px;padding:3px 8px;border-radius:999px;font-size:10px;font-weight:600}
 .audit-ready{background:rgba(105,240,174,.12);color:var(--good);border:1px solid rgba(105,240,174,.3)}
 .audit-partial{background:rgba(255,200,87,.12);color:var(--warn);border:1px solid rgba(255,200,87,.3)}
@@ -340,6 +362,7 @@ button:hover,button.on{border-color:var(--accent);background:rgba(72,215,255,.12
         <button id="viewList" title="Table view">List</button>
       </div>
       <button id="skepticBtn" class="skeptic-btn" title="Skeptic lens: highlight fragile claims (S)">Skeptic</button>
+      <button id="blastBtn" class="blast-btn" title="Blast radius: replay how a broken witness spread (B)">Blast radius</button>
       <button id="resetBtn" title="Reset all views (R)">Reset</button>
       <button id="fitBtn" title="Fit all nodes (F)">Fit</button>
       <button id="shotBtn" title="Download PNG">PNG</button>
@@ -412,12 +435,19 @@ button:hover,button.on{border-color:var(--accent);background:rgba(72,215,255,.12
         <div class="legend-item"><span class="legend-line" style="border-color:rgba(150,210,255,.56)"></span> Supports</div>
         <div class="legend-item"><span class="legend-line dashed" style="border-color:#ff5c7a"></span> Contradicts</div>
         <div class="legend-item"><span class="legend-line thick" style="border-color:#ffc857"></span> Supersedes</div>
+        <div class="legend-item"><span class="legend-line" style="border-color:rgba(190,200,220,.45)"></span> Rests on</div>
+        <div class="legend-item"><span class="legend-line dashed" style="border-color:rgba(190,200,220,.45)"></span> Rests on (inferred)</div>
+        <div class="legend-sep"></div>
+        <h3>Live Witness</h3>
+        <div class="legend-item"><span class="legend-dot" style="background:transparent;border:2px solid #ff5c7a"></span> Stale: its witness broke</div>
+        <div class="legend-item"><span class="legend-dot" style="background:transparent;border:2px dashed #ffc857"></span> At risk: rests on a stale fact</div>
         <div class="legend-sep"></div>
         <div class="legend-item" style="color:var(--muted)">Larger = higher confidence</div>
         <div class="legend-item" style="color:var(--muted)">Dashed ring = disputed</div>
       </div>
       <div id="listView" class="list-view hidden"></div>
       <div id="narration" class="narration"></div>
+      <div id="blastCard" class="blast-card" aria-live="polite"></div>
       <div class="kbd-hint">Tab: next &middot; R: reset &middot; F: fit &middot; L: list &middot; S: skeptic &middot; 1-4: tabs &middot; Space: play</div>
       <div class="minimap"><canvas id="mini"></canvas></div>
     </main>
@@ -592,6 +622,15 @@ entries.forEach(function(e){
   (e.contradicts_entries||[]).forEach(function(t){if(byId.has(t))edges.push({s:e.id,t:t,k:"contradicts"})});
   (e.supersedes_entries||[]).forEach(function(t){if(byId.has(t))edges.push({s:e.id,t:t,k:"supersedes"})});
 });
+// Lineage: a premise points at what rests on it
+(function(){
+  var have=new Set(edges.map(function(x){return x.s+">"+x.t}));
+  function add(s,t,k){if(s!==t&&byId.has(s)&&byId.has(t)&&!have.has(s+">"+t)){have.add(s+">"+t);edges.push({s:s,t:t,k:k})}}
+  entries.forEach(function(e){
+    (e.derived_from||[]).forEach(function(p){add(p,e.id,"rests")});
+    (e.inferred_from||[]).forEach(function(p){add(p,e.id,"inferred")});
+  });
+})();
 var fil={types:new Set(types),statuses:new Set(statuses),min:0,q:"",iter:Math.max(bb.iteration||0)};
 entries.forEach(function(e){if((e.iteration||0)>fil.iter)fil.iter=e.iteration});
 
@@ -903,6 +942,8 @@ function detail(){
   if((e.contradicts_entries||[]).length)h+='<div>Contradicts</div><div>'+xrefList(e.contradicts_entries)+'</div>';
   if((e.supersedes_entries||[]).length)h+='<div>Replaces</div><div>'+xrefList(e.supersedes_entries)+'</div>';
   if((e.addresses_signals||[]).length)h+='<div>Addresses</div><div>'+e.addresses_signals.map(function(id){return'<span class="chip" style="font-size:10px">'+esc(id)+'</span>'}).join(" ")+'</div>';
+  if(e.witness){var wv=e.witness;h+='<div>Witness</div><div><span style="color:'+(wv.state==="broken"?"var(--bad)":wv.state==="holds"?"var(--good)":"var(--muted)")+'">'+esc(wv.state)+'</span> &middot; '+esc(wv.kind)+' <span style="font-family:var(--mono);font-size:10px">'+esc(wv.target)+'</span>'+(wv.detail?'<br><span style="color:var(--muted);font-size:11px">'+esc(wv.detail)+'</span>':'')+'</div>'}
+  if(e.risk&&(e.risk.lost||[]).length)h+='<div>Rests on lost</div><div>'+xrefList(e.risk.lost)+(e.risk.probable?' <span style="color:var(--muted);font-size:11px">(inferred)</span>':'')+'</div>';
   if((e.tags||[]).length)h+='<div>Tags</div><div>'+e.tags.map(function(t){return'<span class="chip" style="font-size:10px">'+esc(t)+'</span>'}).join(" ")+'</div>';
   h+='</div>';
   if(s.document){
@@ -1916,10 +1957,148 @@ var isListView=false;
 $("#viewGraph").onclick=function(){isListView=false;listViewEl.classList.add("hidden");$("#viewGraph").classList.add("active");$("#viewList").classList.remove("active")};
 $("#viewList").onclick=function(){isListView=true;renderListView();listViewEl.classList.remove("hidden");$("#viewList").classList.add("active");$("#viewGraph").classList.remove("active")};
 
+
+// ── Blast radius: how a broken witness spread ─────────────────────────
+var HOP_MS=900;
+var blastRoots=entries.filter(function(e){return e.status==="stale"}).map(function(e){return e.id});
+var blastDepth=new Map(),blastVia=new Map(),blastEdges=[];
+(function(){
+  var out=new Map();
+  edges.forEach(function(x){if(x.k==="contradicts"||x.k==="supersedes")return;if(!out.has(x.s))out.set(x.s,[]);out.get(x.s).push(x)});
+  var risky=new Set(entries.filter(function(e){return e.status==="at_risk"}).map(function(e){return e.id}));
+  blastRoots.forEach(function(r){if(!blastDepth.has(r))blastDepth.set(r,{d:0,root:r})});
+  var q=blastRoots.slice();
+  while(q.length){
+    var id=q.shift(),here=blastDepth.get(id);
+    (out.get(id)||[]).forEach(function(x){
+      if(!risky.has(x.t))return;
+      if(!blastDepth.has(x.t)){blastDepth.set(x.t,{d:here.d+1,root:here.root});blastVia.set(x.t,id);q.push(x.t)}
+      if(blastDepth.get(x.t).d===here.d+1)blastEdges.push({s:id,t:x.t,d:here.d+1});
+    });
+  }
+  // At-risk entries whose lost premise is stale but no drawn link reaches them: draw the link the ripple used
+  entries.forEach(function(e){
+    if(e.status!=="at_risk"||blastDepth.has(e.id))return;
+    var lost=((e.risk||{}).lost||[]).filter(function(id){return blastDepth.has(id)});
+    if(!lost.length)return;
+    var from=lost[0],d=blastDepth.get(from).d+1;
+    blastDepth.set(e.id,{d:d,root:blastDepth.get(from).root});blastVia.set(e.id,from);
+    blastEdges.push({s:from,t:e.id,d:d,implied:true});
+  });
+})();
+var blastMax=0;blastDepth.forEach(function(v){blastMax=Math.max(blastMax,v.d)});
+var blastEdgeKey=new Map(blastEdges.map(function(x){return[x.s+">"+x.t,x]}));
+var blastOn=false,blastStart=0,blastCam=null;
+// Frame the broken fact and everything it reached in the space beside the card
+function frameBlast(card){
+  var pts=[];blastDepth.forEach(function(b,id){var n=byId.get(id);if(n&&n.vis)pts.push(n)});
+  if(!pts.length)return;
+  if(!blastCam)blastCam={x:cam.x,y:cam.y,z:cam.z};
+  var side=viewW>700?card.offsetWidth+24:0,top=viewW>700?0:card.offsetHeight+12;
+  var xs=pts.map(function(n){return n.x}),ys=pts.map(function(n){return n.y});
+  var mnX=Math.min.apply(null,xs),mxX=Math.max.apply(null,xs),mnY=Math.min.apply(null,ys),mxY=Math.max.apply(null,ys);
+  var aw=viewW-side,ah=viewH-top;
+  cam.z=Math.max(.35,Math.min(1.6,Math.min((aw-240)/(mxX-mnX+1),(ah-140)/(mxY-mnY+1))));
+  cam.x=-(mnX+mxX)/2+side/2/cam.z-60/cam.z;cam.y=-(mnY+mxY)/2+top/2/cam.z;
+  $("#zLbl").textContent=Math.round(cam.z*100)+"%";
+}
+function blastT(){return(Date.now()-blastStart)/HOP_MS}
+function blastHit(id){var b=blastDepth.get(id);return!!b&&blastT()>=b.d}
+function blastEdgeHeat(e){
+  if(!blastOn)return -1;
+  var b=blastEdgeKey.get(e.s+">"+e.t);if(!b)return -1;
+  return Math.max(0,Math.min(1,blastT()-(b.d-1)));
+}
+function drawBlastEdge(pa,pb,h){
+  if(h<=0)return;
+  var x=pa.x+(pb.x-pa.x)*h,y=pa.y+(pb.y-pa.y)*h;
+  ctx.save();
+  ctx.strokeStyle="#ff5c7a";ctx.lineWidth=2.4;ctx.globalAlpha=.9;ctx.shadowColor="#ff5c7a";ctx.shadowBlur=10;
+  ctx.beginPath();ctx.moveTo(pa.x,pa.y);ctx.lineTo(x,y);ctx.stroke();
+  if(h<1){ctx.fillStyle="#ffd0d8";ctx.beginPath();ctx.arc(x,y,3.5,0,Math.PI*2);ctx.fill()}
+  ctx.restore();
+}
+function drawBlastEdgesImplied(){
+  blastEdges.forEach(function(b){
+    if(!b.implied)return;
+    var a=byId.get(b.s),c=byId.get(b.t);if(!a||!c||!a.vis||!c.vis)return;
+    var h=Math.max(0,Math.min(1,blastT()-(b.d-1)));
+    var pa=w2s(a.x,a.y),pc=w2s(c.x,c.y);
+    ctx.save();ctx.setLineDash([3,5]);ctx.strokeStyle="rgba(255,92,122,.35)";ctx.lineWidth=1.2;
+    ctx.beginPath();ctx.moveTo(pa.x,pa.y);ctx.lineTo(pc.x,pc.y);ctx.stroke();ctx.restore();
+    drawBlastEdge(pa,pc,h);
+  });
+}
+function drawBlastWaves(){
+  if(blastT()<2&&blastCam){var bc=$("#blastCard");if(bc)frameBlast(bc)}
+  drawBlastEdgesImplied();
+  var t=blastT(),now=Date.now();
+  // shockwave from each broken witness, repeating
+  blastRoots.forEach(function(id){
+    var n=byId.get(id);if(!n||!n.vis)return;
+    var p=w2s(n.x,n.y);
+    for(var k=0;k<3;k++){
+      var ph=((now-blastStart)/1600+k/3)%1;
+      ctx.save();ctx.globalAlpha=(1-ph)*.55;ctx.strokeStyle="#ff5c7a";ctx.lineWidth=2;
+      ctx.beginPath();ctx.arc(p.x,p.y,(n.r+6+ph*70)*cam.z,0,Math.PI*2);ctx.stroke();ctx.restore();
+    }
+  });
+  // a flash as the wave reaches each dependent
+  blastDepth.forEach(function(b,id){
+    if(b.d===0)return;
+    var since=t-b.d;if(since<0||since>.8)return;
+    var n=byId.get(id);if(!n||!n.vis)return;
+    var p=w2s(n.x,n.y);
+    ctx.save();ctx.globalAlpha=(1-since/.8)*.8;ctx.strokeStyle="#ffc857";ctx.lineWidth=3;
+    ctx.beginPath();ctx.arc(p.x,p.y,(n.r+4+since*30)*cam.z,0,Math.PI*2);ctx.stroke();ctx.restore();
+  });
+  updateBlastCard();
+}
+function entryName(e){return e.label||shortLabel(e)}
+function blastCardHtml(){
+  var h="";
+  blastRoots.forEach(function(id){
+    var e=byId.get(id).e,w=e.witness||{};
+    var deps=[];blastDepth.forEach(function(b,k){if(b.root===id&&b.d>0)deps.push({id:k,d:b.d})});
+    deps.sort(function(a,b){return a.d-b.d});
+    h+='<h4>Witness broke &middot; '+esc(id)+'</h4>';
+    h+='<div class="why"><b>'+esc(entryName(e))+'</b><br>'+esc(w.detail||"its witness no longer holds")+(w.target&&(w.detail||"").indexOf(w.target)<0?' <code>'+esc(w.target)+'</code>':'')+'</div>';
+    if(deps.length){
+      h+='<div style="color:var(--muted)">Blast radius: '+deps.length+' fact'+(deps.length===1?'':'s')+' now at risk</div><ol>';
+      deps.forEach(function(x){var de=byId.get(x.id).e;var why=(de.risk&&de.risk.probable)?' (inferred link)':'';
+        h+='<li data-d="'+x.d+'"><b>'+esc(x.id)+'</b> '+esc(entryName(de))+'<span style="color:var(--muted)">'+(x.d>1?' &middot; '+x.d+' hops':'')+why+'</span></li>'});
+      h+='</ol>';
+    } else h+='<div style="color:var(--muted)">Nothing else on the board rests on it.</div>';
+  });
+  var open=signals.filter(function(s){return s.status==="open"&&s.type==="reverification"}).length;
+  h+='<div class="foot">'+(open?open+' re-verification signal'+(open===1?'':'s')+' open &middot; ':'')+'Re-check before answering, or bb_reaffirm. B to replay.</div>';
+  return h;
+}
+function updateBlastCard(){
+  var card=$("#blastCard");if(!card)return;
+  var t=blastT();
+  card.querySelectorAll("li").forEach(function(li){if(t>=+li.getAttribute("data-d"))li.classList.add("in")});
+}
+function startBlast(){
+  if(!blastRoots.length)return;
+  blastOn=true;blastStart=Date.now()+250;
+  skepticMode=false;$("#skepticBtn").classList.remove("active");collapseHighlight=null;
+  $("#blastBtn").classList.add("active");
+  var card=$("#blastCard");card.innerHTML=blastCardHtml();card.classList.add("show");
+  $(".stage").classList.add("blasting");
+  frameBlast(card);
+  dirty=true;
+}
+function stopBlast(){
+  blastOn=false;$("#blastBtn").classList.remove("active");
+  var card=$("#blastCard");if(card)card.classList.remove("show");$(".stage").classList.remove("blasting");if(blastCam){cam.x=blastCam.x;cam.y=blastCam.y;cam.z=blastCam.z;blastCam=null;$("#zLbl").textContent=Math.round(cam.z*100)+"%"}dirty=true;
+}
+
 function tick(){
   frame++;
   if(!simSettled){simulate();dirty=true}
   if(flashId)dirty=true;
+  if(blastOn||blastRoots.length&&frame%2===0)dirty=true;
   if(Date.now()-entranceStart<entranceDur+200)dirty=true;
   if(dirty){draw();dirty=false}
   requestAnimationFrame(tick);
@@ -2007,6 +2186,7 @@ function draw(){
   var rel=conn(hov||sel);
   cachedVisEdges.forEach(function(e){drawEdge(e,rel)});
   cachedVis.forEach(function(n){drawNode(n,rel)});
+  if(blastOn)drawBlastWaves();
   drawMini();
   if(flashId){
     flashFrame++;
@@ -2036,8 +2216,10 @@ function drawEdge(e,rel){
   if(edgeProgress<=0)return;
   var pa=w2s(a.x,a.y),pb=w2s(b.x,b.y),act=!rel.size||(rel.has(a.id)&&rel.has(b.id));
   ctx.save();ctx.globalAlpha=(act?.82:.08)*edgeProgress;ctx.lineWidth=e.k==="contradicts"?2.2:1.2;
-  ctx.strokeStyle=e.k==="contradicts"?"#ff5c7a":e.k==="supersedes"?"#ffc857":"rgba(150,210,255,.56)";
-  if(e.k!=="supports")ctx.setLineDash(e.k==="contradicts"?[7,7]:[4,8]);
+  ctx.strokeStyle=e.k==="contradicts"?"#ff5c7a":e.k==="supersedes"?"#ffc857":e.k==="rests"||e.k==="inferred"?"rgba(190,200,220,.45)":"rgba(150,210,255,.56)";
+  if(e.k!=="supports"&&e.k!=="rests")ctx.setLineDash(e.k==="contradicts"?[7,7]:e.k==="inferred"?[3,5]:[4,8]);
+  var bh=blastEdgeHeat(e);
+  if(blastOn&&bh<0)ctx.globalAlpha*=.25;
   ctx.lineDashOffset=e.k==="contradicts"?-frame*.45:0;
   ctx.beginPath();ctx.moveTo(pa.x,pa.y);ctx.lineTo(pb.x,pb.y);ctx.stroke();
   var angle=Math.atan2(pb.y-pa.y,pb.x-pa.x),sz=8*cam.z;
@@ -2045,6 +2227,7 @@ function drawEdge(e,rel){
   ctx.beginPath();ctx.moveTo(pb.x,pb.y);ctx.lineTo(pb.x-sz*Math.cos(angle-.35),pb.y-sz*Math.sin(angle-.35));
   ctx.lineTo(pb.x-sz*Math.cos(angle+.35),pb.y-sz*Math.sin(angle+.35));ctx.closePath();ctx.fill();
   ctx.restore();
+  if(bh>=0)drawBlastEdge(pa,pb,bh);
 }
 
 // Rank nodes by influence for label priority
@@ -2097,6 +2280,8 @@ function drawNode(n,rel){
   var alphaBase=act?1:.18;
   if(skepticMode&&!isSkepticTarget&&sel!==n&&hov!==n)alphaBase=0.08;
   if(collapseHighlight&&!isCollapseAffected&&sel!==n&&hov!==n)alphaBase=0.08;
+  var inBlast=blastOn&&blastDepth.has(n.id);
+  if(blastOn&&!inBlast&&sel!==n&&hov!==n)alphaBase=0.12;
 
   ctx.save();ctx.globalAlpha=alphaBase*easeOut;
   ctx.beginPath();ctx.arc(p.x,p.y,Math.max(2,r),0,Math.PI*2);
@@ -2112,6 +2297,12 @@ function drawNode(n,rel){
   } else if(skepticMode&&isFragile){
     var pulseAlpha=0.5+0.5*Math.sin(frame*0.08);
     ctx.strokeStyle="rgba(255,92,122,"+pulseAlpha+")";ctx.lineWidth=3;ctx.stroke();
+  } else if(n.e.status==="stale"){
+    ctx.strokeStyle="#ff5c7a";ctx.lineWidth=3;ctx.stroke();
+    ctx.beginPath();var xr=Math.max(3,r*.55);ctx.moveTo(p.x-xr,p.y-xr);ctx.lineTo(p.x+xr,p.y+xr);ctx.moveTo(p.x+xr,p.y-xr);ctx.lineTo(p.x-xr,p.y+xr);
+    ctx.strokeStyle="rgba(6,7,10,.85)";ctx.lineWidth=2;ctx.stroke();
+  } else if(n.e.status==="at_risk"&&(!blastOn||blastHit(n.id))){
+    ctx.strokeStyle="#ffc857";ctx.lineWidth=3;ctx.setLineDash([4,4]);ctx.lineDashOffset=-frame*.3;ctx.stroke();ctx.setLineDash([]);
   } else if(n.e.status==="disputed"){
     ctx.strokeStyle="#ff5c7a";ctx.lineWidth=3;ctx.setLineDash([4,4]);ctx.lineDashOffset=-frame*.3;ctx.stroke();ctx.setLineDash([]);
   } else {
@@ -2127,6 +2318,7 @@ function drawNode(n,rel){
   }
   // In skeptic/collapse modes, always show labels on highlighted nodes
   if((skepticMode&&isSkepticTarget)||(collapseHighlight&&isCollapseAffected))showLabel=true;
+  if(inBlast&&blastHit(n.id))showLabel=true;
   if(showLabel){
     var fontSize=Math.max(9,11*cam.z);
     var label=shortLabel(n.e);
@@ -2194,6 +2386,7 @@ function showNarration(text){
 document.onkeydown=function(e){
   if(e.target.tagName==="INPUT"||e.target.tagName==="TEXTAREA"||e.target.tagName==="BUTTON"||e.target.tagName==="SELECT")return;
   if(e.key==="s"||e.key==="S"){e.preventDefault();$("#skepticBtn").click()}
+  else if(e.key==="b"||e.key==="B"){e.preventDefault();$("#blastBtn").click()}
   else if(e.key==="r"||e.key==="R"){e.preventDefault();$("#resetBtn").click()}
   else if(e.key==="f"||e.key==="F"){e.preventDefault();fit()}
   else if(e.key==="l"||e.key==="L"){e.preventDefault();isListView?$("#viewGraph").click():$("#viewList").click()}
@@ -2221,6 +2414,7 @@ $("#fitBtn").onclick=fit;
 $("#resetBtn").onclick=function(){
   skepticMode=false;$("#skepticBtn").classList.remove("active");
   collapseHighlight=null;
+  stopBlast();
   sel=null;
   fil.q="";$("#search").value="";
   fil.min=0;$("#conf").value=0;$("#confLbl").textContent="0%";
@@ -2235,6 +2429,9 @@ $("#skepticBtn").onclick=function(){
   if(skepticMode)collapseHighlight=null;
   simSettled=false;dirty=true;collapseTestPanel();
 };
+$("#blastBtn").onclick=function(){blastOn?stopBlast():startBlast()};
+if(!blastRoots.length){$("#blastBtn").disabled=true;$("#blastBtn").title="Blast radius: no witness has broken on this board"}
+else setTimeout(startBlast,entranceDur+400);
 $("#shotBtn").onclick=function(){var a=document.createElement("a");a.download="blackboard-"+bb.id+".png";a.href=canvas.toDataURL("image/png");a.click()};
 $("#playBtn").onclick=function(){
   playing=!playing;$("#playBtn").textContent=playing?"Pause":"Play";

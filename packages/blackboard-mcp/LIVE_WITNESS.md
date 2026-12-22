@@ -47,6 +47,15 @@ When several files share the name, the one beside the witness target wins, else
 the one holding clearly more of the entry's values; if that is still a tie,
 nothing is watched rather than the wrong file.
 
+Since v1.3, **a witness has to hold the values it guards**. In the held-out
+eval, agents pointed witnesses at a local note saying "details are on
+rooms.html" instead of the page itself, so the page could change unnoticed. A
+witness whose target holds none of the numbers, versions or dates the entry
+states is now refused, and the error names the pages and files the note points
+to. Names and file names don't count as values, because a pointer note mentions
+those too. Formatting doesn't cause a refusal: `$1,200` matches `1200`. Facts
+that state no values can still witness a note.
+
 A witness has one of four states: `holds`, `broken`, `unreachable`, `unchecked`.
 `unreachable` never invalidates anything: a network failure is not evidence
 that a fact changed.
@@ -92,6 +101,18 @@ blast radius can show "rests on" and "probably rests on" differently.
    in the answer, so `bb_convergence` blocks until it is dealt with.
 4. `bb_synthesis` leaves stale and at-risk entries out of must-include evidence
    and lists them under their own heading, with what changed.
+
+**The blast-radius view.** `bb_export` writes an HTML view of the board in
+which a stale fact gets a red ring and a cross, and the conclusions resting on
+it get a dashed amber ring. On open, and whenever you press `B`, the view plays
+the ripple: a shockwave from the broken witness, a spark along each lineage
+link, and a flash as each dependent is reached, hop by hop. Beside it, a card
+shows what broke, why (the witness's own words), and each fact now at risk,
+with its hop count and whether the link was inferred. Lineage links
+(`derived_from`, inferred premises) are drawn too, solid or dotted.
+`examples/blast_radius_demo.mjs` builds a demo board.
+
+![Blast radius](docs/blast-radius.jpg)
 
 Superseding or retracting an entry now ripples the same way. Before, the old
 entry was marked superseded and everything built on it stayed active.

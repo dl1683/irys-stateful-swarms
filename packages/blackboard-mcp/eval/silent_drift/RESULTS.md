@@ -31,6 +31,8 @@ Blackboard-only readers, changed facts: stock gave the old answer **10/10**; v1.
 
 **v1.2's two held-out misses are both web pages,** and the cause is the same on all three boards: for "record the room capacities from rooms.html" the agent attached the witness to the local note that points at the page (`office/notes.txt`: "details are published on rooms.html"), never to the page. The pins cover only the pointer line, so the page changing goes unseen. A witness that holds none of the values its entry states is not watching that entry. This was not fixed before scoring; the next step is to refuse such a witness at attach time and tell the agent to point it where the values are (here, the URL in LINKS.md).
 
+**v1.3 (after scoring):** such a witness is now refused at attach time, and the error names the URL the note points to (unit tests, section 9). The scores above are v1.2's and stand. v1.3 has not been run against agents, and since this set has now been read, judging it fairly needs a fresh held-out set.
+
 ## What was found and fixed along the way
 - v1 misses were weak witnesses chosen by agents (`expect: "Section 420"`, `expect: "Office furniture"`, flags entry pinned to one line) and a 60 s page cache that crossed sessions. v1.1 adds pinned source lines and a per-session page cache.
 - v1.1's two misses: people's names are not pinned (on-call primary), and one agent witnessed DEPLOY.md instead of the package.json its entry quoted. v1.2 pins names, versions, dates and paraphrased lines, and watches the project files an entry names (unit-tested on both cases; not re-run on the round 1–2 scenarios).

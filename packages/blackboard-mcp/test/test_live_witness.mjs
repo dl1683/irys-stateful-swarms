@@ -319,6 +319,47 @@ async function main() {
   check("an unrelated line changing leaves the auto witness alone", !brokenIds.includes(eAuto.id), v8);
   c3.close();
 
+  // ── v1.3: a witness has to hold the values, not a note that points to them ──
+  console.log("\n9. A note that only points to the values cannot be their witness");
+  let rooms = "<html><body><table><tr><th>Room</th><th>Seats</th></tr><tr><td>Atlas</td><td>8</td></tr><tr><td>Borealis</td><td>12</td></tr></table></body></html>";
+  const http9 = createServer((req, res) => { res.writeHead(200, { "content-type": "text/html" }); res.end(rooms); });
+  await new Promise(r => http9.listen(0, "127.0.0.1", r));
+  const roomsUrl = `http://127.0.0.1:${http9.address().port}/rooms.html`;
+  mkdirSync(join(project, "office"), { recursive: true });
+  writeFileSync(join(project, "office/notes.txt"), `Meeting room details are published on the intranet page ${roomsUrl}\n`);
+  writeFileSync(join(project, "office/sdk-notes.md"), "# Quill integration\nWe depend on the Quill SDK. Check the downloads page (sdk.html) for the current stable version.\n");
+  writeFileSync(join(project, "office/prices.txt"), "desk_rental: 1200\n");
+  const c4 = new Client(project);
+  await c4.init();
+  const { blackboard_id: bb9 } = await c4.call("bb_create", { task: "v1.3" });
+  const ptr = await c4.call("bb_add_entries", { blackboard_id: bb9, entries: [
+    { label: "Borealis seats 12", content: "Per rooms.html, Borealis seats 12 and Atlas seats 8.", witness: { kind: "file", target: "office/notes.txt", expect: "Meeting room details" }, confidence: 0.9 },
+  ] });
+  const ptrErr = ptr.live_witness.witness_errors[0]?.error ?? "";
+  check("a witness on a pointer note is refused", ptr.live_witness.witness_errors.length === 1 && !ptr.created_entries[0].witness, ptr.live_witness);
+  check("the refusal says where the values are published", ptrErr.includes(roomsUrl), ptrErr);
+  const good = await c4.call("bb_witness", { blackboard_id: bb9, witnesses: [{ entry_id: ptr.created_entries[0].id, kind: "url", target: roomsUrl }] });
+  check("the same fact witnessed on the page attaches", good.attached?.[0]?.witness?.state === "holds", good);
+  const more = await c4.call("bb_add_entries", { blackboard_id: bb9, entries: [
+    { content: "Current stable Quill SDK is v2.8.1, per office/sdk-notes.md and the downloads page.", confidence: 0.9 },
+    { content: "Room bookings go through the intranet; office/notes.txt says where the details are.", witness: { kind: "file", target: "office/notes.txt", expect: "intranet page" }, confidence: 0.8 },
+    { content: "Desk rental costs $1,200 a month.", witness: { kind: "file", target: "office/prices.txt", expect: "desk_rental" }, confidence: 0.9 },
+  ] });
+  const [eSdk, eProse9, eMoney] = more.created_entries;
+  check("a named pointer file is not auto-watched for a version it does not hold", !eSdk.witness, eSdk);
+  check("a fact that states no values can still witness a note", eProse9.witness?.state === "holds", more.live_witness);
+  check("$1,200 matches 1200: number formatting is not a refusal", eMoney.witness?.state === "holds", more.live_witness);
+  rooms = rooms.replace("<td>12</td>", "<td>16</td>");
+  const v9 = await c4.call("bb_verify", { blackboard_id: bb9, scope: "all" });
+  check("the page changing breaks the fact", v9.broken.some(b => b.entry === ptr.created_entries[0].id), v9);
+  check("and nothing else", v9.broken.length === 1, v9);
+  const exp = await c4.call("bb_export", { blackboard_id: bb9, path: join(project, "blast.html") });
+  const { readFileSync } = await import("fs");
+  const html = readFileSync(exp.path, "utf-8");
+  check("the HTML export carries the blast-radius view", html.includes('id="blastBtn"') && html.includes('id="blastCard"') && html.includes("frameBlast"), exp);
+  c4.close();
+  http9.close();
+
   rmSync(project, { recursive: true, force: true });
   console.log(`\n=== Results: ${pass} passed, ${fail} failed ===`);
   process.exit(fail ? 1 : 0);
