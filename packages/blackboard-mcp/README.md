@@ -45,6 +45,7 @@ The table measures witnesses, stale facts and at-risk conclusions. Values that f
 
 Both misses were facts from web pages. Each time, the agent witnessed a local note that pointed to the page, not the page itself. The refusal described above fixes that. It came after scoring, so the table doesn't include it. Caveats: one model, small numbers, and the scenario author was also a model, working from our brief. When an agent can re-read the files itself, it gets the same score either way. The difference shows when answers come from memory, which is the reason to have memory in the first place.
 
+- Videos: [3-minute demo](https://youtu.be/6o8AY8h6Hyo), and a [6-minute walkthrough](https://youtu.be/z7rsY5fJR5Q) of how it works and how it was tested.
 - Design: [LIVE_WITNESS.md](LIVE_WITNESS.md)
 - Method, all three rounds and raw answers: [eval/silent_drift/RESULTS.md](eval/silent_drift/RESULTS.md)
 - Tests: `npm test` runs 165 checks: the original 50, plus 115 for Live Witness.
