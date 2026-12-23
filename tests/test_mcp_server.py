@@ -616,3 +616,71 @@ def test_instructions_contain_workflow():
     assert "irys_synthesis_packet" in _INSTRUCTIONS
     assert "observation" in _INSTRUCTIONS
     assert "source-grounded" in _INSTRUCTIONS
+
+
+# ── Security & Input Validation ──────────────────────────────────────
+
+
+@pytest.mark.parametrize("bad_id", ["../../etc", "a/b", "a\\b", ""])
+def test_invalid_blackboard_id_rejected(bad_id):
+    from src.mcp_server import irys_get_state, irys_save_snapshot
+    assert "error" in json.loads(irys_get_state(bad_id))
+    assert "error" in json.loads(irys_save_snapshot(bad_id))
+
+
+def test_create_blackboard_blank_instruction():
+    from src.mcp_server import irys_create_blackboard
+    result = json.loads(irys_create_blackboard("   "))
+    assert "error" in result
+
+
+def test_create_blackboard_invalid_metadata_json():
+    from src.mcp_server import irys_create_blackboard
+    result = json.loads(irys_create_blackboard("Valid task", metadata="{bad json"))
+    assert "error" in result
+
+
+def test_create_blackboard_allowed_roots_enforced(monkeypatch, tmp_path):
+    from src.mcp_server import irys_create_blackboard
+    allowed = tmp_path / "allowed"
+    allowed.mkdir()
+    ok_doc = allowed / "ok.txt"
+    ok_doc.write_text("Allowed content")
+    outside_doc = tmp_path / "outside.txt"
+    outside_doc.write_text("Outside content")
+
+    monkeypatch.setenv("IRYS_ALLOWED_ROOTS", str(allowed))
+    ok_res = json.loads(irys_create_blackboard("Test", str(ok_doc)))
+    assert "blackboard_id" in ok_res
+
+    bad_res = json.loads(irys_create_blackboard("Test", str(outside_doc)))
+    assert "error" in bad_res
+
+
+def test_add_signal_invalid_type_and_priority():
+    from src.mcp_server import irys_add_signal
+    bb_id = _create_bb()
+    assert "error" in json.loads(irys_add_signal(bb_id, "invalid_type", "Valid content"))
+    assert "error" in json.loads(irys_add_signal(bb_id, "question", "Valid content", priority="urgent"))
+    assert "error" in json.loads(irys_add_signal(bb_id, "question", "   "))
+
+
+def test_get_document_text_invalid_bounds(sample_doc):
+    from src.mcp_server import irys_create_blackboard, irys_get_document_text
+    bb = json.loads(irys_create_blackboard("test", str(sample_doc)))
+    doc_id = bb["documents"][0]["id"]
+    assert "error" in json.loads(irys_get_document_text(bb["blackboard_id"], doc_id, start_char=-1))
+    assert "error" in json.loads(irys_get_document_text(bb["blackboard_id"], doc_id, max_chars=0))
+
+
+def test_load_state_corrupted_json(clean_mcp_state):
+    from src import mcp_server
+    from src.mcp_server import irys_create_blackboard, irys_get_context
+    bb = json.loads(irys_create_blackboard("corrupt test"))
+    bb_id = bb["blackboard_id"]
+    (clean_mcp_state / bb_id / "state.json").write_text("{corrupt", encoding="utf-8")
+    mcp_server._blackboards.clear()
+
+    res = json.loads(irys_get_context(bb_id))
+    assert "error" in res
+

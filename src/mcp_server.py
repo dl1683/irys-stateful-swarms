@@ -67,23 +67,48 @@ _blackboards: dict[str, Any] = {}
 _locks: dict[str, threading.Lock] = {}
 _locks_guard = threading.Lock()
 
+_BB_ID_RE = re.compile(r"^[a-zA-Z0-9_-]{1,64}$")
+_VALID_SIGNAL_TYPES = {"question", "convergence_gap", "contradiction_resolution", "source_gap"}
+_VALID_SIGNAL_PRIORITIES = {"low", "medium", "high", "critical"}
+
+
+def _check_docs_path_allowed(path: Path) -> str | None:
+    raw = os.environ.get("IRYS_ALLOWED_ROOTS", "").strip()
+    if not raw:
+        return None
+    allowed = [Path(p).expanduser().resolve() for p in raw.split(os.pathsep) if p.strip()]
+    resolved = path.resolve()
+    if not any(resolved == root or resolved.is_relative_to(root) for root in allowed):
+        return f"docs_path is outside IRYS_ALLOWED_ROOTS: {path}"
+    return None
+
 
 def _get_lock(bb_id: str) -> threading.Lock:
+    _validate_bb_id(bb_id)
     with _locks_guard:
         if bb_id not in _locks:
             _locks[bb_id] = threading.Lock()
         return _locks[bb_id]
 
+def _validate_bb_id(bb_id: str) -> str:
+    if not bb_id or not _BB_ID_RE.match(bb_id):
+        raise ValueError(f"Invalid blackboard_id: {bb_id}")
+    return bb_id
 
 def _state_dir(bb_id: str) -> Path:
-    d = _STORE_ROOT / bb_id
+    _validate_bb_id(bb_id)
+    root = _STORE_ROOT.resolve()
+    d = (root / bb_id).resolve()
+
+    if not d.is_relative_to(root):
+        raise ValueError(f"Invalid blackboard_id path: {bb_id!r}")
+    
     d.mkdir(parents=True, exist_ok=True)
     return d
 
 
-def _save_state(bb_id: str, bb: Any) -> None:
-    d = _state_dir(bb_id)
-    state = {
+def _state_dict(bb_id: str, bb: Any) -> dict[str, Any]:
+    return {
         "blackboard_id": bb_id,
         "task_instruction": bb.task_instruction,
         "iteration": bb.iteration,
@@ -93,6 +118,11 @@ def _save_state(bb_id: str, bb: Any) -> None:
         "metadata": getattr(bb, "_mcp_metadata", {}),
         "updated_at": datetime.now(timezone.utc).isoformat(),
     }
+
+
+def _save_state(bb_id: str, bb: Any) -> None:
+    d = _state_dir(bb_id)
+    state = _state_dict(bb_id, bb)
     tmp = d / "state.tmp"
     tmp.write_text(json.dumps(state, indent=2, default=str), encoding="utf-8")
     tmp.replace(d / "state.json")
@@ -125,7 +155,10 @@ def _load_state(bb_id: str) -> Any:
     )
     from .swarm.section_index import build_section_index
 
-    data = json.loads(state_file.read_text(encoding="utf-8"))
+    try:
+        data = json.loads(state_file.read_text(encoding="utf-8"))
+    except json.JSONDecodeError as e:
+        raise ValueError(f"Corrupted blackboard state for {bb_id}: {e}") from e
 
     docs = []
     for dd in data.get("documents", []):
@@ -347,7 +380,7 @@ def irys_start_analysis(
                     if sec.start_char < end_char:
                         doc.mark_section_read(sec.name)
         _save_state(bb_id, bb)
-    context_result["summary"] = _bb_summary(bb)
+        context_result["summary"] = _bb_summary(bb)
 
     return json.dumps({
         "blackboard_id": bb_id,
@@ -397,6 +430,16 @@ def irys_create_blackboard(
         docs_path: Path to file or directory of documents to ingest.
         metadata: Optional JSON string of metadata to attach.
     """
+    if not task_instruction or not task_instruction.strip():
+        return json.dumps({"error": "task_instruction must not be empty"})
+
+    meta: dict[str, Any] = {}
+    if metadata:
+        try:
+            meta = json.loads(metadata)
+        except json.JSONDecodeError as e:
+            return json.dumps({"error": f"Invalid metadata JSON: {e}"})
+
     from .swarm.blackboard import Blackboard
     from .swarm.models import DocumentStatus
     from .swarm.section_index import build_section_index
@@ -407,6 +450,9 @@ def irys_create_blackboard(
     if docs_path:
         from .ingestion import ingest_file, ingest_directory, SUPPORTED_EXTENSIONS
         path = Path(docs_path).resolve()
+        allowed_err = _check_docs_path_allowed(path)
+        if allowed_err:
+            return json.dumps({"error": allowed_err})
         if not path.exists():
             return json.dumps({"error": f"Path does not exist: {docs_path}"})
         try:
@@ -436,16 +482,11 @@ def irys_create_blackboard(
         documents=docs,
         started_at=datetime.now(timezone.utc).isoformat(),
     )
-    meta: dict[str, Any] = {}
-    if metadata:
-        try:
-            meta = json.loads(metadata)
-        except json.JSONDecodeError:
-            pass
     bb._mcp_metadata = meta  # type: ignore[attr-defined]
-    _blackboards[bb_id] = bb
-    _save_doc_texts(bb_id, docs)
-    _save_state(bb_id, bb)
+    with _get_lock(bb_id):
+        _blackboards[bb_id] = bb
+        _save_doc_texts(bb_id, docs)
+        _save_state(bb_id, bb)
 
     return json.dumps({
         "blackboard_id": bb_id,
@@ -473,11 +514,17 @@ def irys_get_context(
         signal_ids: Comma-separated signal IDs to focus on.
         max_chars: Max characters of document text to return (default: 24000).
     """
-    with _get_lock(blackboard_id):
+    if max_chars <= 0:
+        return json.dumps({"error": "max_chars must be positive"})
+    try:
+        lock = _get_lock(blackboard_id)
+    except ValueError as e:
+        return json.dumps({"error": str(e)})
+    with lock:
         try:
             bb = _load_state(blackboard_id)
-        except FileNotFoundError:
-            return json.dumps({"error": f"Blackboard not found: {blackboard_id}"})
+        except (FileNotFoundError, ValueError) as e:
+            return json.dumps({"error": str(e)})
 
         target_doc_ids = doc_ids.split(",") if doc_ids else None
         target_signal_ids = signal_ids.split(",") if signal_ids else None
@@ -654,11 +701,26 @@ def irys_add_signal(
         priority: "low"|"medium"|"high"|"critical"
         origin_entry: Entry ID that raised this signal (optional).
     """
-    with _get_lock(blackboard_id):
+    if signal_type not in _VALID_SIGNAL_TYPES:
+        return json.dumps({
+            "error": f"Invalid signal_type: {signal_type!r}. Must be one of {sorted(_VALID_SIGNAL_TYPES)}"
+        })
+    if priority not in _VALID_SIGNAL_PRIORITIES:
+        return json.dumps({
+            "error": f"Invalid priority: {priority!r}. Must be one of {sorted(_VALID_SIGNAL_PRIORITIES)}"
+        })
+    if not content or not content.strip():
+        return json.dumps({"error": "Signal content must not be empty"})
+
+    try:
+        lock = _get_lock(blackboard_id)
+    except ValueError as e:
+        return json.dumps({"error": str(e)})
+    with lock:
         try:
             bb = _load_state(blackboard_id)
-        except FileNotFoundError:
-            return json.dumps({"error": f"Blackboard not found: {blackboard_id}"})
+        except (FileNotFoundError, ValueError) as e:
+            return json.dumps({"error": str(e)})
 
         from .swarm.models import Signal, gen_signal_id
 
@@ -695,11 +757,15 @@ def irys_get_state(
         signal_status: Comma-separated signal statuses to include (default: open).
         max_entries: Maximum entries to return (default: 100).
     """
-    with _get_lock(blackboard_id):
+    try:
+        lock = _get_lock(blackboard_id)
+    except ValueError as e:
+        return json.dumps({"error": str(e)})
+    with lock:
         try:
             bb = _load_state(blackboard_id)
-        except FileNotFoundError:
-            return json.dumps({"error": f"Blackboard not found: {blackboard_id}"})
+        except (FileNotFoundError, ValueError) as e:
+            return json.dumps({"error": str(e)})
 
         statuses = set(entry_status.split(","))
         sig_statuses = set(signal_status.split(","))
@@ -734,11 +800,19 @@ def irys_get_document_text(
         max_chars: Maximum characters to return (default: 24000).
         mark_read: Mark sections covered as read.
     """
-    with _get_lock(blackboard_id):
+    if start_char < 0:
+        return json.dumps({"error": "start_char must be non-negative"})
+    if max_chars <= 0:
+        return json.dumps({"error": "max_chars must be positive"})
+    try:
+        lock = _get_lock(blackboard_id)
+    except ValueError as e:
+        return json.dumps({"error": str(e)})
+    with lock:
         try:
             bb = _load_state(blackboard_id)
-        except FileNotFoundError:
-            return json.dumps({"error": f"Blackboard not found: {blackboard_id}"})
+        except (FileNotFoundError, ValueError) as e:
+            return json.dumps({"error": str(e)})
 
         doc = next((d for d in bb.documents if d.id == doc_id), None)
         if not doc:
@@ -921,11 +995,15 @@ def irys_save_snapshot(blackboard_id: str, label: str = "") -> str:
         blackboard_id: The blackboard to snapshot.
         label: Optional label for the snapshot.
     """
-    with _get_lock(blackboard_id):
+    try:
+        lock = _get_lock(blackboard_id)
+    except ValueError as e:
+        return json.dumps({"error": str(e)})
+    with lock:
         try:
             bb = _load_state(blackboard_id)
-        except FileNotFoundError:
-            return json.dumps({"error": f"Blackboard not found: {blackboard_id}"})
+        except (FileNotFoundError, ValueError) as e:
+            return json.dumps({"error": str(e)})
 
         d = _state_dir(blackboard_id) / "snapshots"
         d.mkdir(exist_ok=True)
@@ -933,7 +1011,11 @@ def irys_save_snapshot(blackboard_id: str, label: str = "") -> str:
         safe_label = re.sub(r"[^\w\-]", "_", label)[:50] if label else ""
         suffix = f"_{safe_label}" if safe_label else ""
         path = d / f"{ts}{suffix}.json"
-        state = json.loads((_state_dir(blackboard_id) / "state.json").read_text(encoding="utf-8"))
+        state_file = _state_dir(blackboard_id) / "state.json"
+        try:
+            state = json.loads(state_file.read_text(encoding="utf-8"))
+        except (FileNotFoundError, json.JSONDecodeError):
+            state = _state_dict(blackboard_id, bb)
         path.write_text(json.dumps(state, indent=2, default=str), encoding="utf-8")
 
     return json.dumps({"path": str(path), "summary": _bb_summary(bb)})
