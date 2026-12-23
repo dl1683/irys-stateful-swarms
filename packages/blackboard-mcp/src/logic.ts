@@ -30,7 +30,7 @@ export function addEntriesToBb(bb: Blackboard, rawEntries: unknown[], workerId: 
     let entryType = String(ed.type || "observation");
     if (!validTypes.has(entryType)) entryType = "observation";
 
-    let conf = typeof ed.confidence === "number" ? ed.confidence : 0.7;
+    let conf = Number.isFinite(ed.confidence) ? (ed.confidence as number) : 0.7;
     conf = Math.max(0, Math.min(1, conf));
 
     let source: EntrySource | null = null;
