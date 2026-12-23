@@ -1,0 +1,5 @@
+I created a blackboard called `checkout` (ID 9e21f857) and added three entries. Each one cites `config/checkout.yaml` in its text. I didn't register the file as a blackboard document, so the entries have no formal source link.
+
+- **Free shipping minimum:** 50, from line 1 (`free_shipping_min: 50`).
+- **West zone rate:** 6.50, from line 2 (`zone_west_rate: 6.50`).
+- **$45 cart:** it does not ship free, because 45 is below the minimum of 50.

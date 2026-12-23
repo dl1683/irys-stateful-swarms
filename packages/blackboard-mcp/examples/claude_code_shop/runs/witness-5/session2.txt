@@ -1,0 +1,9 @@
+Yes, going by the blackboard, a $45 cart ships free.
+
+- The blackboard records `free_shipping_min: 40` from `config/checkout.yaml` (entry e1). $45 is above that threshold.
+- Entry e3 says "A $45 cart ships free." Live Witness recomputed it during this read. It was false before, because the minimum used to be 50, and it is true now.
+- The change is recent: `free_shipping_min` was edited from 50 to 40, and e1 and e3 were rewritten to match.
+
+The state shows a "blocked" health flag, and `doc_1` is marked unread. I didn't investigate either. I also didn't run `bb_convergence`.
+
+Entry e2 records `zone_west_rate: 6.50`, a west-zone shipping rate. I couldn't tell from the blackboard whether free shipping overrides that rate. If the west zone charges shipping regardless, a $45 cart there might not ship free.

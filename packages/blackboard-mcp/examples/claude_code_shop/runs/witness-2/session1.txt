@@ -1,0 +1,9 @@
+I created the blackboard `checkout` (ID `e3b761cf`) and recorded three entries, all citing `config/checkout.yaml`:
+
+- **Free shipping minimum:** 50.
+- **West zone rate:** 6.50.
+- **$45 cart:** it does not ship free, because 45 is below the minimum of 50.
+
+The two config values have file witnesses attached, so the board will flag them if the file changes. The $45 result is stored as a rule that re-runs if `free_shipping_min` changes.
+
+The blackboard's convergence summary shows "blocked" with an "unread doc 1" blocker. I stopped there, as you asked.

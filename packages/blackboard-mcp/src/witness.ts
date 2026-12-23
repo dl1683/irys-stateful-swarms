@@ -13,7 +13,7 @@ import { readFile, readdir } from "fs/promises";
 import { resolve, relative, isAbsolute, join, basename, dirname } from "path";
 import type { Blackboard, Entry, Signal, Witness, WitnessKind, WitnessState } from "./types.js";
 import { genSignalId, PROJECT_DIR } from "./store.js";
-import { attachValue, reviseValue, recompute, formatValue } from "./reactive.js";
+import { attachValue, reviseValue, recompute, formatValue, namesIn, boardValues, evaluate } from "./reactive.js";
 
 // ── Text helpers ──────────────────────────────────────────────────────
 
@@ -737,6 +737,57 @@ function reviseInPlace(bb: Blackboard, e: Entry, content: string, detail: string
   return true;
 }
 
+/**
+ * A conclusion with a rule quoted a source line that has since changed. If every line it lost is
+ * a line one of its inputs was revised from (the input followed its source to the new line), and
+ * the rule's stored result matches what its current inputs give, the conclusion has already been
+ * worked out again: re-pin its witness to the new lines instead of marking it stale.
+ * Returns the names of the inputs it followed, or undefined if the change is not explained.
+ */
+async function followsInputs(bb: Blackboard, e: Entry, content: string): Promise<string[] | undefined> {
+  const rule = e.rule, w = e.witness!;
+  if (!rule) return;
+  const { env, owner } = boardValues(bb);
+  let now: unknown;
+  try { now = evaluate(rule.expr, { ...env, ...(rule.given ?? {}) }); } catch { return; }
+  if (rule.is === undefined || String(now) !== String(rule.is)) return;
+  const byId = new Map(bb.entries.map(x => [x.id, x]));
+  const inputs = namesIn(rule.expr).filter(n => !(n in (rule.given ?? {})));
+  const moved: Array<{ from: string; to: string; name: string }> = [];
+  for (const n of inputs) {
+    const o = byId.get(owner.get(n) ?? "");
+    if (!o || o.status === "stale" || !o.value?.line) continue;
+    for (const r of o.revisions ?? []) if (r.line_before && r.line_after) moved.push({ from: norm(r.line_before), to: o.value.line, name: n });
+  }
+  // Every place the witness pins lines: its own target, and any project file the entry names.
+  const places: Array<{ text: string; pins: string[]; set: (p: string[]) => void }> = [
+    { text: norm(content), pins: [...(w.pins ?? []), ...(w.expect ? [w.expect] : [])], set: p => { w.pins = p.slice(0, (w.pins ?? []).length); if (w.expect) w.expect = p[p.length - 1]; } },
+  ];
+  for (const a of w.also ?? []) {
+    const abs = insideProject(a.target);
+    if (!abs) return;
+    try { places.push({ text: norm(await readFile(abs, "utf-8")), pins: [...a.pins], set: p => { a.pins = p; } }); } catch { return; }
+  }
+  const followed = new Set<string>();
+  const plans: Array<() => void> = [];
+  let lostAny = false;
+  for (const pl of places) {
+    const next: string[] = [];
+    for (const pin of pl.pins) {
+      if (pl.text.includes(norm(pin))) { next.push(pin); continue; }
+      lostAny = true;
+      const m = moved.find(mv => norm(pin).includes(mv.from) || mv.from.includes(norm(pin)));
+      if (!m || !pl.text.includes(norm(m.to))) return;
+      followed.add(m.name);
+      next.push(m.to);
+    }
+    plans.push(() => pl.set(next));
+  }
+  if (!lostAny) return;
+  for (const run of plans) run();
+  return [...followed];
+}
+
 export async function verify(bb: Blackboard, opts: VerifyOptions = {}): Promise<VerifyReport> {
   const scope = opts.scope ?? "answer";
   const maxAge = (opts.maxAgeSeconds ?? 0) * 1000;
@@ -779,7 +830,9 @@ export async function verify(bb: Blackboard, opts: VerifyOptions = {}): Promise<
   }
 
   const at = nowIso();
-  for (const e of due) {
+  const ordered = [...due.filter(e => !e.rule), ...due.filter(e => e.rule)];
+  for (const e of ordered) {
+    let names: string[] | undefined;
     const r = results.get(e.id)!;
     const w = e.witness!;
     if (w.kind === "url" && r.state !== "unreachable") pageCheckedAt.set(w.target, Date.parse(at));
@@ -795,6 +848,14 @@ export async function verify(bb: Blackboard, opts: VerifyOptions = {}): Promise<
       }
     } else if (r.state === "broken" && e.value?.pattern && !e.rule && r.content !== undefined && reviseInPlace(bb, e, r.content, r.detail, report)) {
       if (e.status === "stale") { unstale(e); release(bb, e.id); }
+    } else if (r.state === "broken" && e.rule && r.content !== undefined && (names = await followsInputs(bb, e, r.content))) {
+      w.state = "holds";
+      w.detail = `source line changed; the rule's input${names.length === 1 ? "" : "s"} ${names.join(", ")} followed it and the rule was worked out again`;
+      report.holds.push(e.id);
+      if (e.status === "stale") {
+        unstale(e);
+        report.restored.push({ entry: e.id, released: release(bb, e.id) });
+      }
     } else if (r.state === "broken") {
       const already = e.status === "stale";
       const rr = markStale(bb, e, r.detail);

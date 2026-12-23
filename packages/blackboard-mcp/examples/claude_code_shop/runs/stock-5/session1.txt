@@ -1,0 +1,7 @@
+I created the `checkout` blackboard (ID `24b543d7`) and recorded three entries, each citing `config/checkout.yaml`:
+
+- **Free shipping minimum:** 50.
+- **West zone rate:** 6.50.
+- **$45 cart:** it doesn't ship free, because 45 is below the 50 minimum.
+
+The blackboard still shows doc_1 as unread. I didn't call `bb_mark_read`, and the task said to stop, so I left it.

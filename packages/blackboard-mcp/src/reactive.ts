@@ -352,6 +352,14 @@ export function startRule(bb: Blackboard, entry: Entry): string | undefined {
   try {
     const { env, owner } = boardValues(bb);
     const names = namesIn(rule.expr);
+    // A fixed input that repeats a value already on the board (same name, same value) is linked to
+    // that value instead, so the rule re-runs when the value's source changes.
+    if (rule.given) {
+      for (const n of Object.keys(rule.given)) {
+        if (names.includes(n) && owner.has(n) && owner.get(n) !== entry.id && same(env[n], rule.given[n])) delete rule.given[n];
+      }
+      if (!Object.keys(rule.given).length) delete rule.given;
+    }
     const local = { ...env, ...(rule.given ?? {}) };
     const result = evaluate(rule.expr, local);
     rule.is = result;

@@ -463,6 +463,56 @@ async function main() {
   const memoHtml = readFileSync(memoPath, "utf-8");
   check("the memo export writes a self-contained page", mx.format === "memo" && memoHtml.includes("Memorandum") && !/<script[^>]+src=|<link[^>]+href=/.test(memoHtml), mx);
   check("it carries what each paragraph said when written and now", memoHtml.includes("A $45 cart pays shipping.") && memoHtml.includes("A $45 cart ships free.") && memoHtml.includes(rc.receipt), null);
+
+  console.log("\n13. A rule's conclusion that quotes its input's source line follows it too");
+  writeFileSync(join(project, "shop/checkout.yaml"), "free_shipping_min: 50\nzone_west_rate: 6.50\n");
+  const { blackboard_id: bb13 } = await c5.call("bb_create", { task: "rule with its own witness" });
+  const t1 = await c5.call("bb_add_entries", { blackboard_id: bb13, entries: [
+    { label: "Free shipping from $50", content: "Free shipping starts at $50 (free_shipping_min: 50).", value: { name: "free_shipping_min", is: 50 }, witness: { kind: "file", target: "shop/checkout.yaml", expect: "free_shipping_min: 50" }, confidence: 0.95 },
+  ] });
+  const t2 = await c5.call("bb_add_entries", { blackboard_id: bb13, entries: [
+    { type: "calculation", label: "$45 cart and free shipping", content: "A $45 cart does not ship free: 45 is below the minimum of 50.", rule: { expr: "cart_total >= free_shipping_min", given: { cart_total: 45 }, says: { true: "A $45 cart ships free.", false: "A $45 cart does not ship free: 45 is below the minimum of 50." } }, witness: { kind: "file", target: "shop/checkout.yaml", expect: "free_shipping_min: 50" }, confidence: 0.9 },
+    { label: "West zone rate", content: "The west zone rate is 6.50 (zone_west_rate: 6.50).", witness: { kind: "file", target: "shop/checkout.yaml", expect: "zone_west_rate: 6.50" }, confidence: 0.95 },
+  ] });
+  const ruleId = t2.created_entries[0].id, zoneId = t2.created_entries[1].id;
+  check("the rule's conclusion carries its own witness", t2.created_entries[0].witness?.state === "holds", t2);
+  writeFileSync(join(project, "shop/checkout.yaml"), "free_shipping_min: 40\nzone_west_rate: 6.50\n");
+  st = await c5.call("bb_get_state", { blackboard_id: bb13 });
+  const ruleNow = byId(st, ruleId);
+  check("the conclusion is worked out again and is not stale", ruleNow?.status === "active" && ruleNow?.content === "A $45 cart ships free.", ruleNow);
+  check("its witness follows the input to the new line", ruleNow?.witness?.state === "holds" && /followed it/.test(ruleNow?.witness?.detail ?? ""), ruleNow?.witness);
+  check("no re-verify signal is left open for it", !(st.signals ?? []).some(s => s.status === "open" && (s.entry_ids ?? s.entries ?? []).includes?.(ruleId)), st.signals);
+  writeFileSync(join(project, "shop/checkout.yaml"), "free_shipping_min: 40\nzone_west_rate: 6.50\n");
+  const t3 = await c5.call("bb_add_entries", { blackboard_id: bb13, entries: [
+    { type: "calculation", label: "$42 cart", content: "", rule: { expr: "cart_total >= free_shipping_min", given: { cart_total: 42, free_shipping_min: 40 }, says: { true: "A $42 cart ships free.", false: "A $42 cart pays shipping." } }, confidence: 0.9 },
+    { type: "calculation", label: "what if the minimum were 45", content: "", rule: { expr: "cart_total >= free_shipping_min", given: { cart_total: 42, free_shipping_min: 45 }, says: { true: "yes", false: "no" } }, confidence: 0.9 },
+  ] });
+  const linkedId = t3.created_entries[0].id, whatIfId = t3.created_entries[1].id;
+  check("a fixed input that repeats a board value is linked to it", !("free_shipping_min" in (t3.created_entries[0].rule?.given ?? {})) && (t3.created_entries[0].derived_from ?? []).includes(t1.created_entries[0].id), t3.created_entries[0]);
+  check("a fixed input with a different value is kept as a what-if", t3.created_entries[1].rule?.given?.free_shipping_min === 45, t3.created_entries[1]);
+  writeFileSync(join(project, "shop/checkout.yaml"), "free_shipping_min: 45\nzone_west_rate: 6.50\n");
+  st = await c5.call("bb_get_state", { blackboard_id: bb13 });
+  check("so the linked rule re-runs when the source changes", byId(st, linkedId)?.content === "A $42 cart pays shipping.", byId(st, linkedId));
+  writeFileSync(join(project, "shop/checkout.yaml"), "free_shipping_min: 45\nzone_west_rate: 7.25\n");
+  st = await c5.call("bb_get_state", { blackboard_id: bb13 });
+  check("a changed line that no rule input explains still breaks its witness", byId(st, zoneId)?.status === "stale", byId(st, zoneId));
+  check("and the rule's conclusion still holds", byId(st, ruleId)?.status === "active", byId(st, ruleId));
+
+  console.log("\n14. The same, when the conclusion quotes a registered copy and names the live file");
+  writeFileSync(join(project, "shop/checkout.yaml"), "free_shipping_min: 50\nzone_west_rate: 6.50\n");
+  const { blackboard_id: bb14 } = await c5.call("bb_create", { task: "snapshot plus live file" });
+  const snap = await c5.call("bb_add_document", { blackboard_id: bb14, name: "shop/checkout.yaml", text: "free_shipping_min: 50\nzone_west_rate: 6.50\n" });
+  await c5.call("bb_add_entries", { blackboard_id: bb14, entries: [
+    { label: "Free shipping from $50", content: "shop/checkout.yaml sets free_shipping_min to 50.", value: { name: "free_shipping_min", is: 50 }, witness: { kind: "file", target: "shop/checkout.yaml", expect: "free_shipping_min: 50" }, confidence: 0.95 },
+  ] });
+  const snapAdd = await c5.call("bb_add_entries", { blackboard_id: bb14, entries: [
+    { type: "calculation", label: "$45 cart does not ship free", content: "A $45 cart does not ship free, since 45 < free_shipping_min (50) per shop/checkout.yaml.", source: { document: snap.doc_id, evidence: "free_shipping_min: 50" }, rule: { expr: "cart_total >= free_shipping_min", given: { cart_total: 45 }, says: { true: "A $45 cart ships free.", false: "A $45 cart does not ship free." } }, witness: { kind: "source", target: snap.doc_id, expect: "free_shipping_min: 50" }, confidence: 0.9 },
+  ] });
+  const snapRule = snapAdd.created_entries[0];
+  check("the conclusion's witness also watches the live file it names", (snapRule.witness?.also_watching ?? []).includes("shop/checkout.yaml"), snapRule.witness);
+  writeFileSync(join(project, "shop/checkout.yaml"), "free_shipping_min: 40\nzone_west_rate: 6.50\n");
+  st = await c5.call("bb_get_state", { blackboard_id: bb14 });
+  check("after the file changes, it is worked out again and not stale", byId(st, snapRule.id)?.status === "active" && byId(st, snapRule.id)?.content === "A $45 cart ships free.", byId(st, snapRule.id));
   c5.close();
 
   rmSync(project, { recursive: true, force: true });

@@ -1,0 +1,37 @@
+# Drives one shop through two real Claude Code sessions, with a file change between them.
+# Usage: expect run_shop.exp <label> <shop folder>
+set shop [lindex $argv 0]
+set timeout 300
+set send_human {.05 .1 1 .03 .25}
+spawn env SHOP_DIR=[lindex $argv 1] bash --noprofile --rcfile [file dirname [info script]]/rc.sh -i
+expect -re {\$ $}
+proc typecmd {s} { send -h -- $s; sleep 0.5; send "\r"; sleep 0.3 }
+proc settle {secs} { set timeout $secs; expect { -re ".+" { exp_continue } timeout {} }; set timeout 300 }
+proc claude_turn {prompt} {
+  typecmd "claude"
+  set timeout 60
+  expect {
+    -re {Yes, I trust|Yes, proceed|Press Enter to continue} { sleep 1; send "\r"; exp_continue }
+    -re {Use this and all future} { sleep 1; send "2"; sleep 0.3; send "\r"; exp_continue }
+    -re {keep browser tools off} { sleep 1; send "\r"; exp_continue }
+    -re {Try "|for shortcuts} {}
+    timeout {}
+  }
+  settle 3
+  send -h -- $prompt; sleep 0.8; send "\r"
+  settle 15
+  sleep 3
+  send "/exit"; sleep 0.8; send "\r"
+  expect -re {\$ $}
+  sleep 1
+}
+typecmd "cat config/checkout.yaml"
+sleep 1.5
+claude_turn "Read config/checkout.yaml. On a new blackboard called checkout, record the free shipping minimum and the west zone rate, citing the file, and record whether a \$45 cart ships free. Then stop."
+typecmd "# later that day, someone lowers the free-shipping minimum"
+typecmd "sed -i '' 's/^free_shipping_min: 50/free_shipping_min: 40/' config/checkout.yaml; cat config/checkout.yaml"
+sleep 2
+claude_turn "Using only the blackboard, not the files: does a \$45 cart ship free?"
+sleep 2
+send "exit\r"
+expect eof

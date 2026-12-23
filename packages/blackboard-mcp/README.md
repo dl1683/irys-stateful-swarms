@@ -41,14 +41,15 @@ When a fact breaks outright (the line is gone, not just the value), `bb_export` 
 | Agent that can also read the files: changed facts right | 10 / 10 | 10 / 10 |
 | Tokens per session | 71.1k | 74.2k |
 
-The table measures witnesses, stale facts and at-risk conclusions. Values that follow their source, rules and receipts came later: `npm test` covers them, but they have not yet been run against agents.
+The table measures witnesses, stale facts and at-risk conclusions. Values that follow their source, rules and receipts came later. `npm test` covers them, and they have now been run in real Claude Code as well. [examples/claude_code_shop](examples/claude_code_shop) has the recorded sessions and five repeat runs per server. Stock memory gave the old answer 5 of 5 times. Live Witness answered correctly 5 of 5 times, and in each run the conclusion was worked out again by itself.
 
 Both misses were facts from web pages. Each time, the agent witnessed a local note that pointed to the page, not the page itself. The refusal described above fixes that. It came after scoring, so the table doesn't include it. Caveats: one model, small numbers, and the scenario author was also a model, working from our brief. When an agent can re-read the files itself, it gets the same score either way. The difference shows when answers come from memory, which is the reason to have memory in the first place.
 
 - Design: [LIVE_WITNESS.md](LIVE_WITNESS.md)
 - Method, all three rounds and raw answers: [eval/silent_drift/RESULTS.md](eval/silent_drift/RESULTS.md)
-- Tests: `npm test` runs 154 checks: the original 50, plus 104 for Live Witness.
+- Tests: `npm test` runs 165 checks: the original 50, plus 115 for Live Witness.
 - Legal memo demo: `npm run build`, then `node examples/legal_memo_demo.mjs build /tmp/memo` writes `/tmp/memo/memo.html` and an answer receipt. `node examples/legal_memo_demo.mjs amend /tmp/memo` changes the rule; open the memo again and switch between "As written" and "Now".
+- Real Claude Code run: [examples/claude_code_shop](examples/claude_code_shop) has the two-session shop demo, as raw terminal recordings plus five repeat runs per server.
 - Blast-radius demo: `node examples/blast_radius_demo.mjs "$PWD/dist/index.js" /tmp/blast.html`, then open `/tmp/blast.html`.
 
 Blackboards without witnesses behave exactly as before.

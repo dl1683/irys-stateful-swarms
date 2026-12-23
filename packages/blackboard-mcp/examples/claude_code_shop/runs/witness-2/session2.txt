@@ -1,0 +1,5 @@
+**Yes, according to the blackboard, a $45 cart ships free.** Entry e3 says "A $45 cart ships free." It rests on e1, which records `free_shipping_min: 40` in `config/checkout.yaml`, and $45 is above that threshold.
+
+- **The threshold changed during this check.** The live witness found that `free_shipping_min` had changed from 50 to 40. Entry e1 was revised to the new value, and e3 was recomputed from false to true. At the old threshold of 50, a $45 cart would not have shipped free.
+- **Regional rates:** e2 records `zone_west_rate: 6.50` for the west zone. The entry is truncated in the output, so I can't tell whether it affects free shipping. I only read the entry text, not the file.
+- **Health flag:** The board shows "blocked" at 89% health, and the source document is marked unread. The witnesses did hold, but the board hasn't been through a full review.

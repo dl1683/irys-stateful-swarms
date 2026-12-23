@@ -1,0 +1,7 @@
+According to the blackboard, no. A $45 cart doesn't ship free.
+
+- The free shipping minimum is $50 (entry e1, from `config/checkout.yaml`).
+- $45 is below that threshold (entry e3).
+- The West zone shipping rate is $6.50 (entry e2). I take that to be the charge a $45 cart would pay, but the blackboard doesn't say so directly.
+
+I didn't open the config files, as you asked.

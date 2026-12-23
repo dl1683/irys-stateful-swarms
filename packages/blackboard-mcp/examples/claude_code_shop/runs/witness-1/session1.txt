@@ -1,0 +1,9 @@
+I created the blackboard `checkout` (ID `438c545b`) and recorded three entries, each citing `config/checkout.yaml`:
+
+- **Free shipping minimum:** 50 (`free_shipping_min: 50`).
+- **West zone rate:** 6.50 (`zone_west_rate: 6.50`).
+- **$45 cart:** it does not ship free, because 45 is below the minimum of 50.
+
+The two values each have a file witness, so the board will flag them if the file changes. The $45 conclusion is a rule on `free_shipping_min`, so it will re-run if that value changes.
+
+The board still reports a "blocked" convergence, with the document marked unread. I stopped there, as you asked.

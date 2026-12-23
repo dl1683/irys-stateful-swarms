@@ -1,0 +1,5 @@
+No. According to the blackboard, a $45 cart does not ship free. The free shipping minimum is $50 (`free_shipping_min: 50`), and 45 is below that. Entry e3 records this calculation.
+
+The blackboard also lists a West zone shipping rate of $6.50 (`zone_west_rate`). That is the rate a cart in that zone would pay, if the $45 cart is shipping there.
+
+The blackboard's health shows "blocked" at 89%, and the source document is marked unread. I only read the blackboard, as you asked. I didn't check the config file, so the entries may not match it.

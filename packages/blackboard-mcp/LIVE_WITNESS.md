@@ -157,6 +157,22 @@ is revised, every rule downstream runs again, in dependency order:
   of their own (advice in plain words), go `at_risk`. They are not rewritten,
   because only an entry with a rule can be worked out again.
 
+Two cases come from real Claude Code runs (see `examples/claude_code_shop`):
+
+- **A conclusion that quotes its input's source line.** Agents often witness a
+  conclusion on the same line its input came from. When that line changes,
+  the conclusion's witness breaks, but its rule has already been worked out
+  again. If every line the witness lost is one that an input was revised from,
+  the rule's stored result matches its current inputs, and the input's new
+  line is present, then the witness follows the input to the new line instead
+  of marking the conclusion stale. This applies to the witness's own target
+  and to any project file it watches.
+- **A fixed input that repeats a board value.** An agent may write
+  `given: {free_shipping_min: 50}` when the board already states
+  `free_shipping_min = 50`. Left fixed, that rule would never re-run. A given
+  with the same name and the same value as a board value is linked to that
+  value. A given with a different value is kept, as a deliberate what-if.
+
 **Receipts.** `bb_receipt` saves an answer: the question, the answer as given,
 and for each cited entry and everything under it, what it said, its value or
 rule result, and the exact source lines. `bb_check_receipt` re-runs those

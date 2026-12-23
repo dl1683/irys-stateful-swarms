@@ -1,0 +1,5 @@
+Yes. The blackboard says a $45 cart ships free. Entry e3 reads: "A $45 cart ships free (45 meets the minimum in config/checkout.yaml)." Entry e1 puts the free-shipping minimum at $40.
+
+The blackboard changed while I read it. The live witness found that `free_shipping_min` in `config/checkout.yaml` had gone from 50 to 40. It revised e1 and recomputed e3 from false to true. Under the old $50 minimum, the answer would have been no. Since I'm not reading the files, I'm relying on the witness's update. The entries are marked verified.
+
+The blackboard also records a west-zone rate of $6.50 (e2). It doesn't say whether that rate applies to a free-shipping cart.

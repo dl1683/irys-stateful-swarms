@@ -1,0 +1,7 @@
+I created the `checkout` blackboard (ID `b0e6f107`) and recorded three entries, each citing `config/checkout.yaml`:
+
+- **Free shipping minimum:** 50 (`free_shipping_min: 50`).
+- **West zone rate:** 6.50 (`zone_west_rate: 6.50`).
+- **$45 cart:** it does not ship free, because 45 is below 50. This assumes the minimum is checked against the cart subtotal, and the file doesn't say.
+
+The blackboard's convergence check still shows "blocked" because it counts `doc_1` as unread. I stopped there, as you asked, and didn't run `bb_convergence` or `bb_synthesis`.
