@@ -4,7 +4,8 @@
   "description": "Persistent blackboard reasoning for AI agents. Zero API calls, zero cost. Works with Claude Code and Codex.",
   "type": "module",
   "bin": {
-    "blackboard-mcp": "dist/index.js"
+    "blackboard-mcp": "dist/index.js",
+    "blackboard-receipt": "dist/receipt_cli.js"
   },
   "main": "./dist/index.js",
   "files": ["dist"],
@@ -12,7 +13,7 @@
     "build": "tsc",
     "prepublishOnly": "npm run build && npm test",
     "start": "node dist/index.js",
-    "test": "node test/test_workflow.mjs",
+    "test": "node test/test_workflow.mjs && node test/test_live_witness.mjs",
     "dev": "tsc --watch"
   },
   "dependencies": {

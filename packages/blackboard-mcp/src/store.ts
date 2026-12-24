@@ -2,7 +2,7 @@ import { mkdirSync, writeFileSync, readFileSync, existsSync, readdirSync, rename
 import { join } from "path";
 import type { Blackboard } from "./types.js";
 
-const PROJECT_DIR = process.env.CLAUDE_PROJECT_DIR || process.cwd();
+export const PROJECT_DIR = process.env.CLAUDE_PROJECT_DIR || process.cwd();
 export const STORE_ROOT = join(PROJECT_DIR, ".blackboard");
 export const blackboards = new Map<string, Blackboard>();
 
