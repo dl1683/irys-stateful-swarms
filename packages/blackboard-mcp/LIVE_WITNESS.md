@@ -212,10 +212,21 @@ written down: "at least 90 days before the end of the Term" has to be worked out
 - **The quoted line is the source.** When `expect` quotes a line that shows the value, other
   lines that only share the number are not pinned. "30 days" for deleting data has nothing
   to do with "30 days" for notice. A line that says the same thing in other words is still pinned.
+- **Forgiving about how agents record things.** Real Claude Code sessions did three things the
+  scripted tests had not. They read a Word file they could not open, so `bb_add_document` now takes
+  a `path` and returns the text. They witnessed the registered copy, which never changes, so a
+  registered project file is now watched where it lives on disk. And they typed `60` into the rule
+  instead of naming the fact, so a typed number is linked to the one fact that states it.
+- **Amendment notes are not changes of fact.** When a recital gains "as amended and restated on
+  15 December 2026", facts pinned to it still hold. A changed party or date in the same line is
+  still caught.
 
 `examples/contract_deadlines` runs four Word contracts through this, each with an amendment that
-moves the deadline and one that doesn't. The real-agent evaluation was run on earlier versions
-and has not been repeated on v1.6.
+moves the deadline and one that doesn't. The supply agreement was also
+run in real Claude Code (Sonnet), five times, two sessions each: record the deadline, amend the file,
+then ask a new session. All five gave the new deadline, 1 April, and said the 17 April reminder was
+wrong. An earlier round of three, before the fixes above, got two right. The larger held-out
+evaluation was run on v1.2 and has not been repeated on v1.6.
 
 ## Tools
 

@@ -90,6 +90,16 @@ export function formatValue(v: Scalar | boolean): string {
   return String(v);
 }
 
+const WEEKDAY_BEFORE = /\b((?:Mon|Tues|Wednes|Thurs|Fri|Satur|Sun)day|Mon|Tue|Wed|Thu|Fri|Sat|Sun)(,?\s+)$/i;
+const DAYS = ["Sunday", "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday"];
+const weekday = (date: string, like: string) => { const d = DAYS[new Date(date + "T00:00:00Z").getUTCDay()]; return like.length <= 3 ? d.slice(0, 3) : d; };
+
+/** A conclusion short enough that only its result can be out of date once the result is replaced. */
+const onlyStates = (text: string, result: Scalar) => {
+  const at = locate(text, result);
+  return at !== null && !/\d/.test(text.slice(0, at[0]) + text.slice(at[1]));
+};
+
 /** Replace a stated value in prose, number for number, keeping how each was written. */
 export function replaceValue(text: string, from: Scalar, to: Scalar): string {
   if (typeof from === "number" && typeof to === "number") {
@@ -107,7 +117,9 @@ export function replaceValue(text: string, from: Scalar, to: Scalar): string {
     let out = "", at = 0;
     for (const t of datesIn(text)) {
       if (t.date !== from) continue;
-      out += text.slice(at, t.start) + formatDate(to, t.text);
+      // "Saturday 1 May 2027": the weekday moves with the date.
+      const before = text.slice(at, t.start).replace(WEEKDAY_BEFORE, (_m, day: string, gap: string) => weekday(to, day) + gap);
+      out += before + formatDate(to, t.text);
       at = t.end;
     }
     return out + text.slice(at);
@@ -161,6 +173,12 @@ function locate(line: string, value: Scalar): [number, number] | null {
   }
   const i = line.toLowerCase().indexOf(String(value).toLowerCase());
   return i < 0 ? null : [i, i + String(value).length];
+}
+
+/** Whether a line states the value, in digits or words, outside any date. */
+export function statesValue(line: string, value: Scalar): boolean {
+  const at = locate(line, value);
+  return at !== null && (isDate(value) || !dateSpans(line).some(([a, b]) => at[0] >= a && at[0] < b));
 }
 
 const words = (t: string) => new Set((t.toLowerCase().match(/[a-z][a-z0-9]{2,}/g) ?? []));
@@ -551,6 +569,12 @@ export function recompute(bb: Blackboard, changedIds: string[], dependentsOf: (i
       const d = byId.get(did);
       if (!d?.rule || d.status === "retracted" || d.status === "superseded") continue;
       const { env } = boardValues(bb);
+      // The wording may quote the input too: "1 April 2027, being 90 days before the Term ends".
+      const saidWas = d.rule.is !== undefined ? sayOutcome(d.rule, d.rule.is) : undefined;
+      const input = byId.get(id)?.revisions?.at(-1);
+      if (typeof d.rule.says === "string" && input && typeof input.from !== "boolean" && typeof input.to !== "boolean") {
+        d.rule.says = replaceValue(d.rule.says, input.from, input.to);
+      }
       let result: Scalar | boolean;
       try { result = evaluate(d.rule.expr, { ...env, ...(d.rule.given ?? {}) }); } catch { continue; }
       if (d.rule.is !== undefined && same(d.rule.is, result)) {
@@ -564,13 +588,18 @@ export function recompute(bb: Blackboard, changedIds: string[], dependentsOf: (i
       d.rule.is = result;
       const said = sayOutcome(d.rule, result);
       if (said) {
-        const saidBefore = sayOutcome(d.rule, from);
-        if (saidBefore && d.label === saidBefore) d.label = said;
+        if (saidWas && d.label === saidWas) d.label = said;
+        else if (typeof from !== "boolean" && typeof result !== "boolean") d.label = replaceValue(d.label, from, result);
         d.content = said;
       } else {
-        d.content = (typeof from === "number" && typeof result === "number") || (isDate(from) && isDate(result))
-          ? replaceValue(d.content, from, result)
-          : `${d.content} [Recomputed: now ${formatValue(result as Scalar)}, was ${formatValue(from as Scalar)}.]`;
+        // No outcome text to rewrite from. A bare statement of the result can be updated; the working or
+        // caveats around it may quote old figures, so then the new result goes first and the prose is kept as history.
+        const sameKind = (typeof from === "number" && typeof result === "number") || (isDate(from) && isDate(result));
+        const write = (v: Scalar | boolean) => (isDate(v) ? formatDate(v, d.rule!.date_like) : formatValue(v as Scalar));
+        d.content = sameKind && onlyStates(d.content, from as Scalar)
+          ? replaceValue(d.content, from as Scalar, result as Scalar)
+          : `Now ${write(result)}, was ${write(from)} (${reason}). As first written: ${d.content.replace(/^Now .*? As first written: /s, "")}`;
+        if (sameKind) d.label = replaceValue(d.label, from as Scalar, result as Scalar);
       }
       if (d.value) d.value.is = result as Scalar;
       out.held = out.held.filter(x => x !== did);
