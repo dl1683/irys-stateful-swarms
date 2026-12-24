@@ -5,10 +5,11 @@ import { StdioServerTransport } from "@modelcontextprotocol/sdk/server/stdio.js"
 import { z } from "zod";
 import { randomUUID } from "crypto";
 import { mkdirSync, writeFileSync } from "fs";
-import { dirname, join } from "path";
+import { dirname, extname, join, resolve } from "path";
+import { fileURLToPath } from "url";
 
 import type { Blackboard, Document, Signal } from "./types.js";
-import { blackboards, saveState, loadState, listAllBlackboards, stateDir, genSignalId } from "./store.js";
+import { blackboards, saveState, loadState, listAllBlackboards, stateDir, genSignalId, STORE_ROOT } from "./store.js";
 import { bbSummary, addEntriesToBb, entryDict, signalDict, docDict } from "./logic.js";
 import {
   renderCreate, renderList, renderAddDocument, renderAddEntries,
@@ -21,6 +22,11 @@ import { buildConciseBriefing, buildDocxBuffer } from "./briefing.js";
 import { renderMermaidDiagram } from "./render/mermaid.js";
 import { renderBlackboardExportHtml } from "./render/html.js";
 import { loadTimelineDirectory } from "./timeline.js";
+import { resolveContainedPath, resolveAllowedInputDir } from "./pathSafety.js";
+
+const PROJECT_DIR = process.env.CLAUDE_PROJECT_DIR || process.cwd();
+const REPO_EXAMPLES_DIR = resolve(dirname(fileURLToPath(import.meta.url)), "..", "..", "..", "examples");
+const ALLOWED_INPUT_ROOTS = [PROJECT_DIR, STORE_ROOT, REPO_EXAMPLES_DIR];
 
 // ── Output Mode ───────────────────────────────────────────────────────
 
@@ -695,16 +701,42 @@ server.tool(
 
 server.tool(
   "bb_export_timeline",
-  "Export a self-contained interactive HTML time-travel visualization directly from a directory of blackboard_iter_*.json snapshots (e.g., examples/.../swarm/). Includes audit overlay, invalidation simulator, iteration delta playback, and MD/Word briefing export.",
+  "Export a self-contained interactive HTML time-travel visualization directly from a directory of blackboard_iter_*.json snapshots (e.g., examples/.../swarm/). Includes audit overlay, iteration delta playback, and MD/Word briefing export.",
   {
-    iterations_dir: z.string().describe("Directory containing blackboard_iter_*.json files."),
-    path: z.string().describe("Output HTML file path."),
+    iterations_dir: z.string().describe("Directory containing blackboard_iter_*.json files (must be inside the project directory, .blackboard/, or repo examples/)."),
+    path: z.string().optional().describe("Optional output HTML file path inside the exports/ directory. Default: .blackboard/[<id>/]exports/<timestamp>-timeline.html"),
     blackboard_id: z.string().optional().describe("Optional blackboard identifier label."),
   },
   async ({ iterations_dir, path, blackboard_id }) => {
+    let safeDir: string;
+    try {
+      safeDir = resolveAllowedInputDir(iterations_dir, ALLOWED_INPUT_ROOTS);
+    } catch (e) {
+      return errorResult(`Invalid iterations_dir: ${(e as Error).message}`);
+    }
+
+    let exportDir: string;
+    if (blackboard_id !== undefined) {
+      if (!/^[A-Za-z0-9][A-Za-z0-9._-]*$/.test(blackboard_id) || blackboard_id.includes("..")) {
+        return errorResult(`Invalid blackboard_id: ${blackboard_id}`);
+      }
+      exportDir = join(STORE_ROOT, blackboard_id, "exports");
+    } else {
+      exportDir = join(STORE_ROOT, "exports");
+    }
+
+    let outPath: string;
+    try {
+      const ts = new Date().toISOString().replace(/[:.]/g, "-");
+      const target = path !== undefined ? path : `${ts}-timeline.html`;
+      outPath = resolveContainedPath(exportDir, target, { allowedExts: [".html"] });
+    } catch (e) {
+      return errorResult(`Invalid output path: ${(e as Error).message}`);
+    }
+
     let dataset;
     try {
-      dataset = loadTimelineDirectory(iterations_dir, blackboard_id);
+      dataset = loadTimelineDirectory(safeDir, blackboard_id);
     } catch (e) {
       return errorResult(`Failed to load timeline: ${e}`);
     }
@@ -712,12 +744,11 @@ server.tool(
     const { html, counts } = renderBlackboardExportHtml(dataset.finalBlackboard, {
       timeline: dataset.frames,
     });
-    const outDir = dirname(path);
-    mkdirSync(outDir, { recursive: true });
-    writeFileSync(path, html, "utf-8");
+    mkdirSync(dirname(outPath), { recursive: true });
+    writeFileSync(outPath, html, "utf-8");
 
     const payload = {
-      path,
+      path: outPath,
       blackboard_id: dataset.finalBlackboard.id,
       snapshots_scanned: dataset.snapshot_files_scanned,
       iterations: dataset.frames.length,
@@ -728,7 +759,7 @@ server.tool(
 
     return toolResult(
       payload,
-      renderExportConfirmation(path, dataset.finalBlackboard, counts.nodes, counts.edges) +
+      renderExportConfirmation(outPath, dataset.finalBlackboard, counts.nodes, counts.edges) +
         `\nTimeline: ${dataset.frames.length} iteration frames (from ${dataset.snapshot_files_scanned} snapshots).`,
     );
   }
@@ -745,36 +776,59 @@ server.tool(
     max_words: z.number().int().min(120).max(2000).optional().describe("Strict maximum word budget (default: 500)."),
     max_bullets: z.number().int().min(3).max(30).optional().describe("Maximum key finding bullets (default: 12)."),
     include_audit: z.boolean().optional().describe("Include deterministic bb_audit discrepancy summary (default: true)."),
-    path: z.string().optional().describe("Optional output path prefix or file path. Default: .blackboard/<id>/exports/<timestamp>-briefing.{md,docx}"),
+    path: z.string().optional().describe("Optional output path prefix or file path inside exports/ (.md, .docx, or no extension). Default: .blackboard/<id>/exports/<timestamp>-briefing.{md,docx}"),
   },
   async ({ blackboard_id, format, max_words, max_bullets, include_audit, path }) => {
     const bb = loadState(blackboard_id);
     if (!bb) return errorResult("Blackboard not found");
 
     const fmt = format ?? "both";
+    const exportDir = join(stateDir(blackboard_id), "exports");
+    const ts = new Date().toISOString().replace(/[:.]/g, "-");
+
+    let mdPath: string | null = null;
+    let docxPath: string | null = null;
+    try {
+      let base: string;
+      if (path !== undefined) {
+        const checkedRaw = resolveContainedPath(exportDir, path);
+        const ext = extname(checkedRaw).toLowerCase();
+        if (ext !== "" && ext !== ".md" && ext !== ".docx") {
+          throw new Error(`Disallowed file extension '${ext}'. Allowed: .md, .docx, or no extension.`);
+        }
+        base = checkedRaw.replace(/\.(md|docx)$/i, "");
+        if (base === "" || base.endsWith("/") || base.endsWith("\\")) {
+          throw new Error(`Invalid briefing output path: ${path}`);
+        }
+      } else {
+        base = `${ts}-briefing`;
+      }
+
+      if (fmt === "md" || fmt === "both") {
+        mdPath = resolveContainedPath(exportDir, `${base}.md`, { allowedExts: [".md"] });
+      }
+      if (fmt === "docx" || fmt === "both") {
+        docxPath = resolveContainedPath(exportDir, `${base}.docx`, { allowedExts: [".docx"] });
+      }
+    } catch (e) {
+      return errorResult(`Invalid output path: ${(e as Error).message}`);
+    }
+
     const briefing = buildConciseBriefing(bb, {
       maxWords: max_words ?? 500,
       maxBullets: max_bullets ?? 12,
       includeAudit: include_audit ?? true,
     });
 
-    const exportDir = join(stateDir(blackboard_id), "exports");
-    mkdirSync(exportDir, { recursive: true });
-    const ts = new Date().toISOString().replace(/[:.]/g, "-");
-    const base = path ? path.replace(/\.(md|docx)$/i, "") : join(exportDir, `${ts}-briefing`);
-    mkdirSync(dirname(base), { recursive: true });
-
     const writtenPaths: string[] = [];
-    let mdPath: string | null = null;
-    let docxPath: string | null = null;
 
-    if (fmt === "md" || fmt === "both") {
-      mdPath = `${base}.md`;
+    if (mdPath) {
+      mkdirSync(dirname(mdPath), { recursive: true });
       writeFileSync(mdPath, briefing.markdown, "utf-8");
       writtenPaths.push(mdPath);
     }
-    if (fmt === "docx" || fmt === "both") {
-      docxPath = `${base}.docx`;
+    if (docxPath) {
+      mkdirSync(dirname(docxPath), { recursive: true });
       writeFileSync(docxPath, buildDocxBuffer(briefing));
       writtenPaths.push(docxPath);
     }

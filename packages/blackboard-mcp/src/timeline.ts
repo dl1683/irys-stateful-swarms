@@ -1,5 +1,5 @@
-import { existsSync, readdirSync, readFileSync } from "fs";
-import { basename, join } from "path";
+import { existsSync, lstatSync, readdirSync, readFileSync, realpathSync, statSync } from "fs";
+import { basename, isAbsolute, join, relative, sep } from "path";
 import type { Blackboard } from "./types.js";
 import { normalizeBlackboard } from "./normalize.js";
 import { auditBlackboard } from "./audit.js";
@@ -51,13 +51,30 @@ export function loadTimelineDirectory(dirPath: string, fallbackId?: string): Tim
   if (!existsSync(dirPath)) {
     throw new Error(`Iterations directory not found: ${dirPath}`);
   }
+  const dirAbs = realpathSync(dirPath);
+  if (!statSync(dirAbs).isDirectory()) {
+    throw new Error(`Iterations path is not a directory: ${dirPath}`);
+  }
 
-  const allFiles = readdirSync(dirPath)
+  const allFiles = readdirSync(dirAbs)
     .filter(f => f.startsWith("blackboard_iter_") && f.endsWith(".json"))
     .sort((a, b) => a.localeCompare(b));
 
   if (allFiles.length === 0) {
     throw new Error(`No blackboard_iter_*.json snapshots found in: ${dirPath}`);
+  }
+
+  for (const file of allFiles) {
+    const fullPath = join(dirAbs, file);
+    const st = lstatSync(fullPath);
+    if (st.isSymbolicLink() || !st.isFile()) {
+      throw new Error(`Refusing to read non-regular or symlinked snapshot file: ${file}`);
+    }
+    const realFile = realpathSync(fullPath);
+    const rel = relative(dirAbs, realFile);
+    if (rel === "" || rel === ".." || rel.startsWith(".." + sep) || isAbsolute(rel)) {
+      throw new Error(`Snapshot file escapes iterations directory: ${file}`);
+    }
   }
 
   // Pick the highest-priority snapshot for each numeric iteration
@@ -83,7 +100,7 @@ export function loadTimelineDirectory(dirPath: string, fallbackId?: string): Tim
 
   for (const iter of sortedIters) {
     const picked = bestByIter.get(iter)!;
-    const raw = JSON.parse(readFileSync(join(dirPath, picked.file), "utf8"));
+    const raw = JSON.parse(readFileSync(join(dirAbs, picked.file), "utf8"));
     const bb = normalizeBlackboard(raw, resolvedId);
 
     const entryCounts: Record<string, number> = {};
