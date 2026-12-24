@@ -11,10 +11,17 @@ import re
 
 # --- Value extraction patterns ---
 
-DOLLAR_PATTERN = re.compile(
+_DOLLAR_CORE = (
     r'\$\s*\d+(?:\.\d+)?\s*[BMKbmk]'
     r'|\$\s*[\d,]+(?:\.\d+)?'
-    r'|\d+(?:,\d{3})+\s*(?:dollars|USD)',
+    r'|\d+(?:,\d{3})+(?:\.\d+)?\s*(?:dollars|USD)'
+)
+
+DOLLAR_PATTERN = re.compile(
+    rf'\(\s*(?:{_DOLLAR_CORE})\s*\)'
+    rf'|-\s*(?:{_DOLLAR_CORE})'
+    rf'|\$\s*-\s*(?:\d+(?:\.\d+)?\s*[BMKbmk]|[\d,]+(?:\.\d+)?)'
+    rf'|{_DOLLAR_CORE}',
     re.IGNORECASE,
 )
 
@@ -71,19 +78,43 @@ def detect_placeholders(text: str) -> list[dict]:
     return results
 
 
-def normalize_dollar(raw: str) -> int | None:
-    s = raw.replace('$', '').replace(',', '').replace(' ', '').strip()
+def normalize_dollar(raw: str) -> int | float | None:
+    s = raw.strip()
+    if not s:
+        return None
+    negative = False
+    if s.startswith("(") and s.endswith(")"):
+        negative = True
+        s = s[1:-1].strip()
+    s = re.sub(r'\b(?:dollars|usd)\b', '', s, flags=re.IGNORECASE)
+    s = s.replace('$', '').replace(',', '').replace(' ', '').strip()
+    if s.startswith('-'):
+        negative = not negative
+        s = s[1:].strip()
+    elif s.startswith('+'):
+        s = s[1:].strip()
+    if not s:
+        return None
+
     multipliers = {'k': 1_000, 'm': 1_000_000, 'b': 1_000_000_000}
+    val: float | None = None
     for suffix, mult in multipliers.items():
         if s.lower().endswith(suffix):
             try:
-                return int(float(s[:-1]) * mult)
+                val = float(s[:-1]) * mult
             except ValueError:
                 return None
-    try:
-        return int(float(s))
-    except ValueError:
-        return None
+            break
+    if val is None:
+        try:
+            val = float(s)
+        except ValueError:
+            return None
+    if negative:
+        val = -val
+    if val.is_integer():
+        return int(val)
+    return round(val, 6)
 
 
 def extract_verification_targets(text: str) -> list[dict]:
@@ -132,11 +163,12 @@ def _is_in_prose(text: str, pos: int) -> bool:
     return True
 
 
-def _dollar_present_in_text(canonical: int, text_lower: str) -> bool:
+def _dollar_present_in_text(canonical: int | float, text_lower: str) -> bool:
     """Check if a dollar amount (in any format) appears in prose text."""
     for m in DOLLAR_PATTERN.finditer(text_lower):
         found = normalize_dollar(m.group())
-        if found is not None and found == canonical and _is_in_prose(text_lower, m.start()):
+        if (found is not None and abs(found - canonical) <= 1e-6
+                and _is_in_prose(text_lower, m.start())):
             return True
     return False
 
@@ -263,27 +295,51 @@ def value_survives_in_text(value: str, text: str,
         return False
     context_terms = context_terms or []
     text_lower = text.lower()
+    dollar = normalize_dollar(value)
+    if dollar is not None:
+        return _dollar_present_in_text(dollar, text_lower)
     numeric = _parse_numeric_value(value)
     if numeric is not None:
         if value.strip().lower() in text_lower:
             return _value_present_with_context(
                 text_lower, value, [c.lower() for c in context_terms if c],
             )
-        dollar = normalize_dollar(value)
-        if dollar is not None and _dollar_present_in_text(dollar, text_lower):
-            return True
     return _value_present_with_context(
         text_lower, value, [c.lower() for c in context_terms if c],
     )
+
+
+_SCALE_MULTIPLIERS = {
+    "k": 1_000,
+    "m": 1_000_000,
+    "b": 1_000_000_000,
+}
 
 
 def _normalize_expression(expression: str) -> str:
     expr = expression.strip()
     if not expr:
         return ""
-    expr = expr.replace("×", "*").replace("x", "*").replace("X", "*")
-    expr = expr.replace("÷", "/").replace("−", "-").replace(",", "")
+    expr = expr.replace("×", "*").replace("÷", "/").replace("−", "-")
+    # Convert accounting-negative dollar amounts like ($50,000) before stripping '$'
+    expr = re.sub(
+        r"\(\s*\$\s*([\d,]+(?:\.\d+)?(?:\s*[BMKbmk])?)\s*\)",
+        r"(-\1)",
+        expr,
+    )
+    # Replace 'x'/'X' only when used as a multiplication operator between operands
+    expr = re.sub(
+        r"(?<=[0-9%.)])(?:\s+[xX]\s+|(?<!\b0)[xX])(?=[0-9$(-])",
+        "*",
+        expr,
+    )
+    expr = expr.replace(",", "")
     expr = re.sub(r"\$\s*", "", expr)
+    expr = re.sub(
+        r"(\d+(?:\.\d+)?)\s*([BMKbmk])\b",
+        lambda m: f"({m.group(1)}*{_SCALE_MULTIPLIERS[m.group(2).lower()]})",
+        expr,
+    )
     expr = re.sub(
         r"(\d+(?:\.\d+)?)\s*%",
         lambda m: f"({m.group(1)}/100)",
@@ -301,13 +357,19 @@ def _parse_numeric_value(value: str) -> float | None:
     dollar = normalize_dollar(raw)
     if dollar is not None:
         return float(dollar)
+    negative = False
+    if raw.startswith("(") and raw.endswith(")"):
+        negative = True
+        raw = raw[1:-1].strip()
     percent = re.search(r"[-+]?\d+(?:,\d{3})*(?:\.\d+)?\s*%", raw)
     if percent:
-        return float(percent.group().replace(",", "").replace("%", "")) / 100
+        val = float(percent.group().replace(",", "").replace("%", "")) / 100
+        return -val if negative else val
     number = re.search(r"[-+]?\d+(?:,\d{3})*(?:\.\d+)?", raw)
     if not number:
         return None
-    return float(number.group().replace(",", ""))
+    val = float(number.group().replace(",", ""))
+    return -val if negative else val
 
 
 def _safe_eval_numeric_expr(expression: str) -> float:

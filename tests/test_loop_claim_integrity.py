@@ -404,3 +404,120 @@ def test_digits_conserved_strictness():
     # no arithmetic equivalence: 0.15M != 150,000
     assert not _digits_conserved("fee 0.15M", "fee is $150,000",
                                  "the fee is $150,000 per annum")
+
+
+def test_digits_conserved_monetary_scale_and_sign_awareness():
+    assert _digits_conserved("fee $1.5M", "fee is $1,500,000",
+                             "the fee is $1,500,000 per annum")
+    assert _digits_conserved("fee $1,500,000", "fee is $1.5M",
+                             "the fee is $1.5M per annum")
+    assert _digits_conserved("loss -$1.5M", "loss is ($1,500,000)",
+                             "net loss is ($1,500,000)")
+    # Sign flips must be rejected
+    assert not _digits_conserved("gain $50,000", "loss is -$50,000",
+                                 "loss is -$50,000")
+    assert not _digits_conserved("loss -$50,000", "gain is $50,000",
+                                 "gain is $50,000")
+    assert not _digits_conserved("change -15%", "change is 15%",
+                                 "change is 15%")
+    assert not _digits_conserved("change 15%", "change is -15%",
+                                 "change is -15%")
+    # Non-monetary contextual digits still rejected even with scale match
+    assert not _digits_conserved("Q4 fee $1.5M", "fee is $1,500,000",
+                                 "the fee is $1,500,000 per annum")
+    # Decimal precision in monetary values
+    assert _digits_conserved("fee $1.50", "fee is $1.5", "the fee is $1.5")
+    assert not _digits_conserved("fee $1.99", "fee is $1.00", "the fee is $1.00")
+
+
+def test_run_verify_handles_leading_negative_and_division_by_zero():
+    import json
+    from src.loop.actions import _extract_arithmetic_equations, _run_verify
+    from src.loop.state import Claim
+    from src.swarm.models import ModelResult
+
+    assert _extract_arithmetic_equations("0x10 = 16") == []
+    assert _extract_arithmetic_equations("-$50 * 2 = -$100") == [("-$50 * 2", "-$100")]
+
+    class ApproveCaller:
+        def complete(self, *_args, **_kwargs):
+            return ModelResult(
+                json.dumps({"verdicts": [{"claim_id": "c1", "verified": True, "confidence": 0.9}]}),
+                10, 5, 15, "fake", 1,
+            )
+
+    board = _board_with_doc(DOC)
+    neg_calc = Claim(
+        id="c1", kind="calculation",
+        content="Loss = -$50 * 2 = -$100",
+        confidence=0.8,
+    )
+    div0_calc = Claim(
+        id="c2", kind="calculation",
+        content="Ratio = 100 / 0 = 0",
+        confidence=0.8,
+    )
+    board.add_claim(neg_calc)
+    board.add_claim(div0_calc)
+
+    out = _run_verify({"claim_ids": ["c1", "c2"]}, board, ApproveCaller())
+    assert out["verified"] == 2
+    assert neg_calc.verified is True
+    assert div0_calc.verified is False
+    assert div0_calc.confidence <= 0.15
+
+
+def test_run_verify_deterministically_refutes_incorrect_calculation():
+    import json
+    from src.loop.actions import _run_verify
+    from src.loop.state import Claim
+    from src.swarm.models import ModelResult
+
+    class NeverApproveCaller:
+        def complete(self, *_args, **_kwargs):
+            return ModelResult(
+                json.dumps({"verdicts": [{"claim_id": "c1", "verified": True, "confidence": 0.99}]}),
+                10, 5, 15, "fake", 1,
+            )
+
+    board = _board_with_doc(DOC)
+    bad_calc = Claim(
+        id="c1", kind="calculation",
+        content="Fee check: $1,000,000 * 2% = $25,000",
+        confidence=0.9,
+    )
+    board.add_claim(bad_calc)
+
+    out = _run_verify({"claim_ids": ["c1"]}, board, NeverApproveCaller())
+    assert out["verified"] == 1
+    assert bad_calc.verified is False
+    assert bad_calc.confidence <= 0.15
+    assert any(e.kind == "calc_verify_failed" for e in board.events)
+
+
+def test_run_verify_allows_correct_calculation_to_proceed_to_llm_check():
+    import json
+    from src.loop.actions import _run_verify
+    from src.loop.state import Claim
+    from src.swarm.models import ModelResult
+
+    class ApproveCaller:
+        def complete(self, *_args, **_kwargs):
+            return ModelResult(
+                json.dumps({"verdicts": [{"claim_id": "c1", "verified": True, "confidence": 0.95}]}),
+                10, 5, 15, "fake", 1,
+            )
+
+    board = _board_with_doc(DOC)
+    good_calc = Claim(
+        id="c1", kind="calculation",
+        content="Net loss: $50,000 - $75,000 = ($25,000)",
+        confidence=0.8,
+    )
+    board.add_claim(good_calc)
+
+    out = _run_verify({"claim_ids": ["c1"]}, board, ApproveCaller())
+    assert out["verified"] == 1
+    assert good_calc.verified is True
+    assert good_calc.confidence == 0.95
+    assert any(e.kind == "calc_verify_passed" for e in board.events)

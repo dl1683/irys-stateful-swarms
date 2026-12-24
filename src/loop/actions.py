@@ -19,6 +19,11 @@ from concurrent.futures import ThreadPoolExecutor, as_completed
 from .hydration import build_evidence_context, source_claims_for_hydration
 from .llm import call_json
 from .state import CLAIM_KINDS, Board, Claim, Source, Target, Unit
+from ..swarm.verification import (
+    DOLLAR_PATTERN,
+    normalize_dollar,
+    verify_calculation_expression,
+)
 
 # Smaller chunks = more parallel extraction calls, each with the full output
 # budget — dense documents (policies, schedules, tables) lose their tail when
@@ -529,14 +534,74 @@ Rules:
 
 # --- VERIFY ---
 
+_ARITH_EQ_RE = re.compile(
+    r"(?<![A-Za-z0-9_])((?:-?\s*\$?\s*|\(\s*\$?\s*)[\d(][$\d.,\s+\-*/×÷^()xX%BMKbmk]{0,120}?)\s*=\s*"
+    r"(\(\s*\$?\s*[\d,]+(?:\.\d+)?(?:\s*[BMKbmk%])?\s*\)"
+    r"|-?\s*\$?\s*-?\s*[\d,]+(?:\.\d+)?(?:\s*[BMKbmk%])?)",
+)
+_ARITH_OP_RE = re.compile(
+    r"[+\-*/×÷^]|(?<=[0-9%.)])(?:\s+[xX]\s+|(?<!\b0)[xX])(?=[0-9$(-])"
+)
+
+
+def _extract_arithmetic_equations(text: str) -> list[tuple[str, str]]:
+    """Extract explicit '<arithmetic_expr> = <numeric_result>' pairs from text."""
+    equations: list[tuple[str, str]] = []
+    for m in _ARITH_EQ_RE.finditer(text):
+        expr = m.group(1).strip()
+        expected = m.group(2).strip()
+        if not _ARITH_OP_RE.search(expr):
+            continue
+        equations.append((expr, expected))
+    return equations
+
+
 def _run_verify(action: dict, board: Board, caller) -> dict:
     claim_ids = [str(c) for c in action.get("claim_ids", [])][:10]
     claims = [c for c in (board.find_claim(cid) for cid in claim_ids) if c]
     if not claims:
         return {}
 
-    blocks = []
+    det_refuted = 0
+    llm_claims: list[Claim] = []
     for c in claims:
+        if c.kind == "calculation":
+            equations = _extract_arithmetic_equations(c.content)
+            refuted = False
+            passed_any = False
+            for expr, expected in equations:
+                res = verify_calculation_expression(expr, expected)
+                if res.get("verified") is False or (
+                    res.get("verified") is None
+                    and "division by zero" in str(res.get("reason", ""))
+                ):
+                    c.verified = False
+                    c.confidence = min(c.confidence, 0.15)
+                    board.log(
+                        "calc_verify_failed",
+                        f"{c.id}: {expr} = {expected} (computed {res.get('computed')})",
+                        detail={"claim_id": c.id, "expression": expr, **res},
+                    )
+                    det_refuted += 1
+                    refuted = True
+                    break
+                if res.get("verified") is True:
+                    passed_any = True
+            if refuted:
+                continue
+            if passed_any:
+                board.log(
+                    "calc_verify_passed",
+                    f"{c.id}: deterministic arithmetic check passed",
+                    detail={"claim_id": c.id},
+                )
+        llm_claims.append(c)
+
+    if not llm_claims:
+        return {"verified": det_refuted}
+
+    blocks = []
+    for c in llm_claims:
         evidence_context = ""
         src = next(
             (s for s in board.sources if s.name == c.source_doc), None,
@@ -585,7 +650,7 @@ Return JSON:
         except (TypeError, ValueError):
             pass
         verified += 1
-    return {"verified": verified}
+    return {"verified": det_refuted + verified}
 
 
 # --- quote matching ---
@@ -808,12 +873,92 @@ def _digit_runs(s: str) -> set[str]:
     return set(_DIGIT_RUN_RE.findall(unicodedata.normalize("NFKC", s)))
 
 
+_SIGNED_NON_DOLLAR_RE = re.compile(
+    r"(?<![A-Za-z0-9/.\-])(-)\s*(\d+(?:,\d{3})*(?:\.\d+)?)\s*(%?)"
+)
+
+
+def _dollar_matches(s: str) -> list[tuple[int, int, float]]:
+    out: list[tuple[int, int, float]] = []
+    for m in DOLLAR_PATTERN.finditer(s):
+        val = normalize_dollar(m.group())
+        if val is not None:
+            out.append((m.start(), m.end(), float(val)))
+    return out
+
+
+def _negative_non_dollar_values(s: str, dollar_spans: list[tuple[int, int]]) -> set[str]:
+    vals: set[str] = set()
+    for m in _SIGNED_NON_DOLLAR_RE.finditer(s):
+        pos = m.start(1)
+        if any(lo <= pos < hi for lo, hi in dollar_spans):
+            continue
+        num = m.group(2).replace(",", "")
+        pct = m.group(3)
+        vals.add(f"-{num}{pct}")
+    return vals
+
+
+def _pair_conserved(src: str, dst: str) -> bool:
+    src_dollars = _dollar_matches(src)
+    dst_dollars = _dollar_matches(dst)
+    dst_dollar_vals = [v for _, _, v in dst_dollars]
+
+    matched_spans: list[tuple[int, int]] = []
+    for lo, hi, val in src_dollars:
+        if any(abs(dv - val) <= 1e-6 for dv in dst_dollar_vals):
+            matched_spans.append((lo, hi))
+        else:
+            # Explicit monetary value in src has no sign-and-scale-matching
+            # counterpart in dst (e.g. sign flip -$50k vs $50k).
+            return False
+
+    # Check non-dollar negative signs (e.g. -15% in src must appear as -15% in dst)
+    src_neg = _negative_non_dollar_values(src, [(lo, hi) for lo, hi, _ in src_dollars])
+    dst_neg = _negative_non_dollar_values(dst, [(lo, hi) for lo, hi, _ in dst_dollars])
+    if not (src_neg <= dst_neg):
+        return False
+
+    # If src asserts a positive non-dollar digit run while dst only has it negated
+    # (without an un-negated occurrence), reject sign flip.
+    src_runs = _digit_runs_outside_spans(src, matched_spans)
+    dst_runs = _digit_runs(dst)
+    if not (src_runs <= dst_runs):
+        return False
+
+    for neg_token in dst_neg - src_neg:
+        core_digits = _digit_runs(neg_token)
+        if core_digits and core_digits <= src_runs:
+            # Ensure src actually has a non-negated occurrence, or dst also has one
+            dst_pos_runs = _digit_runs_outside_spans(
+                dst, [(m.start(), m.end()) for m in _SIGNED_NON_DOLLAR_RE.finditer(dst)]
+            )
+            if not (core_digits <= dst_pos_runs):
+                return False
+
+    return True
+
+
+def _digit_runs_outside_spans(s: str, spans: list[tuple[int, int]]) -> set[str]:
+    if not spans:
+        return _digit_runs(s)
+    runs: set[str] = set()
+    norm = unicodedata.normalize("NFKC", s)
+    for m in _DIGIT_RUN_RE.finditer(norm):
+        if any(lo <= m.start() < hi for lo, hi in spans):
+            continue
+        runs.add(m.group())
+    return runs
+
+
 def _digits_conserved(content: str, evidence: str, slice_text: str) -> bool:
-    """Every digit run asserted in content must occur in the evidence; every
-    digit run in the evidence must occur in the cited slice. No arithmetic
-    equivalence, unit conversion, or inference."""
-    return (_digit_runs(content) <= _digit_runs(evidence)
-            and _digit_runs(evidence) <= _digit_runs(slice_text))
+    """Every digit run and monetary/numeric sign asserted in content must be
+    conserved in evidence, and from evidence to the cited slice.
+
+    Supports equivalent monetary scales (e.g. $1.5M <-> $1,500,000) when both
+    sides are explicit monetary expressions with matching sign and value.
+    """
+    return _pair_conserved(content, evidence) and _pair_conserved(evidence, slice_text)
 
 
 def _ingest_claims(parsed, board: Board, *, source: Source | None,
