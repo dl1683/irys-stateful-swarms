@@ -35,7 +35,7 @@ export interface TrackedValue {
   is: Scalar;
   /** The source line holding the value, as it read at the last check */
   line?: string;
-  /** Pattern that finds that line again, with the value as its first group */
+  /** Pattern that finds that line again, with the value as its named group */
   pattern?: string;
 }
 
@@ -49,6 +49,8 @@ export interface Rule {
   is?: Scalar | boolean;
   /** What the entry says for each result: {"true": "...", "false": "..."}, or a template with {result} */
   says?: { true?: string; false?: string } | string;
+  /** When the result is a date: a date from its inputs, whose style the answer is written in */
+  date_like?: string;
 }
 
 export interface Revision {

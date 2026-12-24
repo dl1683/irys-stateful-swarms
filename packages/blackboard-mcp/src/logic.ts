@@ -2,6 +2,7 @@ import type { Blackboard, Entry, Signal, EntrySource, BbSummary } from "./types.
 import { genEntryId, genSignalId } from "./store.js";
 import { inferPremises, autoSourceWitness, ripple, type RippleResult, type WitnessSpec } from "./witness.js";
 import { startRule } from "./reactive.js";
+import { parseDate } from "./dates.js";
 
 export function bbSummary(bb: Blackboard): BbSummary {
   const active = bb.entries.filter(e => e.status === "active");
@@ -90,7 +91,7 @@ export function addEntriesToBb(bb: Blackboard, rawEntries: unknown[], workerId: 
       const v = ed.value as Record<string, unknown>;
       const name = typeof v.name === "string" ? v.name.trim() : "";
       const raw = v.is;
-      const is = typeof raw === "number" ? raw : typeof raw === "string" && raw.trim() !== "" && !Number.isNaN(Number(raw.replace(/,/g, ""))) ? Number(raw.replace(/,/g, "")) : typeof raw === "string" ? raw : undefined;
+      const is = typeof raw === "number" ? raw : typeof raw === "string" && raw.trim() !== "" && !Number.isNaN(Number(raw.replace(/,/g, ""))) ? Number(raw.replace(/,/g, "")) : typeof raw === "string" ? parseDate(raw) ?? raw : undefined;
       if (/^[A-Za-z_]\w*$/.test(name) && is !== undefined) entry.value = { name, is };
       else reactiveErrors.push({ id: entry.id, error: "value needs a name (letters, digits, _) and is (a number or text)" });
     }

@@ -9,6 +9,7 @@ import type { Blackboard, Entry, Scalar } from "../types.js";
 import { buildGraph } from "../witness.js";
 import { listReceipts, loadReceipt, compareReceipt } from "../receipt.js";
 import { namesIn } from "../reactive.js";
+import { formatDate, isDate } from "../dates.js";
 
 export interface MemoHeader { to?: string; from?: string; date?: string; re?: string; note?: string }
 
@@ -27,6 +28,7 @@ const fmtTime = (iso: string) => new Date(iso).toLocaleTimeString("en-GB", { hou
 function show(v: unknown): string {
   if (typeof v === "boolean") return v ? "yes" : "no";
   if (typeof v === "number") return v.toLocaleString("en-IN", { maximumFractionDigits: 2 });
+  if (isDate(v)) return formatDate(v);
   return String(v);
 }
 

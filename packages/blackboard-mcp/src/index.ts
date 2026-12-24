@@ -89,6 +89,8 @@ Live Witness — memory that notices when the world changes:
 Reactive memory — conclusions that recompute:
 - When a fact states one value that matters (a threshold, rate, cap, multiplier, date), add value: {name, is} alongside its witness. If the source later changes only that value, the fact is revised in place rather than going stale.
 - When a conclusion follows from values by arithmetic or comparison, add rule: {expr, given, says}. Example: {expr: "cart_total >= free_shipping_min", given: {cart_total: 45}, says: {true: "A $45 cart ships free.", false: "A $45 cart pays shipping."}}. The rule runs now; when an input changes it runs again, its text is rewritten from says, and if the answer did not change nothing downstream is disturbed.
+- Deadlines: give dates as the source writes them (value: {name: "term_end", is: "30 June 2027"}) and work the deadline out with a rule, not in your head: {expr: "term_end - notice_days", says: "The last day to give notice is {result}."}. Use add_months(term_end, -3) for months. Rules count calendar days only; say so if weekends, holidays or a deemed-service clause could matter.
+- Word files (.docx) can be witnesses: kind file, read one paragraph per line.
 - Entries marked revised were updated from their source: cite the new text. Their earlier text is kept in revisions.`;
 
 const server = new McpServer({
@@ -263,10 +265,10 @@ server.tool(
         derived_from: z.array(z.string()).optional().describe("Live Witness: entry IDs this entry rests on. If they stop holding, this entry is put at risk."),
         value: z.object({
           name: z.string().describe("A name for the value, e.g. free_shipping_min, overtime_multiplier, weekly_hours_cap."),
-          is: z.union([z.number(), z.string()]).describe("The value as the source states it now, e.g. 50."),
+          is: z.union([z.number(), z.string()]).describe("The value as the source states it now, e.g. 50, or a date such as 30 June 2027."),
         }).optional().describe("Reactive memory: the one value this fact states. With a witness, the value is followed in its source: if only the value changes, the fact is revised in place and rules using it re-run."),
         rule: z.object({
-          expr: z.string().describe("How the conclusion follows from named values, e.g. 'cart_total >= free_shipping_min' or 'base_pay * overtime_multiplier'. Operators: + - * / % < <= > >= == != and or not, a ? b : c, min max abs round floor ceil."),
+          expr: z.string().describe("How the conclusion follows from named values, e.g. 'cart_total >= free_shipping_min' or 'base_pay * overtime_multiplier'. Operators: + - * / % < <= > >= == != and or not, a ? b : c, min max abs round floor ceil. Dates: date - days, date + days, date - date (days), comparisons, add_months(date, n), add_years(date, n)."),
           given: z.record(z.union([z.number(), z.string(), z.boolean()])).optional().describe("Values fixed by the question, e.g. {cart_total: 45}."),
           says: z.union([z.object({ true: z.string().optional(), false: z.string().optional() }), z.string()]).optional().describe("What the entry says for each result, e.g. {true: 'A $45 cart ships free.', false: 'A $45 cart pays shipping.'}, or a template like 'Overtime pay is ₹{result} an hour.' Used to rewrite the entry when the result changes."),
           name: z.string().optional().describe("Name the result so later rules can use it."),

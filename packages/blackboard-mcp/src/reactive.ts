@@ -13,6 +13,7 @@
  * No model calls.
  */
 import type { Blackboard, Entry, Scalar, Rule } from "./types.js";
+import { DATE_SRC, addDays, addMonths, dateSpans, datesIn, daysBetween, formatDate, isDate, parseDate } from "./dates.js";
 
 
 const nowIso = () => new Date().toISOString();
@@ -24,11 +25,19 @@ const NUM_TOKEN = /-?(?:\d{1,3}(?:,\d{3})+|\d+)(?:\.\d+)?/g;
 // Statutes and contracts write small numbers as words: "five years", "forty-eight hours".
 const UNITS = ["zero", "one", "two", "three", "four", "five", "six", "seven", "eight", "nine", "ten", "eleven", "twelve", "thirteen", "fourteen", "fifteen", "sixteen", "seventeen", "eighteen", "nineteen"];
 const TENS = ["", "", "twenty", "thirty", "forty", "fifty", "sixty", "seventy", "eighty", "ninety"];
-const NUM_WORD = `(?:(?:${TENS.slice(2).join("|")})(?:[- ](?:${UNITS.slice(1, 10).join("|")}))?|${UNITS.join("|")})`;
+const SMALL_WORD = `(?:(?:${TENS.slice(2).join("|")})(?:[- ](?:${UNITS.slice(1, 10).join("|")}))?|${UNITS.join("|")})`;
+const NUM_WORD = `(?:(?:${UNITS.slice(1, 10).join("|")})\\s+hundred(?:\\s+(?:and\\s+)?${SMALL_WORD})?|${SMALL_WORD})`;
+// "sixty (60) days": the number in words that contracts put before the figure.
+const WORD_BEFORE = new RegExp(`\\b(${NUM_WORD})(\\s*\\()$`, "i");
 const UNIT_WORDS = "year|month|week|day|hour|minute|employee|worker|time|instalment|installment";
 const NUM_WORD_RE = new RegExp(`\\b${NUM_WORD}\\b`, "gi");
 
 function wordToNumber(w: string): number | null {
+  const h = /^(\w+)\s+hundred(?:\s+(?:and\s+)?(.+))?$/i.exec(w.trim());
+  if (h) {
+    const u = UNITS.indexOf(h[1].toLowerCase()), rest = h[2] ? wordToNumber(h[2]) : 0;
+    return u >= 1 && u <= 9 && rest !== null && rest < 100 ? u * 100 + rest : null;
+  }
   const parts = w.toLowerCase().split(/[- ]/);
   if (parts.length === 1) {
     const u = UNITS.indexOf(parts[0]);
@@ -40,8 +49,12 @@ function wordToNumber(w: string): number | null {
   return t >= 2 && u >= 1 && u <= 9 ? t * 10 + u : null;
 }
 
-function numberToWord(n: number): string | null {
-  if (!Number.isInteger(n) || n < 0 || n > 99) return null;
+function numberToWord(n: number, like = "and"): string | null {
+  if (!Number.isInteger(n) || n < 0 || n > 999) return null;
+  if (n >= 100) {
+    const joiner = /hundred\s+(?!and\b)\w/i.test(like) ? " " : " and ";
+    return `${UNITS[Math.floor(n / 100)]} hundred${n % 100 ? joiner + numberToWord(n % 100) : ""}`;
+  }
   if (n < 20) return UNITS[n];
   return TENS[Math.floor(n / 10)] + (n % 10 ? "-" + UNITS[n % 10] : "");
 }
@@ -59,7 +72,7 @@ const same = (a: unknown, b: unknown) =>
 /** Write `n` the way `like` was written: same decimals, same thousands commas. */
 function formatLike(n: number, like: string): string {
   if (wordToNumber(like) !== null) {
-    const w = numberToWord(n);
+    const w = numberToWord(n, like);
     if (w) return /^[A-Z]/.test(like) ? w[0].toUpperCase() + w.slice(1) : w;
   }
   const decimals = like.includes(".") ? like.split(".")[1].length : (Number.isInteger(n) ? 0 : String(n).split(".")[1]?.length ?? 0);
@@ -71,7 +84,8 @@ function formatLike(n: number, like: string): string {
   return s;
 }
 
-export function formatValue(v: Scalar): string {
+export function formatValue(v: Scalar | boolean): string {
+  if (isDate(v)) return formatDate(v);
   if (typeof v === "number") return Number.isInteger(v) ? String(v) : String(Math.round(v * 100) / 100);
   return String(v);
 }
@@ -79,13 +93,24 @@ export function formatValue(v: Scalar): string {
 /** Replace a stated value in prose, number for number, keeping how each was written. */
 export function replaceValue(text: string, from: Scalar, to: Scalar): string {
   if (typeof from === "number" && typeof to === "number") {
+    const dates = dateSpans(text);
     const out = text.replace(NUM_TOKEN, (tok, offset: number, whole: string) => {
+      if (dates.some(([a, b]) => offset >= a && offset < b)) return tok;
       const prev = whole[offset - 1] ?? "";
       if (/[\w.]/.test(prev) && !/[$₹€£]/.test(prev)) return tok;
       const n = toNumber(tok);
       return n !== null && same(n, from) ? formatLike(to, tok) : tok;
-    }).replace(new RegExp(`\\b${NUM_WORD}(?=[\\s-]+(?:${UNIT_WORDS}|per\\s?cent)s?\\b)`, "gi"), w => (same(wordToNumber(w), from) ? formatLike(to, w) : w));
+    }).replace(new RegExp(`\\b${NUM_WORD}(?=\\s*\\(|[\\s-]+(?:(?:calendar|business|working|clear)\\s+)?(?:${UNIT_WORDS}|per\\s?cent)s?\\b)`, "gi"), w => (same(wordToNumber(w), from) ? formatLike(to, w) : w));
     return fixPlurals(out, to);
+  }
+  if (isDate(from) && isDate(to)) {
+    let out = "", at = 0;
+    for (const t of datesIn(text)) {
+      if (t.date !== from) continue;
+      out += text.slice(at, t.start) + formatDate(to, t.text);
+      at = t.end;
+    }
+    return out + text.slice(at);
   }
   const esc = String(from).replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
   return text.replace(new RegExp(`(?<![\\w])${esc}(?![\\w])`, "gi"), String(to));
@@ -103,23 +128,36 @@ function fixPlurals(text: string, n: number): string {
 
 const flex = (s: string) => s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&").replace(/\s+/g, "\\s+");
 
+/** A contract clause is often one long line. Beyond this it is more likely minified data. */
+export const MAX_LINE = 1500;
+
 function linesOf(content: string): string[] {
-  return content.split(/\r?\n/).map(l => l.replace(/\s+/g, " ").trim()).filter(l => l.length >= 2 && l.length <= 400);
+  return content.split(/\r?\n/).map(l => l.replace(/\s+/g, " ").trim()).filter(l => l.length >= 2 && l.length <= MAX_LINE);
 }
 
 /** Where in a line the value sits: [start, end) of the token, or null. */
 function locate(line: string, value: Scalar): [number, number] | null {
+  if (isDate(value)) {
+    const t = datesIn(line).find(x => x.date === value);
+    return t ? [t.start, t.end] : null;
+  }
   if (typeof value === "number") {
+    // A number inside a date is only used when nothing else on the line fits.
+    const dates = dateSpans(line);
+    let inDate: [number, number] | null = null;
     for (const m of line.matchAll(NUM_TOKEN)) {
       const prev = line[m.index! - 1] ?? "";
       if (/[\w.]/.test(prev) && !/[$₹€£]/.test(prev)) continue;
       const n = toNumber(m[0]);
-      if (n !== null && same(n, value)) return [m.index!, m.index! + m[0].length];
+      if (n === null || !same(n, value)) continue;
+      const at: [number, number] = [m.index!, m.index! + m[0].length];
+      if (dates.some(([a, b]) => at[0] >= a && at[0] < b)) { inDate ??= at; continue; }
+      return at;
     }
     for (const m of line.matchAll(NUM_WORD_RE)) {
       if (same(wordToNumber(m[0]), value)) return [m.index!, m.index! + m[0].length];
     }
-    return null;
+    return inDate;
   }
   const i = line.toLowerCase().indexOf(String(value).toLowerCase());
   return i < 0 ? null : [i, i + String(value).length];
@@ -150,33 +188,104 @@ export function attachValue(entry: Entry, content: string): string | undefined {
     return s;
   };
   const line = [...cands].sort((a, b) => score(b) - score(a))[0];
-  const [i, j] = locate(line, v.is)!;
-  const valueRe = typeof v.is === "number" ? `(-?[\\d,]*\\d(?:\\.\\d+)?|${NUM_WORD})` : "(.+?)";
-  // The unit after a number may turn singular or plural when the number changes.
-  const after = flex(line.slice(j)).replace(new RegExp(`^(\\\\s\\+(?:${UNIT_WORDS}))s?(?![a-z])`, "i"), "$1s?");
   v.line = line;
-  v.pattern = `^${flex(line.slice(0, i))}${valueRe}${after}$`;
+  v.pattern = shapeOf(line, v.is);
   return;
 }
 
+const slot = (value: Scalar) => (isDate(value) ? DATE_SRC : typeof value === "number" ? `(?:-?[\\d,]*\\d(?:\\.\\d+)?|${NUM_WORD})` : ".+?");
+
+/**
+ * The line with its value cut out, as a pattern with the value as its named group. `others` are
+ * values other facts read from the same line: they may change too without hiding this one.
+ */
+function shapeOf(line: string, value: Scalar, others: Scalar[] = []): string {
+  const holes: Array<{ at: [number, number]; src: string }> = [{ at: locate(line, value)!, src: `(?<value>${slot(value)})` }];
+  for (const o of others) {
+    const at = locate(line, o);
+    if (at && holes.every(h => at[1] <= h.at[0] || at[0] >= h.at[1])) holes.push({ at, src: slot(o) });
+  }
+  holes.sort((a, b) => a.at[0] - b.at[0]);
+  let out = "", from = 0;
+  for (const h of holes) {
+    let before = line.slice(from, h.at[0]);
+    const word = h.src.includes(NUM_WORD) ? WORD_BEFORE.exec(before) : null;
+    if (word) before = before.slice(0, word.index);
+    out += unitFlex(flex(before), from > 0);
+    if (word) out += h.src.startsWith("(?<value>") ? `(?<words>${NUM_WORD})\\s*\\(` : `${NUM_WORD}\\s*\\(`;
+    out += h.src;
+    from = h.at[1];
+  }
+  return `^${out}${unitFlex(flex(line.slice(from)), true)}$`;
+}
+
+/** The unit after a number may turn singular or plural when the number changes. */
+const unitFlex = (src: string, afterValue: boolean) =>
+  afterValue ? src.replace(new RegExp(`^((?:\\\\\\))?\\\\s\\+(?:${UNIT_WORDS}))s?(?![a-z])`, "i"), "$1s?") : src;
+
 /** Read the value again from its line. Undefined when the line is gone or matches more than once. */
-export function readValue(entry: Entry, content: string): Scalar | undefined {
+export function readValue(entry: Entry, content: string, others: Scalar[] = []): Scalar | undefined {
   const v = entry.value;
   if (!v?.pattern) return;
-  const re = new RegExp(v.pattern, "i");
-  const found: Array<{ value: Scalar; line: string }> = [];
-  for (const l of linesOf(content)) {
-    const m = re.exec(l);
-    if (!m) continue;
-    const raw = m[1];
-    const value = typeof v.is === "number" ? toNumber(raw) : raw.trim();
-    if (value === null || value === "") continue;
-    found.push({ value, line: l });
+  const patterns = [v.pattern];
+  if (others.length && v.line && locate(v.line, v.is)) patterns.push(shapeOf(v.line, v.is, others));
+  for (const p of patterns) {
+    const re = new RegExp(p, "i");
+    const found: Array<{ value: Scalar; line: string }> = [];
+    for (const l of linesOf(content)) {
+      const m = re.exec(l);
+      if (!m) continue;
+      const raw = m.groups?.value ?? m[1];
+      const value = isDate(v.is) ? parseDate(raw) : typeof v.is === "number" ? toNumber(raw) : raw.trim();
+      if (value === null || value === "") continue;
+      // "sixty (90) days": the words and the figure disagree, so neither can be taken as the value.
+      const spelled = m.groups?.words;
+      if (spelled && !same(wordToNumber(spelled), value)) continue;
+      found.push({ value, line: l });
+    }
+    const distinct = found.filter((f, k) => found.findIndex(g => same(g.value, f.value)) === k);
+    if (distinct.length > 1) return;
+    if (!distinct.length) continue;
+    v.line = distinct[0].line;
+    if (p !== v.pattern) v.pattern = shapeOf(v.line, distinct[0].value);
+    return distinct[0].value;
   }
-  const distinct = found.filter((f, k) => found.findIndex(g => same(g.value, f.value)) === k);
-  if (distinct.length !== 1) return;
-  v.line = distinct[0].line;
-  return distinct[0].value;
+  return;
+}
+
+/** Values other facts read (or read, before a revision) from the line this fact's value sits on. */
+export function valuesOnLine(bb: Blackboard, entry: Entry): Scalar[] {
+  const line = entry.value?.line;
+  if (!line) return [];
+  const out: Scalar[] = [];
+  for (const o of bb.entries) {
+    if (o.id === entry.id || !o.value?.pattern) continue;
+    if (o.value.line === line) out.push(o.value.is);
+    for (const r of o.revisions ?? []) if (r.line_before === line && typeof r.from !== "boolean") out.push(r.from);
+  }
+  return out;
+}
+
+export interface LineMove { from: string; to: string; name: string; was: Scalar; now: Scalar }
+
+/**
+ * Lines that read differently in `content` only because a value another fact tracks has changed.
+ * A fact resting on such a line has not lost its footing, unless it states the old value itself.
+ */
+export function linesMoved(bb: Blackboard, entry: Entry, content: string): LineMove[] {
+  const lines = new Set(linesOf(content));
+  const out: LineMove[] = [];
+  for (const o of bb.entries) {
+    if (o.id === entry.id || o.rule || !o.value?.pattern || !o.value.line || o.status === "retracted" || o.status === "superseded") continue;
+    if (lines.has(o.value.line)) {
+      for (const r of o.revisions ?? []) if (r.line_before && typeof r.from !== "boolean") out.push({ from: r.line_before, to: o.value.line, name: o.value.name, was: r.from, now: o.value.is });
+      continue;
+    }
+    const probe = { ...o, value: { ...o.value } } as Entry;
+    const now = readValue(probe, content, valuesOnLine(bb, o));
+    if (now !== undefined) out.push({ from: o.value.line, to: probe.value!.line!, name: o.value.name, was: o.value.is, now });
+  }
+  return out;
 }
 
 export interface Revision { entry: string; name: string; from: Scalar; to: Scalar }
@@ -185,12 +294,12 @@ export interface Revision { entry: string; name: string; from: Scalar; to: Scala
  * The source changed under a fact. If the fact's value can be read from the same line,
  * revise the fact in place and return what changed; otherwise return undefined.
  */
-export function reviseValue(entry: Entry, content: string, detail: string): Revision | undefined {
+export function reviseValue(entry: Entry, content: string, detail: string, others: Scalar[] = []): Revision | undefined {
   const v = entry.value;
   if (!v?.pattern) return;
   const before = { line: v.line };
-  const to = readValue(entry, content);
-  if (to === undefined) { v.line = before.line; return; }
+  const to = readValue(entry, content, others);
+  if (to === undefined) return;
   const from = v.is;
   if (same(from, to)) return;
   const at = nowIso();
@@ -242,7 +351,8 @@ export function namesIn(expr: string): string[] {
   return [...out];
 }
 
-/** Evaluate a rule: arithmetic, comparisons, and/or/not, a ? b : c, min/max/abs/round/floor/ceil. */
+/** Evaluate a rule: arithmetic, comparisons, and/or/not, a ? b : c, min/max/abs/round/floor/ceil.
+ *  Dates: date - days, date + days, date - date (in days), comparisons, add_months, add_years. */
 export function evaluate(expr: string, env: Record<string, Scalar | boolean>): Scalar | boolean {
   const toks = lex(expr);
   let i = 0;
@@ -260,10 +370,40 @@ export function evaluate(expr: string, env: Record<string, Scalar | boolean>): S
     if (n === null) throw new Error(`"${x}" is not a number`);
     return n;
   };
+  /** Dates compare with dates; anything else compares as numbers. */
+  const less = (a: Scalar | boolean, b: Scalar | boolean) => {
+    if (isDate(a) && isDate(b)) return a < b;
+    if (isDate(a) || isDate(b)) throw new Error(`"${expr}" compares a date with something that is not a date`);
+    return num(a) < num(b);
+  };
+  const plus = (a: Scalar | boolean, b: Scalar | boolean, sign: 1 | -1): Scalar => {
+    if (isDate(a) && isDate(b)) {
+      if (sign === -1) return daysBetween(b, a);
+      throw new Error("two dates can't be added");
+    }
+    if (isDate(a)) return addDays(a, sign * num(b));
+    if (isDate(b)) {
+      if (sign === 1) return addDays(b, num(a));
+      throw new Error("a date can't be taken from a number");
+    }
+    if (sign === 1 && (typeof a === "string" || typeof b === "string")) return `${a}${b}`;
+    return num(a) + sign * num(b);
+  };
+  const dateFn = (name: string, args: Array<Scalar | boolean>): Scalar | undefined => {
+    if (name === "add_months" || name === "add_years") {
+      if (args.length !== 2 || !isDate(args[0])) throw new Error(`${name} needs a date and a number`);
+      return addMonths(args[0], num(args[1]) * (name === "add_years" ? 12 : 1));
+    }
+    if ((name === "min" || name === "max") && args.length && args.every(isDate)) {
+      const sorted = [...(args as string[])].sort();
+      return name === "min" ? sorted[0] : sorted[sorted.length - 1];
+    }
+    return;
+  };
   const primary = (): Scalar | boolean => {
     const k = take();
     if (k.t === "num") return Number(k.v);
-    if (k.t === "str") return k.v;
+    if (k.t === "str") return parseDate(k.v) ?? k.v;
     if (k.t === "op" && k.v === "(") { const v = ternary(); take(")"); return v; }
     if (k.t === "op" && k.v === "-") return -num(primary());
     if (k.t === "op" && k.v === "!") return !primary();
@@ -272,12 +412,12 @@ export function evaluate(expr: string, env: Record<string, Scalar | boolean>): S
       if (k.v === "false") return false;
       if (peek()?.v === "(") {
         const fn = FNS[k.v];
-        if (!fn) throw new Error(`unknown function ${k.v}`);
+        if (!fn && k.v !== "add_months" && k.v !== "add_years") throw new Error(`unknown function ${k.v}`);
         take("(");
-        const args: number[] = [];
-        if (peek()?.v !== ")") { args.push(num(ternary())); while (peek()?.v === ",") { take(","); args.push(num(ternary())); } }
+        const args: Array<Scalar | boolean> = [];
+        if (peek()?.v !== ")") { args.push(ternary()); while (peek()?.v === ",") { take(","); args.push(ternary()); } }
         take(")");
-        return fn(...args);
+        return dateFn(k.v, args) ?? fn(...args.map(num));
       }
       if (!(k.v in env)) throw new Error(`no value named ${k.v} on the board`);
       return env[k.v];
@@ -297,12 +437,12 @@ export function evaluate(expr: string, env: Record<string, Scalar | boolean>): S
         case "&&": left = Boolean(left) && Boolean(right); break;
         case "==": left = same(left, right); break;
         case "!=": left = !same(left, right); break;
-        case "<": left = num(left) < num(right); break;
-        case "<=": left = num(left) <= num(right); break;
-        case ">": left = num(left) > num(right); break;
-        case ">=": left = num(left) >= num(right); break;
-        case "+": left = typeof left === "string" || typeof right === "string" ? `${left}${right}` : num(left) + num(right); break;
-        case "-": left = num(left) - num(right); break;
+        case "<": left = less(left, right); break;
+        case "<=": left = !less(right, left); break;
+        case ">": left = less(right, left); break;
+        case ">=": left = !less(left, right); break;
+        case "+": left = plus(left, right, 1); break;
+        case "-": left = plus(left, right, -1); break;
         case "*": left = num(left) * num(right); break;
         case "/": left = num(left) / num(right); break;
         case "%": left = num(left) % num(right); break;
@@ -340,6 +480,7 @@ export function boardValues(bb: Blackboard): { env: Record<string, Scalar | bool
 export function sayOutcome(rule: Rule, result: Scalar | boolean): string | undefined {
   const says = rule.says;
   if (!says) return;
+  if (typeof says === "string" && isDate(result)) return says.replace(/\{(result|value)\}/g, formatDate(result, rule.date_like));
   if (typeof says === "string") return says.replace(/\{(result|value)\}/g, typeof result === "number" ? result.toLocaleString("en-IN", { maximumFractionDigits: 2 }) : String(result));
   const key = String(result);
   return says[key as "true" | "false"];
@@ -360,9 +501,21 @@ export function startRule(bb: Blackboard, entry: Entry): string | undefined {
       }
       if (!Object.keys(rule.given).length) delete rule.given;
     }
+    // Dates given by the question can be written any way; keep the first one's style for the answer.
+    for (const [n, g] of Object.entries(rule.given ?? {})) {
+      const d = typeof g === "string" ? parseDate(g) : null;
+      if (d) { rule.date_like ??= g as string; rule.given![n] = d; }
+    }
     const local = { ...env, ...(rule.given ?? {}) };
     const result = evaluate(rule.expr, local);
     rule.is = result;
+    if (isDate(result)) {
+      for (const n of names) {
+        const o = bb.entries.find(x => x.id === owner.get(n));
+        const written = o && isDate(o.value?.is) ? datesIn(`${o.content} ${o.label}`).find(t => t.date === o.value!.is) : undefined;
+        if (written) { rule.date_like = written.text; break; }
+      }
+    }
     const premises = names.filter(n => !(n in (rule.given ?? {}))).map(n => owner.get(n)).filter((x): x is string => !!x && x !== entry.id);
     if (premises.length) entry.derived_from = [...new Set([...(entry.derived_from ?? []), ...premises])];
     if (entry.value) entry.value.is = result as Scalar;
@@ -415,7 +568,7 @@ export function recompute(bb: Blackboard, changedIds: string[], dependentsOf: (i
         if (saidBefore && d.label === saidBefore) d.label = said;
         d.content = said;
       } else {
-        d.content = typeof from === "number" && typeof result === "number"
+        d.content = (typeof from === "number" && typeof result === "number") || (isDate(from) && isDate(result))
           ? replaceValue(d.content, from, result)
           : `${d.content} [Recomputed: now ${formatValue(result as Scalar)}, was ${formatValue(from as Scalar)}.]`;
       }

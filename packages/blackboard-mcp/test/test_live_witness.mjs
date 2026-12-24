@@ -513,6 +513,91 @@ async function main() {
   writeFileSync(join(project, "shop/checkout.yaml"), "free_shipping_min: 40\nzone_west_rate: 6.50\n");
   st = await c5.call("bb_get_state", { blackboard_id: bb14 });
   check("after the file changes, it is worked out again and not stale", byId(st, snapRule.id)?.status === "active" && byId(st, snapRule.id)?.content === "A $45 cart ships free.", byId(st, snapRule.id));
+  console.log("\n15. Deadlines: dates are followed in a Word contract, and worked out by rule");
+  // A minimal .docx: a zip with one stored file, one <w:p> per paragraph.
+  const wordFile = paras => {
+    const xml = Buffer.from(`<?xml version="1.0"?><w:document><w:body>${paras.map(p => `<w:p><w:r><w:t xml:space="preserve">${p}</w:t></w:r></w:p>`).join("")}</w:body></w:document>`);
+    const name = Buffer.from("word/document.xml");
+    const local = Buffer.alloc(30); local.writeUInt32LE(0x04034b50, 0); local.writeUInt32LE(xml.length, 18); local.writeUInt32LE(xml.length, 22); local.writeUInt16LE(name.length, 26);
+    const dir = Buffer.alloc(46); dir.writeUInt32LE(0x02014b50, 0); dir.writeUInt32LE(xml.length, 20); dir.writeUInt32LE(xml.length, 24); dir.writeUInt16LE(name.length, 28);
+    const end = Buffer.alloc(22); end.writeUInt32LE(0x06054b50, 0); end.writeUInt16LE(1, 8); end.writeUInt16LE(1, 10); end.writeUInt32LE(46 + name.length, 12); end.writeUInt32LE(30 + name.length + xml.length, 16);
+    return Buffer.concat([local, name, xml, dir, name, end]);
+  };
+  const contract = (term, notice) => wordFile([
+    "Supply Agreement",
+    `4.1 The Initial Term ends on ${term}.`,
+    `4.2 This Agreement renews for a further 24 months unless either party gives written notice of non-renewal at least ${notice} days before the end of the Initial Term.`,
+    "3.1 Invoices are payable within 45 days of receipt.",
+  ]);
+  const file = "contracts/supply.docx";
+  mkdirSync(join(project, "contracts"), { recursive: true });
+  writeFileSync(join(project, file), contract("30 June 2027", "sixty (60)"));
+  const { blackboard_id: bb15 } = await c5.call("bb_create", { task: "notice deadline" });
+  const dates1 = await c5.call("bb_add_entries", { blackboard_id: bb15, entries: [
+    { label: "Term ends 30 June 2027", content: "The Initial Term ends on 30 June 2027.", value: { name: "term_end", is: "30 June 2027" }, witness: { kind: "file", target: file, expect: "The Initial Term ends on 30 June 2027" }, confidence: 0.95 },
+    { label: "60 days' notice", content: "Notice of non-renewal must be given at least 60 days before the end of the Initial Term.", value: { name: "notice_days", is: 60 }, witness: { kind: "file", target: file, expect: "at least sixty (60) days before" }, confidence: 0.95 },
+    { label: "Invoices: 45 days", content: "Invoices are payable within 45 days of receipt.", value: { name: "payment_days", is: 45 }, witness: { kind: "file", target: file, expect: "within 45 days of receipt" }, confidence: 0.95 },
+  ] });
+  const [termId, noticeId, payId] = dates1.created_entries.map(e => e.id);
+  check("facts can be witnessed in a Word file", dates1.created_entries.every(e => e.witness?.state === "holds" && e.value?.tracked) && !dates1.live_witness?.value_errors, dates1);
+  check("a date value is held as a date", dates1.created_entries[0].value.is === "2027-06-30", dates1.created_entries[0].value);
+  const dates2 = await c5.call("bb_add_entries", { blackboard_id: bb15, entries: [
+    { type: "calculation", label: "Last day for notice", content: "", rule: { name: "last_day", expr: "term_end - notice_days", says: "The last day to give notice of non-renewal is {result}." }, confidence: 0.9 },
+  ] });
+  const lastId = dates2.created_entries[0].id;
+  check("the deadline is worked out", dates2.created_entries[0].content === "The last day to give notice of non-renewal is 1 May 2027.", dates2);
+  const dates3 = await c5.call("bb_add_entries", { blackboard_id: bb15, entries: [
+    { type: "calculation", label: "Is a 15 April notice in time?", content: "", rule: { expr: "sent <= last_day", given: { sent: "15 April 2027" }, says: { true: "A notice given on 15 April 2027 is in time.", false: "A notice given on 15 April 2027 is too late." } }, confidence: 0.9 },
+    { type: "strategy", label: "Diary the deadline", content: "Remind the client in the last week of April.", derived_from: [lastId], confidence: 0.8 },
+  ] });
+  const [inTimeId, diaryId] = dates3.created_entries.map(e => e.id);
+  check("a date given in words is compared as a date", byId({ entries: dates3.created_entries }, inTimeId)?.content.endsWith("is in time."), dates3);
+
+  writeFileSync(join(project, file), contract("30 June 2027", "ninety (90)"));
+  st = await c5.call("bb_get_state", { blackboard_id: bb15 });
+  check("60 to 90 days in the Word file moves the deadline", byId(st, lastId)?.content === "The last day to give notice of non-renewal is 1 April 2027." && byId(st, lastId)?.status === "active", byId(st, lastId));
+  check("the notice period is revised, figure and words", byId(st, noticeId)?.value?.is === 90 && byId(st, noticeId)?.witness?.state === "holds", byId(st, noticeId));
+  check("a notice that was in time is now too late", byId(st, inTimeId)?.content.endsWith("is too late."), byId(st, inTimeId));
+  check("the diary note resting on it is flagged, not rewritten", byId(st, diaryId)?.status === "at_risk" && byId(st, diaryId)?.content === "Remind the client in the last week of April.", byId(st, diaryId));
+  check("clauses that did not change are left alone", [termId, payId].every(id => byId(st, id)?.status === "active" && !byId(st, id)?.revised), st.entries);
+
+  writeFileSync(join(project, file), contract("30 September 2027", "ninety (90)"));
+  st = await c5.call("bb_get_state", { blackboard_id: bb15 });
+  check("a moved end date is followed too", byId(st, termId)?.content === "The Initial Term ends on 30 September 2027." && byId(st, lastId)?.content.includes("2 July 2027"), byId(st, lastId));
+  writeFileSync(join(project, file), contract("30 September 2027", "sixty (30)"));
+  st = await c5.call("bb_get_state", { blackboard_id: bb15 });
+  check("words and figure that disagree are flagged, not guessed", byId(st, noticeId)?.status === "stale", byId(st, noticeId));
+
+  console.log("\n16. One clause, several values");
+  const clause = (end, n) => `The Term ends on ${end} and renews for one year unless either party gives ${n} days' written notice before it ends.\n`;
+  writeFileSync(join(project, "contracts/lease.txt"), clause("June 30, 2027", 30));
+  const { blackboard_id: bb16 } = await c5.call("bb_create", { task: "one clause" });
+  const clause1 = await c5.call("bb_add_entries", { blackboard_id: bb16, entries: [
+    { label: "Term ends June 30, 2027", content: "The Term ends on June 30, 2027.", value: { name: "term_end", is: "June 30, 2027" }, witness: { kind: "file", target: "contracts/lease.txt", expect: "The Term ends on June 30, 2027" }, confidence: 0.95 },
+    { label: "30 days' notice", content: "Either party may stop renewal with 30 days' written notice.", value: { name: "notice_days", is: 30 }, witness: { kind: "file", target: "contracts/lease.txt", expect: "gives 30 days' written notice" }, confidence: 0.95 },
+    { label: "Renews for one year", content: "The lease renews automatically for one year.", witness: { kind: "file", target: "contracts/lease.txt", expect: "renews for one year unless" }, confidence: 0.95 },
+  ] });
+  const [endId, daysId, renewId] = clause1.created_entries.map(e => e.id);
+  const clause2 = await c5.call("bb_add_entries", { blackboard_id: bb16, entries: [
+    { type: "calculation", label: "Deadline", content: "", rule: { expr: "term_end - notice_days", says: "Give notice by {result}." }, confidence: 0.9 },
+  ] });
+  const dlId = clause2.created_entries[0].id;
+  check("the answer is written in the contract's date style", clause2.created_entries[0].content === "Give notice by May 31, 2027.", clause2);
+  writeFileSync(join(project, "contracts/lease.txt"), clause("June 30, 2027", 45));
+  st = await c5.call("bb_get_state", { blackboard_id: bb16 });
+  check("changing 30 days leaves June 30 alone", byId(st, daysId)?.value?.is === 45 && byId(st, endId)?.content === "The Term ends on June 30, 2027.", st.entries);
+  check("facts beside the changed value still hold", [endId, renewId].every(id => byId(st, id)?.status === "active"), st.entries);
+  check("and the deadline follows", byId(st, dlId)?.content === "Give notice by May 16, 2027.", byId(st, dlId));
+  writeFileSync(join(project, "contracts/lease.txt"), clause("July 31, 2027", 60));
+  st = await c5.call("bb_get_state", { blackboard_id: bb16 });
+  check("two values changed in one clause are both followed", byId(st, endId)?.value?.is === "2027-07-31" && byId(st, daysId)?.value?.is === 60 && byId(st, dlId)?.content === "Give notice by June 1, 2027.", st.entries);
+  writeFileSync(join(project, "contracts/lease.txt"), clause("July 31, 2027", 60).replace("either party gives", "the Tenant gives"));
+  st = await c5.call("bb_get_state", { blackboard_id: bb16 });
+  check("a change of wording is still flagged", byId(st, daysId)?.status === "stale", byId(st, daysId));
+  const mixed = await c5.call("bb_add_entries", { blackboard_id: bb16, entries: [
+    { type: "calculation", label: "Bad", content: "x", rule: { expr: "term_end > notice_days" }, confidence: 0.5 },
+  ] });
+  check("comparing a date with a number is refused with a reason", /not a date/.test(JSON.stringify(mixed.live_witness?.value_errors ?? "")), mixed);
   c5.close();
 
   rmSync(project, { recursive: true, force: true });

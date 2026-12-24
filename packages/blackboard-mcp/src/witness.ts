@@ -9,11 +9,12 @@
  * No model calls. See LIVE_WITNESS.md.
  */
 import { createHash } from "crypto";
-import { readFile, readdir } from "fs/promises";
+import { readdir } from "fs/promises";
+import { readText } from "./filetext.js";
 import { resolve, relative, isAbsolute, join, basename, dirname } from "path";
 import type { Blackboard, Entry, Signal, Witness, WitnessKind, WitnessState } from "./types.js";
 import { genSignalId, PROJECT_DIR } from "./store.js";
-import { attachValue, reviseValue, recompute, formatValue, namesIn, boardValues, evaluate } from "./reactive.js";
+import { MAX_LINE, attachValue, reviseValue, recompute, formatValue, replaceValue, namesIn, boardValues, evaluate, linesMoved, valuesOnLine } from "./reactive.js";
 
 // ── Text helpers ──────────────────────────────────────────────────────
 
@@ -191,7 +192,7 @@ function lineHas(line: string, token: string): boolean {
  * (most of the line's words appear in the entry). A token found on more than three lines is too common to pin.
  */
 export function pinLines(content: string, statement: string, max = 8): string[] {
-  const lines = content.split(/\r?\n/).map(l => l.replace(/\s+/g, " ").trim()).filter(l => l.length >= 3 && l.length <= 300);
+  const lines = content.split(/\r?\n/).map(l => l.replace(/\s+/g, " ").trim()).filter(l => l.length >= 3 && l.length <= MAX_LINE);
   if (!lines.length) return [];
   const out: string[] = [];
   const take = (hits: string[]) => { if (hits.length && hits.length <= 3) for (const h of hits) if (!out.includes(h)) out.push(h); };
@@ -297,7 +298,7 @@ export async function watchNamedFiles(entry: Entry): Promise<string[]> {
     const pinned: Array<{ target: string; pins: string[]; score: number }> = [];
     for (const f of cands.slice(0, 20)) {
       let text: string;
-      try { text = await readFile(join(PROJECT_DIR, f), "utf-8"); } catch { continue; }
+      try { text = await readText(join(PROJECT_DIR, f)); } catch { continue; }
       if (text.length > 512 * 1024) continue;
       const pins = pinLines(text, statement);
       if (!pins.length) continue;
@@ -410,7 +411,7 @@ async function fetchContent(bb: Blackboard, w: Pick<Witness, "kind" | "target">,
     const abs = insideProject(w.target);
     if (!abs) return { state: "unreachable", detail: `${w.target} is outside the project` };
     try {
-      return { state: "holds", detail: "", content: await readFile(abs, "utf-8") };
+      return { state: "holds", detail: "", content: await readText(abs) };
     } catch (e) {
       const code = (e as NodeJS.ErrnoException).code;
       if (code === "ENOENT") return { state: "broken", detail: `${w.target} no longer exists` };
@@ -452,7 +453,7 @@ export async function checkWitness(bb: Blackboard, w: Witness, timeoutMs = 5000)
     const abs = insideProject(a.target);
     if (!abs) continue;
     let other: string;
-    try { other = norm(await readFile(abs, "utf-8")); } catch (e) {
+    try { other = norm(await readText(abs)); } catch (e) {
       if ((e as NodeJS.ErrnoException).code === "ENOENT") return { state: "broken", detail: `${a.target}, which this entry names, no longer exists`, content: got.content };
       continue;
     }
@@ -698,9 +699,13 @@ function reviseInPlace(bb: Blackboard, e: Entry, content: string, detail: string
   const oldLine = v.line;
   const text = norm(content);
   // Any other line the fact rests on that changed means more than the value moved.
-  const otherLost = (w.pins ?? []).some(p => p !== oldLine && !text.includes(norm(p)));
-  if (otherLost) return false;
-  const rev = reviseValue(e, content, detail);
+  // Unless the only change to that line is a value another fact tracks.
+  const lost = (w.pins ?? []).filter(p => p !== oldLine && !text.includes(norm(p)));
+  if (lost.length) {
+    const moved = linesMoved(bb, e, content);
+    if (!lost.every(p => moved.some(m => m.from === p))) return false;
+  }
+  const rev = reviseValue(e, content, detail, valuesOnLine(bb, e));
   if (!rev) return false;
   w.pins = pinLines(content, `${e.label} ${e.content}`);
   if (w.expect && !text.includes(norm(w.expect))) w.expect = v.line;
@@ -738,6 +743,32 @@ function reviseInPlace(bb: Blackboard, e: Entry, content: string, detail: string
 }
 
 /**
+ * A fact's line changed, but only in a value that another fact tracks: "ends on 30 June 2027 unless
+ * 60 days' notice is given" when 60 becomes 90. If this fact doesn't state that value, it still
+ * holds: re-pin it to the line as it reads now. Returns the names of the values that moved.
+ */
+function lineMovedAroundIt(bb: Blackboard, e: Entry, content: string): string[] | undefined {
+  const w = e.witness!;
+  if (w.also?.length) return;
+  const text = norm(content);
+  const gone = [...(w.pins ?? []), ...(w.expect ? [w.expect] : [])].filter(p => !text.includes(norm(p)));
+  if (!gone.length) return;
+  const said = `${e.label} ${e.content}`;
+  const moved = linesMoved(bb, e, content).filter(m => replaceValue(said, m.was, m.now) === said);
+  const names = new Set<string>();
+  for (const p of gone) {
+    const m = moved.find(x => norm(x.from).includes(norm(p)));
+    if (!m) return;
+    names.add(m.name);
+  }
+  const follow = (p: string) => (text.includes(norm(p)) ? p : moved.find(x => norm(x.from).includes(norm(p)))!.to);
+  w.pins = [...new Set((w.pins ?? []).map(follow))];
+  if (w.expect) w.expect = follow(w.expect);
+  if (e.value?.pattern) attachValue(e, content);
+  return [...names];
+}
+
+/**
  * A conclusion with a rule quoted a source line that has since changed. If every line it lost is
  * a line one of its inputs was revised from (the input followed its source to the new line), and
  * the rule's stored result matches what its current inputs give, the conclusion has already been
@@ -766,7 +797,7 @@ async function followsInputs(bb: Blackboard, e: Entry, content: string): Promise
   for (const a of w.also ?? []) {
     const abs = insideProject(a.target);
     if (!abs) return;
-    try { places.push({ text: norm(await readFile(abs, "utf-8")), pins: [...a.pins], set: p => { a.pins = p; } }); } catch { return; }
+    try { places.push({ text: norm(await readText(abs)), pins: [...a.pins], set: p => { a.pins = p; } }); } catch { return; }
   }
   const followed = new Set<string>();
   const plans: Array<() => void> = [];
@@ -848,6 +879,14 @@ export async function verify(bb: Blackboard, opts: VerifyOptions = {}): Promise<
       }
     } else if (r.state === "broken" && e.value?.pattern && !e.rule && r.content !== undefined && reviseInPlace(bb, e, r.content, r.detail, report)) {
       if (e.status === "stale") { unstale(e); release(bb, e.id); }
+    } else if (r.state === "broken" && !e.rule && r.content !== undefined && (names = lineMovedAroundIt(bb, e, r.content))) {
+      w.state = "holds";
+      w.detail = `source line changed only in ${names.join(", ")}, which this entry doesn't state`;
+      report.holds.push(e.id);
+      if (e.status === "stale") {
+        unstale(e);
+        report.restored.push({ entry: e.id, released: release(bb, e.id) });
+      }
     } else if (r.state === "broken" && e.rule && r.content !== undefined && (names = await followsInputs(bb, e, r.content))) {
       w.state = "holds";
       w.detail = `source line changed; the rule's input${names.length === 1 ? "" : "s"} ${names.join(", ")} followed it and the rule was worked out again`;

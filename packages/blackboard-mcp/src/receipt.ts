@@ -10,7 +10,7 @@
  * from the receipt alone, without the blackboard (see receipt_cli.ts).
  */
 import { randomUUID } from "crypto";
-import { readFile } from "fs/promises";
+import { readText } from "./filetext.js";
 import { existsSync, mkdirSync, readFileSync, writeFileSync, readdirSync } from "fs";
 import { join, resolve, relative, isAbsolute } from "path";
 import type { Blackboard, Entry, Scalar } from "./types.js";
@@ -186,7 +186,7 @@ async function readTarget(kind: string, target: string, projectDir: string): Pro
     const abs = resolve(projectDir, target);
     const rel = relative(projectDir, abs);
     if (rel.startsWith("..") || isAbsolute(rel)) return;
-    try { return await readFile(abs, "utf-8"); } catch { return ""; }
+    try { return await readText(abs); } catch { return ""; }
   }
   if (kind === "url") {
     try {
