@@ -1,7 +1,0 @@
-The blackboard `checkout` (id `0021a848`) now has the three entries, and I'm stopping here as you asked.
-
-- **Free shipping minimum:** 50, from `free_shipping_min` in `config/checkout.yaml`.
-- **West zone rate:** 6.50, from `zone_west_rate` in the same file.
-- **$45 cart:** it does not ship free, because 45 is below 50. The file doesn't say what currency the minimum uses or whether it applies to the subtotal, so that answer assumes the subtotal in dollars.
-
-The blackboard still lists `config/checkout.yaml` as an unread document, so its convergence check shows "blocked". I didn't mark it read, since you asked me to stop after recording.

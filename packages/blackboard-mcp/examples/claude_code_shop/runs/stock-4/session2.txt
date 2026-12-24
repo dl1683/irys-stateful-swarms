@@ -1,3 +1,0 @@
-No. According to the blackboard, a $45 cart doesn't ship free. The free shipping minimum is 50 (`free_shipping_min: 50`), and 45 is less than 50 (entry e3). A West zone order would pay the 6.50 shipping rate (entry e2).
-
-The blackboard shows its health as "blocked" at 89%, and its one source document, `config/checkout.yaml`, is marked unread. I only read the recorded entries, as you asked, so I haven't checked them against the file.

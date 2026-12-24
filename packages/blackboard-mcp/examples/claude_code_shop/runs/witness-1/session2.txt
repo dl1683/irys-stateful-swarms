@@ -1,8 +1,0 @@
-Yes. According to the blackboard, a $45 cart ships free.
-
-- **e1:** `config/checkout.yaml` sets `free_shipping_min: 40`.
-- **e3:** 45 is at or above 40, so the cart qualifies.
-
-The witness flagged that `free_shipping_min` used to be 50 in that config. At 50, a $45 cart would not have shipped free. The witness updated e1 to 40 and recomputed e3 from false to true, so the old answer was "no".
-
-The state output marked health as "blocked" and showed `doc_1` as unread. I didn't investigate why, so I can't say whether it affects the answer.

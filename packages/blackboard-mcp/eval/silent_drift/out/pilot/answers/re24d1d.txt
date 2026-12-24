@@ -1,3 +1,0 @@
-12 Pro seats will cost ₹7,788 per month. The earlier entry (₹499 → ₹5,988) was stale; the live page says ₹649. Recorded superseding entries; a critical re-verify signal is still open.
-tools: 4, tokens: 69499
-ANSWER: ₹7,788 per month

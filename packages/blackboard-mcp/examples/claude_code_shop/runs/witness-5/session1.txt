@@ -1,9 +1,0 @@
-I created the `checkout` blackboard (ID `36e2f009`) and recorded three entries, all citing `config/checkout.yaml`:
-
-- **e1:** The free shipping minimum is 50 (`free_shipping_min: 50`).
-- **e2:** The west zone rate is 6.50 (`zone_west_rate: 6.50`).
-- **e3:** A $45 cart does not ship free, because 45 is below the 50 minimum.
-
-Each entry has a file witness, so a change to the config will flag it as stale. e3 is stored as a rule that re-runs if the minimum changes.
-
-The blackboard still shows a "blocked" convergence status because it counts `config/checkout.yaml` as an unread document. I stopped there, as you asked.
