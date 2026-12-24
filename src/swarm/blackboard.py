@@ -234,7 +234,9 @@ class Blackboard:
                     other.confidence = max(0.1, other.confidence - 0.05)
 
         for staged in staged_entries:
+            self._ensure_unique_id(staged)
             self.entries.append(staged)
+            self._index_entry(staged)
 
         for sid in entry.supersedes_entries:
             target = self.find_entry(sid)
