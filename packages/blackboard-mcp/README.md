@@ -2,6 +2,8 @@
 
 Persistent structured reasoning for AI agents. Zero API calls, zero cost.
 
+> **Live Interactive Demo (zero login, zero cold start):** **[demo-site-gamma-two.vercel.app](https://demo-site-gamma-two.vercel.app)** — explore `bb_audit` near-misses, 13-frame time-travel replay (`7 → 2,400` nodes), and downloadable `.docx`/`.md` briefings.
+
 Blackboard MCP gives any AI agent (Claude Code, Codex, or anything that speaks MCP) a shared, typed, provenance-tracked knowledge base that persists across sessions. Instead of treating every interaction as a fresh start, agents build cumulative analytical state: observations grounded in source documents, analyses with confidence scores, calculations with supporting evidence, and gaps that flag what's still missing. The blackboard survives between sessions, so the next agent picks up where the last one left off.
 
 ## Quick start

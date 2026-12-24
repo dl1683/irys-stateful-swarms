@@ -64,7 +64,7 @@ node test/test_timeline.mjs
 node test/test_briefing.mjs
 ```
 
-Expects `59/59` workflow, `17/17` audit, `13/13` timeline, and `18/18` briefing assertions passing (`107/107` total).
+Expects `59/59` workflow, `18/18` audit, `13/13` timeline, and `18/18` briefing assertions passing (`108/108` total).
 
 ## Tools (17)
 
