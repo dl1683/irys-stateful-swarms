@@ -5,7 +5,7 @@ import { StdioServerTransport } from "@modelcontextprotocol/sdk/server/stdio.js"
 import { z } from "zod";
 import { randomUUID } from "crypto";
 import { mkdirSync, writeFileSync } from "fs";
-import { join } from "path";
+import { dirname, join, resolve, sep } from "path";
 
 import type { Blackboard, Document, Signal } from "./types.js";
 import { blackboards, saveState, loadState, listAllBlackboards, stateDir, genSignalId } from "./store.js";
@@ -619,7 +619,7 @@ server.tool(
   "Export an interactive HTML visualization of the blackboard. Creates a self-contained file you can open in any browser — no server required.",
   {
     blackboard_id: z.string().describe("The blackboard ID."),
-    path: z.string().optional().describe("Output file path. Default: .blackboard/<id>/exports/<timestamp>.html"),
+    path: z.string().optional().describe("Output file name or relative path inside .blackboard/<id>/exports/. Must end in .html. Default: .blackboard/<id>/exports/<timestamp>.html"),
   },
   async ({ blackboard_id, path }) => {
     const bb = loadState(blackboard_id);
@@ -627,10 +627,21 @@ server.tool(
 
     const { html, counts } = renderBlackboardExportHtml(bb);
 
-    const exportDir = join(stateDir(blackboard_id), "exports");
+    const exportDir = resolve(join(stateDir(blackboard_id), "exports"));
     mkdirSync(exportDir, { recursive: true });
     const ts = new Date().toISOString().replace(/[:.]/g, "-");
-    const outPath = path || join(exportDir, `${ts}-blackboard.html`);
+    let outPath = join(exportDir, `${ts}-blackboard.html`);
+    if (path) {
+      const resolved = resolve(exportDir, path);
+      if (!resolved.startsWith(exportDir + sep)) {
+        return errorResult(`Export path must stay inside ${exportDir}`);
+      }
+      if (!resolved.toLowerCase().endsWith(".html")) {
+        return errorResult("Export path must end in .html");
+      }
+      outPath = resolved;
+    }
+    mkdirSync(dirname(outPath), { recursive: true });
     writeFileSync(outPath, html, "utf-8");
 
     const payload = {
