@@ -157,7 +157,7 @@ is revised, every rule downstream runs again, in dependency order:
   of their own (advice in plain words), go `at_risk`. They are not rewritten,
   because only an entry with a rule can be worked out again.
 
-Two cases come from real Claude Code runs (see `examples/claude_code_shop`):
+Two cases come from real Claude Code runs (see [claude_code_shop](https://github.com/yugesh1111/irys-live-witness/tree/live-witness/packages/blackboard-mcp/examples/claude_code_shop)):
 
 - **A conclusion that quotes its input's source line.** Agents often witness a
   conclusion on the same line its input came from. When that line changes,
@@ -191,6 +191,31 @@ What it does not do: rewrite prose. A paragraph of advice that rests on a
 changed conclusion is flagged, never reworded by string substitution. Values
 are matched within one line of the source; a value that moves to a different
 sentence makes the fact stale, not revised.
+
+## v1.6: deadlines and contracts
+
+Contracts put their most expensive facts in dates, and the date that matters is often not
+written down: "at least 90 days before the end of the Term" has to be worked out.
+
+- **Dates are values.** `value: {name: "term_end", is: "30 June 2027"}` is held as a date and
+  followed like a number. "30 June 2027", "June 30, 2027" and "2027-06-30" are the same date.
+  `05/06/2027` could be May or June, so it is refused, not guessed.
+- **Rules count with dates.** `term_end - notice_days`, `closing + 120`,
+  `add_months(term_end, -6)`, `sent <= last_day`, and one date minus another for the days
+  between. The result is written in the style of the date it came from. Counting is in
+  calendar days: weekends, holidays and deemed receipt are not modelled.
+- **Word files can be witnessed.** The server reads the text of a `.docx` itself, a paragraph per line,
+  with no new dependency. Tracked deletions are left out.
+- **Contract drafting is understood.** In "sixty (60) days" the words and the figure are read
+  together. If they disagree, the fact goes stale instead of picking one. Several facts can
+  come from one clause, and when one of them changes the others still hold.
+- **The quoted line is the source.** When `expect` quotes a line that shows the value, other
+  lines that only share the number are not pinned. "30 days" for deleting data has nothing
+  to do with "30 days" for notice. A line that says the same thing in other words is still pinned.
+
+`examples/contract_deadlines` runs four Word contracts through this, each with an amendment that
+moves the deadline and one that doesn't. The real-agent evaluation was run on earlier versions
+and has not been repeated on v1.6.
 
 ## Tools
 

@@ -14,6 +14,7 @@ Live Witness gives each fact a way to check itself, and each conclusion a way to
 - **Reads check themselves.** `bb_get_state` and `bb_search` re-check the witnesses of the entries they return before returning them, so an agent never reads a stale fact as current.
 - **Values that follow their source.** A fact can name the one value it states: `value: {name: "qualifying_years", is: 5}`. The value is found in its source line, written in digits or in words ("five years", "forty-eight hours"). If a later version of the source changes only that value, the fact is rewritten with the new value, not just marked stale.
 - **Conclusions that work themselves out again.** A conclusion can carry its working as a rule, `contract_years >= qualifying_years`, with what it says for each outcome. When an input changes, the rule runs again and the conclusion is rewritten from those outcomes. If the answer comes out the same, nothing built on it is disturbed. If it differs, any advice written in plain words that rests on it is flagged for review, because only rules are rewritten automatically.
+- **Deadlines that move with the contract.** Dates are values too, and rules can count with them: `term_end - notice_days`. Word files can be witnessed directly. If an amended contract changes the notice period from 60 to 90 days, "the last day to give notice is 1 May 2027" becomes 1 April 2027, and the reminder resting on it is flagged. [Four worked contracts](examples/contract_deadlines).
 - **Lineage the agent doesn't have to write.** Which facts a conclusion rests on is inferred from the entry IDs it mentions and the values it shares. When a witness breaks, the fact becomes `stale`, everything resting on it becomes `at_risk`, and a re-verification signal opens. If the source changes back, the fact heals.
 - **Answer receipts.** `bb_receipt` saves an answer with every fact and source line it rests on. Later, `bb_check_receipt` says whether the answer still holds, or which statements changed, from what to what, and why. The same check runs from a shell or CI: `blackboard-receipt <receipt.json>` exits 0 if the answer holds and 1 if it changed, even without the blackboard.
 - **A memo view.** `bb_export` with `format: "memo"` prints the board as a numbered memo with a source note beside each paragraph. If a source changed after it was written, the memo shows as a redline.
@@ -41,16 +42,16 @@ When a fact breaks outright (the line is gone, not just the value), `bb_export` 
 | Agent that can also read the files: changed facts right | 10 / 10 | 10 / 10 |
 | Tokens per session | 71.1k | 74.2k |
 
-The table measures witnesses, stale facts and at-risk conclusions. Values that follow their source, rules and receipts came later. `npm test` covers them, and they have now been run in real Claude Code as well. [examples/claude_code_shop](examples/claude_code_shop) has the recorded sessions and five repeat runs per server. Stock memory gave the old answer 5 of 5 times. Live Witness answered correctly 5 of 5 times, and in each run the conclusion was worked out again by itself.
+The table measures witnesses, stale facts and at-risk conclusions. Values that follow their source, rules and receipts came later. `npm test` covers them, and they have now been run in real Claude Code as well. [examples/claude_code_shop](https://github.com/yugesh1111/irys-live-witness/tree/live-witness/packages/blackboard-mcp/examples/claude_code_shop) has the recorded sessions and five repeat runs per server. Stock memory gave the old answer 5 of 5 times. Live Witness answered correctly 5 of 5 times, and in each run the conclusion was worked out again by itself.
 
 Both misses were facts from web pages. Each time, the agent witnessed a local note that pointed to the page, not the page itself. The refusal described above fixes that. It came after scoring, so the table doesn't include it. Caveats: one model, small numbers, and the scenario author was also a model, working from our brief. When an agent can re-read the files itself, it gets the same score either way. The difference shows when answers come from memory, which is the reason to have memory in the first place.
 
 - Videos: [3-minute demo](https://youtu.be/6o8AY8h6Hyo), and a [6-minute walkthrough](https://youtu.be/z7rsY5fJR5Q) of how it works and how it was tested.
 - Design: [LIVE_WITNESS.md](LIVE_WITNESS.md)
-- Method, all three rounds and raw answers: [eval/silent_drift/RESULTS.md](eval/silent_drift/RESULTS.md)
-- Tests: `npm test` runs 165 checks: the original 50, plus 115 for Live Witness.
+- Method, all three rounds and raw answers: [eval/silent_drift](https://github.com/yugesh1111/irys-live-witness/tree/live-witness/packages/blackboard-mcp/eval/silent_drift)
+- Tests: `npm test` runs 184 checks: the original 50, plus 134 for Live Witness.
 - Legal memo demo: `npm run build`, then `node examples/legal_memo_demo.mjs build /tmp/memo` writes `/tmp/memo/memo.html` and an answer receipt. `node examples/legal_memo_demo.mjs amend /tmp/memo` changes the rule; open the memo again and switch between "As written" and "Now".
-- Real Claude Code run: [examples/claude_code_shop](examples/claude_code_shop) has the two-session shop demo, as raw terminal recordings plus five repeat runs per server.
+- Real Claude Code run: [examples/claude_code_shop](https://github.com/yugesh1111/irys-live-witness/tree/live-witness/packages/blackboard-mcp/examples/claude_code_shop) has the two-session shop demo, as raw terminal recordings plus five repeat runs per server.
 - Blast-radius demo: `node examples/blast_radius_demo.mjs "$PWD/dist/index.js" /tmp/blast.html`, then open `/tmp/blast.html`.
 
 Blackboards without witnesses behave exactly as before.

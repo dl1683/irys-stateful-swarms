@@ -191,13 +191,18 @@ function lineHas(line: string, token: string): boolean {
  * lines carrying its other values (names, versions, dates); and lines it paraphrases
  * (most of the line's words appear in the entry). A token found on more than three lines is too common to pin.
  */
-export function pinLines(content: string, statement: string, max = 8): string[] {
+export function pinLines(content: string, statement: string, quoted?: string, max = 8): string[] {
   const lines = content.split(/\r?\n/).map(l => l.replace(/\s+/g, " ").trim()).filter(l => l.length >= 3 && l.length <= MAX_LINE);
   if (!lines.length) return [];
   const out: string[] = [];
   const take = (hits: string[]) => { if (hits.length && hits.length <= 3) for (const h of hits) if (!out.includes(h)) out.push(h); };
-  for (const a of anchorsOf(statement)) { take(lines.filter(l => squash(l).includes(a))); if (out.length >= max) return out.slice(0, max); }
-  for (const v of valueTokens(statement)) { take(lines.filter(l => lineHas(l, v))); if (out.length >= max) return out.slice(0, max); }
+  // A quoted line that shows the value is where the fact comes from. "30 days" in another clause is a
+  // coincidence, unless that line says the same thing, which the wording check below picks up.
+  const quote = quoted ? norm(quoted) : "";
+  const source = quote ? lines.filter(l => norm(l).includes(quote)) : [];
+  const pin = (has: (l: string) => boolean) => { const own = source.filter(has); take(own.length ? own : lines.filter(has)); };
+  for (const a of anchorsOf(statement)) { pin(l => squash(l).includes(a)); if (out.length >= max) return out.slice(0, max); }
+  for (const v of valueTokens(statement)) { pin(l => lineHas(l, v)); if (out.length >= max) return out.slice(0, max); }
   const said = contentWords(statement);
   for (const l of lines) {
     if (out.includes(l)) continue;
@@ -481,7 +486,7 @@ export function autoSourceWitness(bb: Blackboard, entry: Entry): void {
   const doc = findDoc(bb, entry.source.document);
   if (!doc || !norm(doc.text).includes(norm(evidence))) return;
   const at = nowIso();
-  const pins = pinLines(doc.text, `${entry.label} ${entry.content}`);
+  const pins = pinLines(doc.text, `${entry.label} ${entry.content}`, evidence);
   entry.witness = { kind: "source", target: doc.id, expect: evidence, ...(pins.length ? { pins } : {}), state: "holds", attached_at: at, last_checked_at: at, checks: 1 };
   if (entry.value && !entry.rule) attachValue(entry, doc.text);
 }
@@ -518,7 +523,7 @@ export async function makeWitness(bb: Blackboard, entry: Entry, spec: WitnessSpe
   }
   if (!expect && r.content !== undefined) w.fingerprint = sha256(r.content);
   if (r.content !== undefined) {
-    const pins = pinLines(r.content, `${entry.label} ${entry.content}`);
+    const pins = pinLines(r.content, `${entry.label} ${entry.content}`, expect);
     if (pins.length) w.pins = pins;
   }
   w.state = "holds";
@@ -707,8 +712,8 @@ function reviseInPlace(bb: Blackboard, e: Entry, content: string, detail: string
   }
   const rev = reviseValue(e, content, detail, valuesOnLine(bb, e));
   if (!rev) return false;
-  w.pins = pinLines(content, `${e.label} ${e.content}`);
   if (w.expect && !text.includes(norm(w.expect))) w.expect = v.line;
+  w.pins = pinLines(content, `${e.label} ${e.content}`, w.expect);
   w.state = "holds";
   const where = w.kind === "source" ? findDoc(bb, w.target)?.name ?? w.target : w.target;
   const reason = `${rev.name} changed from ${formatValue(rev.from)} to ${formatValue(rev.to)} in ${where}`;

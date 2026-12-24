@@ -559,6 +559,14 @@ async function main() {
   check("the notice period is revised, figure and words", byId(st, noticeId)?.value?.is === 90 && byId(st, noticeId)?.witness?.state === "holds", byId(st, noticeId));
   check("a notice that was in time is now too late", byId(st, inTimeId)?.content.endsWith("is too late."), byId(st, inTimeId));
   check("the diary note resting on it is flagged, not rewritten", byId(st, diaryId)?.status === "at_risk" && byId(st, diaryId)?.content === "Remind the client in the last week of April.", byId(st, diaryId));
+  const clash = notice => wordFile(["2. The Term ends on 31 May 2027 and renews for one year unless either party gives 30 days' written notice before it ends.", `4. The Provider shall delete Customer data within ${notice} days after the end of the Term.`]);
+  writeFileSync(join(project, "contracts/msa.docx"), clash(30));
+  const msa = await c5.call("bb_add_entries", { blackboard_id: bb15, entries: [
+    { label: "MSA notice", content: "Either party can stop renewal of the MSA with 30 days' written notice.", value: { name: "msa_notice", is: 30 }, witness: { kind: "file", target: "contracts/msa.docx", expect: "gives 30 days' written notice" }, confidence: 0.95 },
+  ] });
+  writeFileSync(join(project, "contracts/msa.docx"), clash(60));
+  const msaState = await c5.call("bb_get_state", { blackboard_id: bb15 });
+  check("the same number changing in an unrelated clause raises no alarm", byId(msaState, msa.created_entries[0].id)?.status === "active" && !byId(msaState, msa.created_entries[0].id)?.revised, byId(msaState, msa.created_entries[0].id));
   check("clauses that did not change are left alone", [termId, payId].every(id => byId(st, id)?.status === "active" && !byId(st, id)?.revised), st.entries);
 
   writeFileSync(join(project, file), contract("30 September 2027", "ninety (90)"));
