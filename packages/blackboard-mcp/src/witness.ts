@@ -14,12 +14,36 @@ import { readText } from "./filetext.js";
 import { resolve, relative, isAbsolute, join, basename, dirname } from "path";
 import type { Blackboard, Entry, Signal, Witness, WitnessKind, WitnessState } from "./types.js";
 import { genSignalId, PROJECT_DIR } from "./store.js";
-import { MAX_LINE, attachValue, reviseValue, recompute, formatValue, replaceValue, namesIn, boardValues, evaluate, linesMoved, valuesOnLine } from "./reactive.js";
+import { DATE_SRC } from "./dates.js";
+import { MAX_LINE, attachValue, reviseValue, recompute, formatValue, replaceValue, namesIn, statesValue, boardValues, evaluate, linesMoved, valuesOnLine } from "./reactive.js";
 
 // ── Text helpers ──────────────────────────────────────────────────────
 
 export function norm(t: string): string {
   return t.replace(/\s+/g, " ").trim().toLowerCase();
+}
+
+const AMENDED = "(?:amended|varied|restated|supplemented|modified)";
+const AMENDMENT_NOTE = new RegExp(`,? as (?:further |last |most recently )?${AMENDED}(?:(?:,| and|, and) ${AMENDED})* (?:on|by|dated|as of|with effect from) ${DATE_SRC}`, "gi");
+
+/**
+ * Whether a pinned line is still in the source (both already passed through norm). A recital that only
+ * gained "as amended and restated on 15 December 2026" still says what it said: the note records that
+ * something changed, and the clause that changed is caught where it is.
+ */
+function stillThere(text: string, line: string): boolean {
+  const l = norm(line);
+  if (text.includes(l)) return true;
+  const bare = l.replace(AMENDMENT_NOTE, "");
+  return bare === l && text.replace(AMENDMENT_NOTE, "").includes(l);
+}
+
+/** Read a file inside the project, Word files included. */
+export async function readProjectFile(path: string): Promise<{ path: string; text: string } | { error: string }> {
+  const abs = insideProject(path);
+  if (!abs) return { error: `${path} is outside the project` };
+  try { return { path: relative(PROJECT_DIR, abs), text: await readText(abs) }; }
+  catch (e) { return { error: `could not read ${path}: ${(e as Error).message}` }; }
 }
 
 export function sha256(t: string): string {
@@ -253,7 +277,7 @@ function pointsTo(...texts: string[]): string[] {
 
 // ── Files an entry names ──────────────────────────────────────────────
 
-const FILE_REF = /(?:^|[\s(`'"“])((?:[\w.-]+\/)*(?:\.env(?:\.[\w-]+)?|[\w.-]*[\w-]\.(?:json|ya?ml|toml|ini|env|cfg|conf|md|txt|csv|tsv|xml|html?|js|mjs|cjs|ts|py|rb|go|rs|properties|lock|gradle)))(?=$|[\s)`'"”,.:;])/gim;
+const FILE_REF = /(?:^|[\s(`'"“])((?:[\w.-]+\/)*(?:\.env(?:\.[\w-]+)?|[\w.-]*[\w-]\.(?:json|ya?ml|toml|ini|env|cfg|conf|md|txt|csv|tsv|xml|html?|js|mjs|cjs|ts|py|rb|go|rs|properties|lock|gradle|docx)))(?=$|[\s)`'"”,.:;])/gim;
 const SKIP_DIRS = new Set(["node_modules", ".git", ".blackboard", ".tmp", "dist", "build", ".venv", "venv", "__pycache__"]);
 
 async function projectFiles(limit = 5000): Promise<string[]> {
@@ -332,6 +356,75 @@ export async function watchNamedFiles(entry: Entry): Promise<string[]> {
     watched.push(p.target);
   }
   return watched;
+}
+
+/**
+ * Agents often register a file's text as a document and quote that. The registered copy never changes by
+ * itself, so if the document is named after a project file that holds the quote, watch the file instead.
+ */
+export async function watchLiveFiles(bb: Blackboard, entries: Entry[]): Promise<void> {
+  let files: string[] | undefined;
+  for (const e of entries) {
+    const w = e.witness;
+    if (w?.kind !== "source" || !w.expect) continue;
+    const doc = findDoc(bb, w.target);
+    const refs = new Set(doc ? namedFiles(doc.name) : []);
+    if (!doc || !refs.size) continue;
+    files ??= await projectFiles();
+    const holding: Array<{ target: string; text: string }> = [];
+    for (const f of files.filter(f => [...refs].some(r => f === r || f.endsWith("/" + r))).slice(0, 20)) {
+      try { const text = await readText(join(PROJECT_DIR, f)); if (norm(text).includes(norm(w.expect))) holding.push({ target: f, text }); } catch { /* unreadable: keep the copy */ }
+    }
+    if (holding.length !== 1) continue;
+    const { target, text } = holding[0];
+    if (e.value && !e.rule) {
+      const probe = { ...e, value: { name: e.value.name, is: e.value.is } } as Entry;
+      if (attachValue(probe, text)) continue;
+      e.value = probe.value;
+    }
+    const pins = pinLines(text, `${e.label} ${e.content}`, w.expect);
+    e.witness = { ...w, kind: "file", target, ...(pins.length ? { pins } : {}), detail: `watching ${target}, which ${doc.id} is a copy of` };
+    if (e.witness.also) e.witness.also = e.witness.also.filter(a => a.target !== target);
+  }
+}
+
+/** Numbers that are usually part of the arithmetic, not a term of the source. */
+const PLAIN_NUMBERS = new Set([0, 1, 100, 12, 365]);
+
+/**
+ * A rule with a source's number typed into it ("term_end - 60") would never notice the 60 change.
+ * When exactly one fact it rests on quotes that number, name the value there and use the name.
+ */
+export async function linkTypedNumbers(bb: Blackboard, entries: Entry[]): Promise<Array<{ rule: string; fact: string; name: string; is: number }>> {
+  const linked: Array<{ rule: string; fact: string; name: string; is: number }> = [];
+  for (const e of entries) {
+    if (!e.rule) continue;
+    const premises = new Set([...(e.derived_from ?? []), ...(e.inferred_from ?? [])]);
+    for (const m of [...e.rule.expr.matchAll(/(?<![\w."'])\d+(?:\.\d+)?(?![\w."'])/g)]) {
+      const n = Number(m[0]);
+      if (PLAIN_NUMBERS.has(n) || [...e.rule.expr.matchAll(new RegExp(`(?<![\\w.])${m[0].replace(".", "\\.")}(?![\\w.])`, "g"))].length !== 1) continue;
+      const facts = bb.entries.filter(f => premises.has(f.id) && !f.rule && f.witness?.expect && LIVE.has(f.status)
+        && (f.value ? f.value.is === n : statesValue(f.witness.expect, n)));
+      if (facts.length !== 1) continue;
+      const f = facts[0];
+      let name = f.value?.name;
+      if (!name) {
+        const got = await fetchContent(bb, f.witness!, 5000);
+        if (got.content === undefined) continue;
+        name = `${/days?/i.test(f.witness!.expect!) ? "days" : "value"}_${f.id}`;
+        f.value = { name, is: n };
+        if (attachValue(f, got.content)) { delete f.value; continue; }
+      }
+      const before = { expr: e.rule.expr, derived: e.derived_from };
+      e.rule.expr = e.rule.expr.replace(new RegExp(`(?<![\\w.])${m[0].replace(".", "\\.")}(?![\\w.])`), name);
+      try {
+        if (evaluate(e.rule.expr, { ...boardValues(bb).env, ...(e.rule.given ?? {}) }) !== e.rule.is) throw new Error("different result");
+        e.derived_from = [...new Set([...(e.derived_from ?? []), f.id])];
+        linked.push({ rule: e.id, fact: f.id, name, is: n });
+      } catch { e.rule.expr = before.expr; }
+    }
+  }
+  return linked;
 }
 
 const ENTRY_ID = /\be(\d+)\b/g;
@@ -447,10 +540,10 @@ export async function checkWitness(bb: Blackboard, w: Witness, timeoutMs = 5000)
   const got = await fetchContent(bb, w, timeoutMs);
   if (got.content === undefined) return got;
   const text = norm(got.content);
-  if (w.expect && !text.includes(norm(w.expect))) {
+  if (w.expect && !stillThere(text, w.expect)) {
     return { state: "broken", detail: `"${truncate(w.expect, 80)}" is no longer in ${w.target}`, content: got.content };
   }
-  const lost = (w.pins ?? []).find(p => !text.includes(norm(p)));
+  const lost = (w.pins ?? []).find(p => !stillThere(text, p));
   if (lost !== undefined) {
     return { state: "broken", detail: `the line "${truncate(lost, 80)}" in ${w.target}, which this fact rests on, has changed`, content: got.content };
   }
@@ -462,7 +555,7 @@ export async function checkWitness(bb: Blackboard, w: Witness, timeoutMs = 5000)
       if ((e as NodeJS.ErrnoException).code === "ENOENT") return { state: "broken", detail: `${a.target}, which this entry names, no longer exists`, content: got.content };
       continue;
     }
-    const gone = a.pins.find(p => !other.includes(norm(p)));
+    const gone = a.pins.find(p => !stillThere(other, p));
     if (gone !== undefined) return { state: "broken", detail: `the line "${truncate(gone, 80)}" in ${a.target}, which this entry names, has changed`, content: got.content };
   }
   if (w.expect) return { state: "holds", detail: w.pins?.length ? `expected text and ${w.pins.length} pinned line(s) still present` : "expected text still present", content: got.content };
@@ -705,7 +798,7 @@ function reviseInPlace(bb: Blackboard, e: Entry, content: string, detail: string
   const text = norm(content);
   // Any other line the fact rests on that changed means more than the value moved.
   // Unless the only change to that line is a value another fact tracks.
-  const lost = (w.pins ?? []).filter(p => p !== oldLine && !text.includes(norm(p)));
+  const lost = (w.pins ?? []).filter(p => p !== oldLine && !stillThere(text, p));
   if (lost.length) {
     const moved = linesMoved(bb, e, content);
     if (!lost.every(p => moved.some(m => m.from === p))) return false;
@@ -756,7 +849,7 @@ function lineMovedAroundIt(bb: Blackboard, e: Entry, content: string): string[] 
   const w = e.witness!;
   if (w.also?.length) return;
   const text = norm(content);
-  const gone = [...(w.pins ?? []), ...(w.expect ? [w.expect] : [])].filter(p => !text.includes(norm(p)));
+  const gone = [...(w.pins ?? []), ...(w.expect ? [w.expect] : [])].filter(p => !stillThere(text, p));
   if (!gone.length) return;
   const said = `${e.label} ${e.content}`;
   const moved = linesMoved(bb, e, content).filter(m => replaceValue(said, m.was, m.now) === said);
@@ -766,7 +859,7 @@ function lineMovedAroundIt(bb: Blackboard, e: Entry, content: string): string[] 
     if (!m) return;
     names.add(m.name);
   }
-  const follow = (p: string) => (text.includes(norm(p)) ? p : moved.find(x => norm(x.from).includes(norm(p)))!.to);
+  const follow = (p: string) => (stillThere(text, p) ? p : moved.find(x => norm(x.from).includes(norm(p)))!.to);
   w.pins = [...new Set((w.pins ?? []).map(follow))];
   if (w.expect) w.expect = follow(w.expect);
   if (e.value?.pattern) attachValue(e, content);
@@ -810,7 +903,7 @@ async function followsInputs(bb: Blackboard, e: Entry, content: string): Promise
   for (const pl of places) {
     const next: string[] = [];
     for (const pin of pl.pins) {
-      if (pl.text.includes(norm(pin))) { next.push(pin); continue; }
+      if (stillThere(pl.text, pin)) { next.push(pin); continue; }
       lostAny = true;
       const m = moved.find(mv => norm(pin).includes(mv.from) || mv.from.includes(norm(pin)));
       if (!m || !pl.text.includes(norm(m.to))) return;

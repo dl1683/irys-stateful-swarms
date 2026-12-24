@@ -49,7 +49,7 @@ Both misses were facts from web pages. Each time, the agent witnessed a local no
 - Videos: [3-minute demo](https://youtu.be/6o8AY8h6Hyo), and a [6-minute walkthrough](https://youtu.be/z7rsY5fJR5Q) of how it works and how it was tested.
 - Design: [LIVE_WITNESS.md](LIVE_WITNESS.md)
 - Method, all three rounds and raw answers: [eval/silent_drift](https://github.com/yugesh1111/irys-live-witness/tree/live-witness/packages/blackboard-mcp/eval/silent_drift)
-- Tests: `npm test` runs 184 checks: the original 50, plus 134 for Live Witness.
+- Tests: `npm test` runs 194 checks: the original 50, plus 144 for Live Witness.
 - Legal memo demo: `npm run build`, then `node examples/legal_memo_demo.mjs build /tmp/memo` writes `/tmp/memo/memo.html` and an answer receipt. `node examples/legal_memo_demo.mjs amend /tmp/memo` changes the rule; open the memo again and switch between "As written" and "Now".
 - Real Claude Code run: [examples/claude_code_shop](https://github.com/yugesh1111/irys-live-witness/tree/live-witness/packages/blackboard-mcp/examples/claude_code_shop) has the two-session shop demo, as raw terminal recordings plus five repeat runs per server.
 - Blast-radius demo: `node examples/blast_radius_demo.mjs "$PWD/dist/index.js" /tmp/blast.html`, then open `/tmp/blast.html`.
@@ -180,7 +180,7 @@ Blackboard MCP exposes 20 tools:
 | Tool | What it does |
 |------|-------------|
 | `bb_create` | Create a new blackboard with a task description |
-| `bb_add_document` | Register a document as a source (text content + metadata) |
+| `bb_add_document` | Register a document as a source: give its text, or a `path` in the project, Word files included |
 | `bb_add_entries` | Record findings: observations, analyses, calculations, strategies, gaps |
 | `bb_add_signal` | Flag an open question or gap that needs investigation |
 | `bb_iterate` | Advance the blackboard to the next iteration |

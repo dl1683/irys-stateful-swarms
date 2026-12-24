@@ -25,6 +25,8 @@ npm run build
 node examples/contract_deadlines/run.mjs
 ```
 
-This is a scripted check of the server, not a test of what an agent chooses to record.
+This is a scripted check of the server, not a test of what an agent chooses to record. The
+supply agreement was also run in real Claude Code, five times: see v1.6 in
+[LIVE_WITNESS.md](../../LIVE_WITNESS.md).
 It counts calendar days and does not know about weekends, holidays or notice clauses that say
 when a letter is taken to be received. A lawyer still has to check those.

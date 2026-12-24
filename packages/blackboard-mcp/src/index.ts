@@ -18,7 +18,7 @@ import {
 } from "./render/fmt.js";
 import { renderMermaidDiagram } from "./render/mermaid.js";
 import { renderBlackboardExportHtml } from "./render/html.js";
-import { verify, impact, reaffirm, makeWitness, watchNamedFiles, sha256, type WitnessSpec, type VerifyReport } from "./witness.js";
+import { verify, impact, reaffirm, makeWitness, readProjectFile, watchNamedFiles, watchLiveFiles, linkTypedNumbers, sha256, type WitnessSpec, type VerifyReport } from "./witness.js";
 import { attachValue } from "./reactive.js";
 import { renderMemoHtml } from "./render/memo.js";
 import { issueReceipt, loadReceipt, listReceipts, compareReceipt, receiptPath } from "./receipt.js";
@@ -55,7 +55,7 @@ DO NOT USE for simple questions with obvious answers.
 Workflow — new analysis:
 1. Call bb_list to check for existing blackboards on this topic.
 2. If none exist, call bb_create with your task description.
-3. Read documents with your file tools, then call bb_add_document to register text.
+3. Read documents with your file tools, then call bb_add_document to register text. For a Word file (.docx) or any text file in the project, pass bb_add_document its path instead: the server reads it and gives you the text.
 4. Call bb_add_entries to record findings (observation, analysis, calculation, strategy, gap).
 5. Connect entries: supports_entries, contradicts_entries, opens_questions, addresses_signals.
 6. Call bb_convergence before your final answer — resolve blockers first.
@@ -89,8 +89,8 @@ Live Witness — memory that notices when the world changes:
 Reactive memory — conclusions that recompute:
 - When a fact states one value that matters (a threshold, rate, cap, multiplier, date), add value: {name, is} alongside its witness. If the source later changes only that value, the fact is revised in place rather than going stale.
 - When a conclusion follows from values by arithmetic or comparison, add rule: {expr, given, says}. Example: {expr: "cart_total >= free_shipping_min", given: {cart_total: 45}, says: {true: "A $45 cart ships free.", false: "A $45 cart pays shipping."}}. The rule runs now; when an input changes it runs again, its text is rewritten from says, and if the answer did not change nothing downstream is disturbed.
-- Deadlines: give dates as the source writes them (value: {name: "term_end", is: "30 June 2027"}) and work the deadline out with a rule, not in your head: {expr: "term_end - notice_days", says: "The last day to give notice is {result}."}. Use add_months(term_end, -3) for months. Rules count calendar days only; say so if weekends, holidays or a deemed-service clause could matter.
-- Word files (.docx) can be witnesses: kind file, read one paragraph per line.
+- Deadlines: give dates as the source writes them (value: {name: "term_end", is: "30 June 2027"}) and work the deadline out with a rule, not in your head: {expr: "term_end - notice_days", says: "The last day to give notice is {result}."}. Use add_months(term_end, -3) for months. Name every number that comes from the source (the 60 in 60 days' notice is a value too), and always give says, so the text can be rewritten when the answer moves. Rules count calendar days only; say so if weekends, holidays or a deemed-service clause could matter.
+- When the source is a file in the project, including a Word file (.docx), witness the file (kind file), not a registered copy of its text: the copy never changes.
 - Entries marked revised were updated from their source: cite the new text. Their earlier text is kept in revisions.`;
 
 const server = new McpServer({
@@ -166,20 +166,36 @@ server.tool(
   }
 );
 
+/** Longest document text returned to the agent in one reply. */
+const MAX_RETURNED = 60000;
+
 // ── Tool: bb_add_document ─────────────────────────────────────────────
 
 server.tool(
   "bb_add_document",
-  "Register a document's text on the blackboard for provenance tracking. Read the document yourself first, then pass the text here.",
+  "Register a document's text on the blackboard for provenance tracking. For a file in the project, including a Word file (.docx), pass path and the server reads it and returns the text. Otherwise read the document yourself and pass name and text.",
   {
     blackboard_id: z.string().describe("The blackboard ID."),
-    name: z.string().describe("Document name or file path."),
-    text: z.string().describe("The full document text."),
+    path: z.string().optional().describe("Project-relative path of a text or .docx file for the server to read."),
+    name: z.string().optional().describe("Document name or file path (defaults to path)."),
+    text: z.string().optional().describe("The full document text (not needed with path)."),
     sections: z.array(z.string()).optional().describe("Section headings found in the document."),
   },
-  async ({ blackboard_id, name, text, sections }) => {
+  async ({ blackboard_id, path, name: givenName, text: givenText, sections }) => {
     const bb = loadState(blackboard_id);
     if (!bb) return errorResult("Blackboard not found");
+    let text = givenText, name = givenName, read = "";
+    if (text === undefined && path) {
+      const got = await readProjectFile(path);
+      if ("error" in got) return errorResult(got.error);
+      text = got.text;
+      name ??= got.path;
+      read = text.length > MAX_RETURNED ? `${text.slice(0, MAX_RETURNED)}\n[The first ${MAX_RETURNED} of ${text.length} characters.]` : text;
+    }
+    name ??= path;
+    if (text === undefined || !name) return errorResult("Pass path, or both name and text");
+    const readBack = read ? { text: read } : {};
+    const shown = read ? `\n\n${read}` : "";
 
     let detectedSections = sections || [];
     if (detectedSections.length === 0) {
@@ -194,8 +210,8 @@ server.tool(
     const existing = bb.documents.find(d => d.name === name);
     if (existing) {
       if (sha256(existing.text) === sha256(text)) {
-        const payload = { doc_id: existing.id, name, text_length: text.length, sections: existing.sections, unchanged: true, summary: bbSummary(bb) };
-        return toolResult(payload, renderAddDocument(existing.id, name, text.length, existing.sections, bb.documents, bbSummary(bb), bb) + `\nLive Witness: ${existing.id} is unchanged.`);
+        const payload = { doc_id: existing.id, name, text_length: text.length, sections: existing.sections, unchanged: true, ...readBack, summary: bbSummary(bb) };
+        return toolResult(payload, renderAddDocument(existing.id, name, text.length, existing.sections, bb.documents, bbSummary(bb), bb) + `\nLive Witness: ${existing.id} is unchanged.` + shown);
       }
       existing.versions = [...(existing.versions ?? []), { sha256: sha256(existing.text), replaced_at: new Date().toISOString(), length: existing.text.length }];
       existing.text = text;
@@ -208,10 +224,11 @@ server.tool(
         doc_id: existing.id, name, text_length: text.length, sections: existing.sections,
         new_version: existing.versions.length + 1,
         live_witness: report,
+        ...readBack,
         summary: bbSummary(bb),
       };
       return toolResult(payload, renderAddDocument(existing.id, name, text.length, existing.sections, bb.documents, bbSummary(bb), bb)
-        + `\nLive Witness: ${existing.id} updated to version ${existing.versions.length + 1}.` + (onDoc.length ? "\n" + renderVerify(bb, report) : ""));
+        + `\nLive Witness: ${existing.id} updated to version ${existing.versions.length + 1}.` + (onDoc.length ? "\n" + renderVerify(bb, report) : "") + shown);
     }
 
     const docId = `doc_${bb.documents.length + 1}`;
@@ -231,10 +248,11 @@ server.tool(
       name,
       text_length: text.length,
       sections: doc.sections,
+      ...readBack,
       summary: bbSummary(bb),
     };
 
-    return toolResult(payload, renderAddDocument(docId, name, text.length, doc.sections, bb.documents, bbSummary(bb), bb));
+    return toolResult(payload, renderAddDocument(docId, name, text.length, doc.sections, bb.documents, bbSummary(bb), bb) + shown);
   }
 );
 
@@ -314,7 +332,9 @@ server.tool(
       }
       else witnessErrors.push({ id: entry.id, error: r.error! });
     }
+    await watchLiveFiles(bb, newEntries);
     for (const entry of newEntries) await watchNamedFiles(entry);
+    const linked = await linkTypedNumbers(bb, newEntries);
     saveState(bb);
 
     const payload = {
@@ -324,11 +344,13 @@ server.tool(
         ripples: ripples.map(r => ({ root: r.root, at_risk: r.at_risk, signal: r.signal?.id })),
         witness_errors: witnessErrors,
         ...(reactiveErrors.length ? { value_errors: reactiveErrors } : {}),
+        ...(linked.length ? { linked_numbers: linked } : {}),
       },
       summary: bbSummary(bb),
     };
 
-    return toolResult(payload, renderAddEntries(newEntries, newSignals, bb) + liveWitnessNotes(bb, { entries: newEntries, ripples, witnessErrors, reactiveErrors }));
+    return toolResult(payload, renderAddEntries(newEntries, newSignals, bb) + liveWitnessNotes(bb, { entries: newEntries, ripples, witnessErrors, reactiveErrors })
+      + linked.map(l => `\nThe ${l.is} in ${l.rule}'s rule is stated by ${l.fact}, so the rule now follows it as ${l.name}.`).join(""));
   }
 );
 

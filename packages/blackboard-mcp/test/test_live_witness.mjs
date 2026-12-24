@@ -509,7 +509,7 @@ async function main() {
     { type: "calculation", label: "$45 cart does not ship free", content: "A $45 cart does not ship free, since 45 < free_shipping_min (50) per shop/checkout.yaml.", source: { document: snap.doc_id, evidence: "free_shipping_min: 50" }, rule: { expr: "cart_total >= free_shipping_min", given: { cart_total: 45 }, says: { true: "A $45 cart ships free.", false: "A $45 cart does not ship free." } }, witness: { kind: "source", target: snap.doc_id, expect: "free_shipping_min: 50" }, confidence: 0.9 },
   ] });
   const snapRule = snapAdd.created_entries[0];
-  check("the conclusion's witness also watches the live file it names", (snapRule.witness?.also_watching ?? []).includes("shop/checkout.yaml"), snapRule.witness);
+  check("the conclusion's witness watches the live file, not the copy", snapRule.witness?.kind === "file" && snapRule.witness.target === "shop/checkout.yaml", snapRule.witness);
   writeFileSync(join(project, "shop/checkout.yaml"), "free_shipping_min: 40\nzone_west_rate: 6.50\n");
   st = await c5.call("bb_get_state", { blackboard_id: bb14 });
   check("after the file changes, it is worked out again and not stale", byId(st, snapRule.id)?.status === "active" && byId(st, snapRule.id)?.content === "A $45 cart ships free.", byId(st, snapRule.id));
@@ -606,6 +606,53 @@ async function main() {
     { type: "calculation", label: "Bad", content: "x", rule: { expr: "term_end > notice_days" }, confidence: 0.5 },
   ] });
   check("comparing a date with a number is refused with a reason", /not a date/.test(JSON.stringify(mixed.live_witness?.value_errors ?? "")), mixed);
+  console.log("\n17. As a real agent records it: a registered copy, a typed-in number, prose with old figures");
+  mkdirSync(join(project, "matter"), { recursive: true });
+  const matter = n => ["Supply Agreement", "4.1 The Initial Term ends on 30 June 2027.", `4.2 This Agreement renews for a further term of 24 months unless either party gives written notice of non-renewal at least ${n} days before the end of the Initial Term.`, "3.1 Invoices are payable within 45 days of receipt."];
+  writeFileSync(join(project, "matter/agreement.docx"), wordFile(matter(60)));
+  const { blackboard_id: bb17 } = await c5.call("bb_create", { task: "as an agent" });
+  const { doc_id: copy17 } = await c5.call("bb_add_document", { blackboard_id: bb17, name: "agreement.docx", text: matter(60).join("\n") });
+  const real1 = await c5.call("bb_add_entries", { blackboard_id: bb17, entries: [
+    { label: "Term ends 30 June 2027", content: "Clause 4.1: the Initial Term ends on 30 June 2027.", source: { document: copy17, evidence: "The Initial Term ends on 30 June 2027." }, value: { name: "initial_term_end", is: "30 June 2027" }, confidence: 0.95 },
+    { label: "Notice", content: "Clause 4.2: renews for 24 months unless either party gives notice at least 60 days before the end of the Initial Term.", source: { document: copy17, evidence: "unless either party gives written notice of non-renewal at least 60 days before the end of the Initial Term" }, confidence: 0.95 },
+  ] });
+  const [t17, n17] = real1.created_entries.map(e => e.id);
+  check("a quote from a registered copy of a project file is witnessed on the file", real1.created_entries.every(e => e.witness?.kind === "file" && e.witness.target === "matter/agreement.docx"), real1.created_entries);
+  const real2 = await c5.call("bb_add_entries", { blackboard_id: bb17, entries: [
+    { type: "calculation", label: "Last notice day 1 May 2027", content: "Last day to give notice: Saturday 1 May 2027, being 60 days before 30 June 2027. Serve early.", derived_from: [t17, n17], rule: { name: "last_notice_day", expr: "initial_term_end - 60" }, confidence: 0.9 },
+    { type: "strategy", label: "Reminder", content: "Diary reminder: Saturday 17 April 2027.", rule: { expr: "last_notice_day - 14" }, confidence: 0.9 },
+  ] });
+  const [l17, r17] = real2.created_entries.map(e => e.id);
+  check("a source's number typed into a rule is linked to the fact that states it", real2.live_witness?.linked_numbers?.length === 1 && real2.live_witness.linked_numbers[0].fact === n17, real2.live_witness);
+  writeFileSync(join(project, "matter/agreement.docx"), wordFile(matter(90)));
+  st = await c5.call("bb_get_state", { blackboard_id: bb17 });
+  check("so the deadline follows the amended file", byId(st, l17)?.value?.is === "2027-04-01" && byId(st, l17)?.label === "Last notice day 1 April 2027", byId(st, l17));
+  check("prose around it is kept as history, not patched into a false statement", /^Now 1 April 2027, was 1 May 2027 .*As first written: Last day to give notice: Saturday 1 May 2027, being 60 days/.test(byId(st, l17)?.content ?? ""), byId(st, l17)?.content);
+  check("a bare date is rewritten, weekday included", byId(st, r17)?.content === "Diary reminder: Thursday 18 March 2027.", byId(st, r17)?.content);
+  const worded = await c5.call("bb_add_entries", { blackboard_id: bb17, entries: [
+    { type: "calculation", label: "Last day: 1 April 2027", content: "", rule: { expr: `initial_term_end - ${real2.live_witness.linked_numbers[0].name}`, says: "Give notice by {result}, being 90 days before the Term ends." }, confidence: 0.9 },
+  ] });
+  writeFileSync(join(project, "matter/agreement.docx"), wordFile(matter(120)));
+  st = await c5.call("bb_get_state", { blackboard_id: bb17 });
+  const w17 = byId(st, worded.created_entries[0].id);
+  check("wording that quotes the input moves with it, and so does the label", w17?.content === "Give notice by 2 March 2027, being 120 days before the Term ends." && w17?.label === "Last day: 2 March 2027", w17);
+  const { blackboard_id: bb18 } = await c5.call("bb_create", { task: "read by path" });
+  const parties = extra => ["Lease between Sandford Estates (Landlord) and Tidewater Books (Tenant), dated 4 March 2025" + extra + ".", "The rent is GBP 48,000 a year."];
+  writeFileSync(join(project, "matter/lease.docx"), wordFile(parties("")));
+  const byPath = await c5.call("bb_add_document", { blackboard_id: bb18, path: "matter/lease.docx" });
+  check("the server reads a Word file by path and returns its text", byPath.text?.trim() === parties("").join("\n") && byPath.name === "matter/lease.docx", byPath);
+  check("a path outside the project is refused", /outside the project/.test(JSON.stringify(await c5.call("bb_add_document", { blackboard_id: bb18, path: "../../etc/hosts" }))));
+  const lease18 = await c5.call("bb_add_entries", { blackboard_id: bb18, entries: [
+    { label: "Parties", content: "Sandford Estates (Landlord) lets to Tidewater Books (Tenant) by a lease dated 4 March 2025.", source: { document: byPath.doc_id, evidence: parties("")[0] }, confidence: 0.95 },
+  ] });
+  const p18 = lease18.created_entries[0].id;
+  writeFileSync(join(project, "matter/lease.docx"), wordFile(parties(", as amended and restated on 18 December 2026")));
+  st = await c5.call("bb_get_state", { blackboard_id: bb18 });
+  check("a recital that only gained an amendment note still holds", byId(st, p18)?.status === "active", byId(st, p18));
+  writeFileSync(join(project, "matter/lease.docx"), wordFile([parties(", as amended and restated on 18 December 2026")[0].replace("Tidewater Books", "Harrow Books"), parties("")[1]]));
+  st = await c5.call("bb_get_state", { blackboard_id: bb18 });
+  check("a changed party is still caught", byId(st, p18)?.status === "stale", byId(st, p18));
+
   c5.close();
 
   rmSync(project, { recursive: true, force: true });
