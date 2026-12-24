@@ -232,5 +232,13 @@ check(
   JSON.stringify(lienReport.findings.filter(f => f.category === "entity_variance")),
 );
 
+// Summary counts stay uncapped even when findings[] is capped
+const cappedLien = auditBlackboard(lienBb, { maxPerCategory: 2 });
+check(
+  "summary counts stay exact when maxPerCategory caps findings[]",
+  cappedLien.summary.by_category.provenance_gap === lienReport.summary.by_category.provenance_gap &&
+    cappedLien.findings.filter(f => f.category === "provenance_gap").length === 2,
+);
+
 console.log(`\n=== Results: ${pass} passed, ${fail} failed ===`);
 process.exit(fail > 0 ? 1 : 0);

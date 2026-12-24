@@ -612,23 +612,26 @@ export function auditBlackboard(bb: Blackboard, options: AuditOptions = {}): Aud
 
   const activeForAudit = bb.entries.filter(e => e.status !== "superseded" && e.status !== "retracted");
 
+  // Collect uncapped findings so summary counts (and topbar chip vs timeline delta bar)
+  // are always exact; apply maxPerCategory only to the returned findings[] payload.
   const { findings: entityFindings, clustersChecked } = detectEntityVariances(
     activeForAudit,
     threshold,
-    maxPerCategory,
+    0,
   );
   const { provFindings, refFindings } = detectProvenanceAndRefs(
     bb.entries,
-    maxPerCategory,
+    0,
     entityFindings.length,
   );
   const orphanFindings = detectOrphanedSignals(
     bb.entries,
     bb.signals,
-    maxPerCategory,
+    0,
     entityFindings.length + provFindings.length + refFindings.length,
   );
 
+  const bySev = (arr: AuditFinding[]) => [...arr].sort((a, b) => SEVERITY_RANK[a.severity] - SEVERITY_RANK[b.severity]);
   const allFindings = [
     ...entityFindings,
     ...provFindings,
@@ -636,12 +639,22 @@ export function auditBlackboard(bb: Blackboard, options: AuditOptions = {}): Aud
     ...orphanFindings,
   ].sort((a, b) => SEVERITY_RANK[a.severity] - SEVERITY_RANK[b.severity]);
 
-  // Re-index IDs cleanly after severity sort for deterministic output
-  allFindings.forEach((f, idx) => { f.id = `aud_${idx + 1}`; });
-
   const errors = allFindings.filter(f => f.severity === "error").length;
   const warnings = allFindings.filter(f => f.severity === "warning").length;
   const info = allFindings.filter(f => f.severity === "info").length;
+
+  const returnedFindings = (maxPerCategory > 0
+    ? [
+        ...bySev(entityFindings).slice(0, maxPerCategory),
+        ...bySev(provFindings).slice(0, maxPerCategory),
+        ...bySev(refFindings).slice(0, maxPerCategory),
+        ...bySev(orphanFindings).slice(0, maxPerCategory),
+      ]
+    : [...allFindings]
+  ).sort((a, b) => SEVERITY_RANK[a.severity] - SEVERITY_RANK[b.severity]);
+
+  // Re-index IDs cleanly after severity sort for deterministic output
+  returnedFindings.forEach((f, idx) => { f.id = `aud_${idx + 1}`; });
 
   const passGate = strict ? errors === 0 && warnings === 0 : errors === 0;
   const runtimeMs = Number((performance.now() - t0).toFixed(2));
@@ -666,7 +679,7 @@ export function auditBlackboard(bb: Blackboard, options: AuditOptions = {}): Aud
       },
       entity_clusters_checked: clustersChecked,
     },
-    findings: allFindings,
+    findings: returnedFindings,
   };
 }
 
