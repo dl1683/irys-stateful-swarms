@@ -61,7 +61,10 @@ async function main() {
   ]);
 
   const toolsList = findById(phase1, 2);
-  check("tools/list returns 14 tools", toolsList?.result?.tools?.length === 14);
+  check("tools/list returns 17 tools", toolsList?.result?.tools?.length === 17);
+  check("has bb_audit", (toolsList?.result?.tools || []).some(t => t.name === "bb_audit"));
+  check("has bb_export_timeline", (toolsList?.result?.tools || []).some(t => t.name === "bb_export_timeline"));
+  check("has bb_export_briefing", (toolsList?.result?.tools || []).some(t => t.name === "bb_export_briefing"));
 
   const toolNames = (toolsList?.result?.tools || []).map(t => t.name);
   check("has bb_create", toolNames.includes("bb_create"));
@@ -227,7 +230,23 @@ async function main() {
     { jsonrpc: "2.0", method: "notifications/initialized" },
     { jsonrpc: "2.0", id: 41, method: "tools/call", params: { name: "bb_export", arguments: { blackboard_id: bbId } } },
     { jsonrpc: "2.0", id: 42, method: "tools/call", params: { name: "bb_diagram", arguments: { blackboard_id: bbId } } },
+    { jsonrpc: "2.0", id: 43, method: "tools/call", params: { name: "bb_audit", arguments: { blackboard_id: bbId } } },
+    { jsonrpc: "2.0", id: 44, method: "tools/call", params: { name: "bb_export_briefing", arguments: { blackboard_id: bbId, format: "both", max_words: 400 } } },
   ]);
+
+  const auditResult = parseToolResult(findById(phase5b, 43));
+  check("bb_audit returns pass_gate boolean", typeof auditResult?.pass_gate === "boolean");
+  check("bb_audit returns summary", typeof auditResult?.summary?.total_findings === "number");
+  check("bb_audit returns runtime_ms < 100", typeof auditResult?.runtime_ms === "number" && auditResult.runtime_ms < 100);
+
+  const briefResult = parseToolResult(findById(phase5b, 44));
+  check("bb_export_briefing creates md & docx", !!briefResult?.md_path && !!briefResult?.docx_path);
+  check("bb_export_briefing respects max_words", typeof briefResult?.briefing_word_count === "number" && briefResult.briefing_word_count <= 400);
+  if (briefResult?.docx_path) {
+    const { readFileSync: rfs, existsSync: exs } = await import("fs");
+    const okDocx = exs(briefResult.docx_path) && rfs(briefResult.docx_path).subarray(0, 4).equals(Buffer.from([0x50, 0x4b, 0x03, 0x04]));
+    check("Exported .docx has valid ZIP magic bytes", okDocx);
+  }
 
   const exportResult = parseToolResult(findById(phase5b, 41));
   check("bb_export returns path", !!exportResult?.path);

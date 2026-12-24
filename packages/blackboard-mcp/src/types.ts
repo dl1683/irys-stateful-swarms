@@ -6,7 +6,7 @@ export interface EntrySource {
 
 export interface Entry {
   id: string;
-  type: "observation" | "analysis" | "calculation" | "strategy" | "gap";
+  type: "observation" | "analysis" | "calculation" | "strategy" | "gap" | "contradiction";
   label: string;
   content: string;
   source: EntrySource | null;

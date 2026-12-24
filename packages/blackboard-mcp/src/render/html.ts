@@ -1,4 +1,6 @@
 import type { Blackboard } from "../types.js";
+import { auditBlackboard } from "../audit.js";
+import type { TimelineIterationFrame } from "../timeline.js";
 
 function esc(s: string): string {
   return String(s ?? "").replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;").replace(/'/g, "&#39;");
@@ -9,7 +11,15 @@ export interface HtmlExportCounts {
   edges: number;
 }
 
-export function renderBlackboardExportHtml(bb: Blackboard): { html: string; counts: HtmlExportCounts } {
+export interface HtmlExportOptions {
+  /** Optional compact per-iteration frames for multi-snapshot time-travel playback. */
+  timeline?: TimelineIterationFrame[];
+}
+
+export function renderBlackboardExportHtml(
+  bb: Blackboard,
+  options: HtmlExportOptions = {},
+): { html: string; counts: HtmlExportCounts } {
   const viewModel = {
     id: bb.id, task: bb.task, iteration: bb.iteration,
     entries: bb.entries,
@@ -18,6 +28,10 @@ export function renderBlackboardExportHtml(bb: Blackboard): { html: string; coun
     created_at: bb.created_at, updated_at: bb.updated_at,
   };
   const stateJson = JSON.stringify(viewModel).replace(/</g, "\\u003c").replace(/>/g, "\\u003e");
+  const auditReport = auditBlackboard(bb, { maxPerCategory: 100 });
+  const auditJson = JSON.stringify(auditReport).replace(/</g, "\\u003c").replace(/>/g, "\\u003e");
+  const timelineFrames = options.timeline ?? [];
+  const timelineJson = JSON.stringify(timelineFrames).replace(/</g, "\\u003c").replace(/>/g, "\\u003e");
 
   const entries = bb.entries;
   const signals = bb.signals;
@@ -291,10 +305,35 @@ button:hover,button.on{border-color:var(--accent);background:rgba(72,215,255,.12
   a{color:#0066cc!important}
   .footer-note{margin-top:24px}
 }
+/* Audit Overlay */
+.audit-chip{cursor:pointer;font-family:var(--mono);font-size:10px;padding:2px 8px;border-radius:999px;border:1px solid var(--line);background:rgba(255,255,255,.04);transition:.12s}
+.audit-chip.pass{color:var(--good);border-color:rgba(105,240,174,.45);background:rgba(105,240,174,.1)}
+.audit-chip.fail{color:var(--bad);border-color:rgba(255,92,122,.5);background:rgba(255,92,122,.12)}
+.audit-card{padding:8px 9px;margin-bottom:6px;border:1px solid var(--line);border-left:3px solid var(--muted);border-radius:var(--radius);background:rgba(255,255,255,.03);cursor:pointer;transition:.12s}
+.audit-card:hover,.audit-card.active{border-color:var(--accent);background:rgba(72,215,255,.08)}
+.audit-card.sev-error{border-left-color:var(--bad)}
+.audit-card.sev-warning{border-left-color:var(--warn)}
+.audit-card.sev-info{border-left-color:var(--accent)}
+.audit-card-head{display:flex;align-items:center;gap:5px;flex-wrap:wrap;margin-bottom:4px;font-size:10px}
+.audit-card-title{font-size:11.5px;font-weight:600;color:var(--text);line-height:1.35;margin-bottom:3px}
+.audit-card-detail{font-size:10.5px;color:var(--muted);line-height:1.38}
+.audit-card-action{margin-top:5px;padding:4px 7px;border-radius:5px;background:rgba(72,215,255,.06);font-size:10px;color:var(--soft);line-height:1.35}
+.sev-pill{padding:1px 6px;border-radius:999px;font:600 9px var(--mono);text-transform:uppercase}
+.sev-pill.error{color:var(--bad);background:rgba(255,92,122,.14);border:1px solid rgba(255,92,122,.4)}
+.sev-pill.warning{color:var(--warn);background:rgba(255,200,87,.14);border:1px solid rgba(255,200,87,.4)}
+.sev-pill.info{color:var(--accent);background:rgba(72,215,255,.12);border:1px solid rgba(72,215,255,.35)}
+.tl-controls{display:flex;align-items:center;gap:6px}
+.tl-meta{display:flex;flex-direction:column;align-items:flex-end;gap:1px;min-width:0}
+.tl-delta{font:10px var(--mono);color:var(--accent);white-space:nowrap}
+.export-btn-grp{display:flex;border:1px solid var(--line);border-radius:var(--radius);overflow:hidden}
+.export-btn-grp button{border:none;border-radius:0;padding:6px 8px;font-size:11px;border-right:1px solid var(--line)}
+.export-btn-grp button:last-child{border-right:none}
 </style>
 </head>
 <body>
 <script id="bb-state" type="application/json">${stateJson}</script>
+<script id="bb-audit" type="application/json">${auditJson}</script>
+<script id="bb-timeline" type="application/json">${timelineJson}</script>
 
 <!-- Guide overlay — hidden by default for poster-view first screenshot -->
 <div id="guide" class="guide-overlay">
@@ -332,6 +371,7 @@ button:hover,button.on{border-color:var(--accent);background:rgba(72,215,255,.12
         <span class="chip">${signals.length} signals</span>
         <span class="chip">Iteration ${bb.iteration}</span>
         <span class="chip">${bb.documents.length} sources</span>
+        <button id="auditGateChip" class="audit-chip ${auditReport.pass_gate ? "pass" : "fail"}" title="Deterministic bb_audit gate (${auditReport.runtime_ms}ms, $0 LLM cost)">${auditReport.pass_gate ? "AUDIT PASS" : "AUDIT FAIL"} &middot; ${auditReport.summary.errors} err / ${auditReport.summary.warnings} warn</button>
       </div>
     </div>
     <div class="actions">
@@ -343,6 +383,10 @@ button:hover,button.on{border-color:var(--accent);background:rgba(72,215,255,.12
       <button id="resetBtn" title="Reset all views (R)">Reset</button>
       <button id="fitBtn" title="Fit all nodes (F)">Fit</button>
       <button id="shotBtn" title="Download PNG">PNG</button>
+      <div class="export-btn-grp" title="Export concise audit briefing for Markdown or Microsoft Word">
+        <button id="briefMdBtn" title="Download Concise Audit Briefing (.md)">MD</button>
+        <button id="briefDocBtn" title="Download Concise Audit Briefing (.doc for Word / Irys for Word)">Word</button>
+      </div>
       <button class="help-btn" id="helpBtn" title="Show guide (?)">?</button>
     </div>
   </header>
@@ -392,6 +436,22 @@ button:hover,button.on{border-color:var(--accent);background:rgba(72,215,255,.12
         </p>
         <p class="footer-note" style="margin-top:4px"><code style="font-size:10px;padding:2px 6px;background:rgba(255,255,255,.06);border-radius:4px;color:var(--accent)">npx @irys/blackboard-mcp</code></p>
       </section>
+      <div id="tabAudit" class="tab-content">
+        <section class="panel">
+          <div style="display:flex;align-items:center;justify-content:space-between;gap:6px;margin-bottom:4px">
+            <h2 style="margin:0">Deterministic Audit Gate (bb_audit)</h2>
+            <span class="chip" style="font-size:9px;font-family:var(--mono)">${auditReport.runtime_ms}ms &middot; $0</span>
+          </div>
+          <p class="panel-desc">Entity variances, provenance gaps, broken support chains, and orphaned signals. Click any finding to highlight nodes.</p>
+          <div id="auditSummaryBar" class="mg" style="margin-bottom:8px"></div>
+          <div id="auditFilters" class="filter-row" style="margin-bottom:8px"></div>
+          <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:6px">
+            <span id="auditCountLbl" style="font-size:10px;color:var(--muted);font-family:var(--mono)"></span>
+            <button id="auditClearHlBtn" style="font-size:10px;padding:2px 7px;display:none">Clear highlight</button>
+          </div>
+          <div id="auditList"></div>
+        </section>
+      </div>
     </aside>
 
     <main class="stage">
@@ -432,6 +492,7 @@ button:hover,button.on{border-color:var(--accent);background:rgba(72,215,255,.12
         <button class="tab-btn" data-tab="detail">Detail</button>
         <button class="tab-btn" data-tab="insights">Insights</button>
         <button class="tab-btn" data-tab="sources">Sources</button>
+        <button class="tab-btn" data-tab="audit">Audit${auditReport.summary.errors > 0 ? ` (${auditReport.summary.errors})` : ""}</button>
       </div>
 
       <div id="tabBriefing" class="tab-content active">
@@ -501,13 +562,35 @@ button:hover,button.on{border-color:var(--accent);background:rgba(72,215,255,.12
           <div id="progression"></div>
         </section>
       </div>
+      <div id="tabAudit" class="tab-content">
+        <section class="panel">
+          <div style="display:flex;align-items:center;justify-content:space-between;gap:6px;margin-bottom:4px">
+            <h2 style="margin:0">Deterministic Audit Gate (bb_audit)</h2>
+            <span class="chip" style="font-size:9px;font-family:var(--mono)">${auditReport.runtime_ms}ms &middot; $0</span>
+          </div>
+          <p class="panel-desc">Entity variances, provenance gaps, broken support chains, and orphaned signals. Click any finding to highlight nodes.</p>
+          <div id="auditSummaryBar" class="mg" style="margin-bottom:8px"></div>
+          <div id="auditFilters" class="filter-row" style="margin-bottom:8px"></div>
+          <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:6px">
+            <span id="auditCountLbl" style="font-size:10px;color:var(--muted);font-family:var(--mono)"></span>
+            <button id="auditClearHlBtn" style="font-size:10px;padding:2px 7px;display:none">Clear highlight</button>
+          </div>
+          <div id="auditList"></div>
+        </section>
+      </div>
     </aside>
   </div>
 
   <footer class="timeline">
-    <button id="playBtn" title="Replay analysis progression (Space)">Play</button>
+    <div class="tl-controls">
+      <button id="playBtn" title="Replay analysis progression (Space)">Play</button>
+      <button id="playSpeedBtn" title="Toggle playback speed" style="font-family:var(--mono);font-size:10px;padding:4px 7px">1x</button>
+    </div>
     <input id="iterSlider" type="range" min="0" max="${bb.iteration}" value="${bb.iteration}" title="Drag to replay analysis at any iteration">
-    <div id="iterLbl" class="stamp">iteration ${bb.iteration}</div>
+    <div class="tl-meta">
+      <div id="iterLbl" class="stamp">iteration ${bb.iteration}</div>
+      <div id="iterDeltaBar" class="tl-delta"></div>
+    </div>
   </footer>
 </div>
 
@@ -521,6 +604,15 @@ var typeLabels={observation:"Observation",analysis:"Analysis",calculation:"Calcu
 var types=["observation","analysis","calculation","strategy","gap"];
 var statuses=["active","disputed","superseded","retracted"];
 var statusLabels={active:"Active",disputed:"Disputed",superseded:"Superseded",retracted:"Retracted"};
+var auditData=JSON.parse(document.getElementById("bb-audit").textContent);
+var timelineData=JSON.parse(document.getElementById("bb-timeline").textContent||"[]");
+var timelineByIter=new Map();
+timelineData.forEach(function(fr){timelineByIter.set(fr.iteration,fr)});
+var playSpeed=1;
+var scrubRaf=null;
+var auditFilter="all";
+var auditHighlightIds=new Set();
+var activeAuditId=null;
 var $=function(id){return document.querySelector(id)};
 var esc=function(s){return String(s==null?"":s).replace(/[&<>"']/g,function(c){return({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"})[c]})};
 var _expId=0;
@@ -2093,10 +2185,12 @@ function drawNode(n,rel){
       isCollapseAffected=isDirectSource||isBroken||isWeakened;
     }
   }
+  var isAuditHit=auditHighlightIds.size>0&&auditHighlightIds.has(n.id);
 
   var alphaBase=act?1:.18;
   if(skepticMode&&!isSkepticTarget&&sel!==n&&hov!==n)alphaBase=0.08;
   if(collapseHighlight&&!isCollapseAffected&&sel!==n&&hov!==n)alphaBase=0.08;
+  if(auditHighlightIds.size>0)alphaBase=isAuditHit?1:(sel===n||hov===n?1:0.1);
 
   ctx.save();ctx.globalAlpha=alphaBase*easeOut;
   ctx.beginPath();ctx.arc(p.x,p.y,Math.max(2,r),0,Math.PI*2);
@@ -2104,7 +2198,10 @@ function drawNode(n,rel){
   ctx.shadowBlur=0;
 
   // Ring styles for different states
-  if(collapseHighlight&&isCollapseAffected){
+  if(isAuditHit){
+    var audPulse=0.55+0.45*Math.sin(frame*0.1);
+    ctx.strokeStyle="rgba(255,92,122,"+audPulse+")";ctx.lineWidth=4;ctx.stroke();
+  } else if(collapseHighlight&&isCollapseAffected){
     var imp2=docImpact.get(collapseHighlight);
     var isBroken2=imp2&&imp2.broken.some(function(c){return c.id===n.id});
     ctx.strokeStyle=isBroken2?"#ff5c7a":"#ffc857";ctx.lineWidth=3;
@@ -2125,8 +2222,8 @@ function drawNode(n,rel){
     var labelBudget=totalNodes<=20?1:Math.min(1,Math.max(.1,(cam.z-.5)*0.6));
     showLabel=rank<totalNodes*labelBudget;
   }
-  // In skeptic/collapse modes, always show labels on highlighted nodes
-  if((skepticMode&&isSkepticTarget)||(collapseHighlight&&isCollapseAffected))showLabel=true;
+  // In skeptic/collapse/audit modes, always show labels on highlighted nodes
+  if((skepticMode&&isSkepticTarget)||(collapseHighlight&&isCollapseAffected)||isAuditHit)showLabel=true;
   if(showLabel){
     var fontSize=Math.max(9,11*cam.z);
     var label=shortLabel(n.e);
@@ -2203,6 +2300,7 @@ document.onkeydown=function(e){
   else if(e.key==="2"){switchTab("detail")}
   else if(e.key==="3"){switchTab("insights")}
   else if(e.key==="4"){switchTab("sources")}
+  else if(e.key==="5"){switchTab("audit")}
   else if(e.key===" "){e.preventDefault();$("#playBtn").click()}
   else if(e.key==="Tab"){
     e.preventDefault();
@@ -2216,15 +2314,22 @@ document.onkeydown=function(e){
 // Controls
 $("#search").oninput=function(e){fil.q=e.target.value.trim().toLowerCase();applyFilters()};
 $("#conf").oninput=function(e){fil.min=+e.target.value/100;$("#confLbl").textContent=e.target.value+"%";applyFilters()};
-$("#iterSlider").oninput=function(e){fil.iter=+e.target.value;$("#iterLbl").textContent="iteration "+fil.iter;applyFilters()};
+$("#iterSlider").oninput=function(e){
+  var v=+e.target.value;
+  fil.iter=v;
+  updateTimelineDelta(v);
+  if(scrubRaf)cancelAnimationFrame(scrubRaf);
+  scrubRaf=requestAnimationFrame(function(){applyFilters();scrubRaf=null});
+};
 $("#fitBtn").onclick=fit;
 $("#resetBtn").onclick=function(){
   skepticMode=false;$("#skepticBtn").classList.remove("active");
   collapseHighlight=null;
+  clearAuditHighlight();
   sel=null;
   fil.q="";$("#search").value="";
   fil.min=0;$("#conf").value=0;$("#confLbl").textContent="0%";
-  fil.iter=bb.iteration;var sl=$("#iterSlider");sl.value=sl.max;$("#iterLbl").textContent="iteration "+sl.max;
+  fil.iter=bb.iteration;var sl=$("#iterSlider");sl.value=sl.max;updateTimelineDelta(+sl.max);
   types.forEach(function(t){fil.types.add(t)});statuses.forEach(function(s){fil.statuses.add(s)});syncFilterButtons();
   applyFilters();fit();switchTab("briefing");updateHash();
   if(playing){clearInterval(timer);playing=false;$("#playBtn").textContent="Play"}
@@ -2232,21 +2337,24 @@ $("#resetBtn").onclick=function(){
 $("#skepticBtn").onclick=function(){
   skepticMode=!skepticMode;
   this.classList.toggle("active",skepticMode);
-  if(skepticMode)collapseHighlight=null;
+  if(skepticMode){collapseHighlight=null;clearAuditHighlight()}
   simSettled=false;dirty=true;collapseTestPanel();
 };
 $("#shotBtn").onclick=function(){var a=document.createElement("a");a.download="blackboard-"+bb.id+".png";a.href=canvas.toDataURL("image/png");a.click()};
+var playSpeedBtn=$("#playSpeedBtn");
+if(playSpeedBtn)playSpeedBtn.onclick=function(){playSpeed=playSpeed===1?2:1;playSpeedBtn.textContent=playSpeed+"x"};
 $("#playBtn").onclick=function(){
   playing=!playing;$("#playBtn").textContent=playing?"Pause":"Play";
   if(playing){
-    fil.iter=0;$("#iterSlider").value=0;$("#iterLbl").textContent="iteration 0";applyFilters();
+    fil.iter=0;$("#iterSlider").value=0;updateTimelineDelta(0);applyFilters();
     var narr=iterNarration[0];if(narr)showNarration("Iteration 0: "+narr.text);
+    var stepMs=playSpeed===2?900:1800;
     timer=setInterval(function(){
       var s=$("#iterSlider"),n=+s.value+1;
       if(n>+s.max){clearInterval(timer);playing=false;$("#playBtn").textContent="Play";return}
-      s.value=n;fil.iter=n;$("#iterLbl").textContent="iteration "+n;applyFilters();
+      s.value=n;fil.iter=n;updateTimelineDelta(n);applyFilters();
       var narr2=iterNarration[n];if(narr2)showNarration("Iteration "+n+": "+narr2.text);
-    },1800);
+    },stepMs);
   }else clearInterval(timer);
 };
 
@@ -2332,6 +2440,191 @@ function closeDrawer(){dp.classList.remove("open");mobBack.classList.remove("sho
 mobBtn.onclick=openDrawer;
 mobBack.onclick=closeDrawer;
 closeBtn.onclick=closeDrawer;
+
+// ── Audit Overlay Panel ──────────────────────────────────────────────
+function clearAuditHighlight(){
+  auditHighlightIds=new Set();activeAuditId=null;
+  var cb=$("#auditClearHlBtn");if(cb)cb.style.display="none";
+  document.querySelectorAll(".audit-card.active").forEach(function(el){el.classList.remove("active")});
+  dirty=true;
+}
+
+function renderAuditPanel(){
+  var sumEl=$("#auditSummaryBar"),filEl=$("#auditFilters"),listEl=$("#auditList"),cntEl=$("#auditCountLbl");
+  if(!sumEl||!filEl||!listEl||!auditData)return;
+  var s=auditData.summary||{errors:0,warnings:0,info:0,total_findings:0,by_category:{}};
+  var bc=s.by_category||{};
+  sumEl.innerHTML=
+    '<div class="mc" style="border-color:'+(s.errors?"rgba(255,92,122,.45)":"rgba(105,240,174,.4)")+'"><b style="color:'+(s.errors?"var(--bad)":"var(--good)")+'">'+(s.errors||0)+'</b><span>Errors</span></div>'+
+    '<div class="mc" style="border-color:'+(s.warnings?"rgba(255,200,87,.45)":"var(--line)")+'"><b style="color:'+(s.warnings?"var(--warn)":"var(--soft)")+'">'+(s.warnings||0)+'</b><span>Warnings</span></div>'+
+    '<div class="mc"><b>'+(bc.entity_variance||0)+'</b><span>Entity Vars</span></div>'+
+    '<div class="mc"><b>'+(bc.orphaned_signal||0)+'</b><span>Orphan Sigs</span></div>';
+
+  var opts=[
+    {k:"all",lbl:"All ("+(s.total_findings||0)+")"},
+    {k:"error",lbl:"Errors ("+(s.errors||0)+")"},
+    {k:"warning",lbl:"Warnings ("+(s.warnings||0)+")"},
+    {k:"entity_variance",lbl:"Entity ("+(bc.entity_variance||0)+")"},
+    {k:"provenance_gap",lbl:"Provenance ("+(bc.provenance_gap||0)+")"},
+    {k:"broken_reference",lbl:"Refs ("+(bc.broken_reference||0)+")"},
+    {k:"orphaned_signal",lbl:"Orphans ("+(bc.orphaned_signal||0)+")"},
+  ];
+  filEl.innerHTML=opts.map(function(o){
+    return '<button data-af="'+o.k+'" class="'+(auditFilter===o.k?"on":"")+'" style="font-size:10px;padding:3px 7px">'+esc(o.lbl)+'</button>';
+  }).join("");
+  filEl.querySelectorAll("[data-af]").forEach(function(b){
+    b.onclick=function(){auditFilter=b.dataset.af;renderAuditPanel()};
+  });
+
+  var findings=(auditData.findings||[]).filter(function(f){
+    if(auditFilter==="all")return true;
+    return f.severity===auditFilter||f.category===auditFilter;
+  });
+  if(cntEl)cntEl.textContent=findings.length+" shown · click to focus graph";
+  if(!findings.length){
+    listEl.innerHTML='<p style="color:var(--good);font-size:11px;padding:8px 0">No findings in this filter.</p>';
+    return;
+  }
+  var cap=Math.min(findings.length,80);
+  listEl.innerHTML=findings.slice(0,cap).map(function(f){
+    var ids=(f.entry_ids||[]).slice(0,5).map(function(id){return '<span class="chip" style="font-size:9px;font-family:var(--mono)">'+esc(id)+'</span>'}).join("");
+    return '<div class="audit-card sev-'+esc(f.severity)+(activeAuditId===f.id?" active":"")+'" data-aid="'+esc(f.id)+'">'
+      +'<div class="audit-card-head"><span class="sev-pill '+esc(f.severity)+'">'+esc(f.severity)+'</span>'
+      +'<span class="chip" style="font-size:9px;font-family:var(--mono)">'+esc(f.category)+'</span>'
+      +(f.similarity!==undefined?'<span style="font-family:var(--mono);font-size:9px;color:var(--muted)">sim '+Math.round(f.similarity*100)+'%</span>':"")
+      +'</div>'
+      +'<div class="audit-card-title">'+esc(f.title)+'</div>'
+      +'<div class="audit-card-detail">'+esc(f.detail)+'</div>'
+      +(ids?'<div style="display:flex;gap:3px;flex-wrap:wrap;margin-top:5px">'+ids+'</div>':"")
+      +'<div class="audit-card-action">'+esc(f.suggested_action)+'</div>'
+      +(activeAuditId===f.id?renderAuditProvenance(f):"")
+      +'</div>';
+  }).join("")+(findings.length>cap?'<p style="font-size:10px;color:var(--muted);padding:4px 0">Showing first '+cap+' of '+findings.length+' findings.</p>':"");
+
+  listEl.querySelectorAll("[data-aid]").forEach(function(card){
+    card.onclick=function(ev){
+      if(ev.target&&ev.target.closest("[data-jump]"))return;
+      var f=(auditData.findings||[]).find(function(x){return x.id===card.dataset.aid});
+      if(!f)return;
+      activeAuditId=f.id;
+      auditHighlightIds=new Set(f.entry_ids||[]);
+      var cb=$("#auditClearHlBtn");if(cb)cb.style.display="inline-block";
+      renderAuditPanel();
+      if(f.entry_ids&&f.entry_ids.length>0){
+        var target=byId.get(f.entry_ids[0]);
+        if(target){cam.x=-target.x;cam.y=-target.y;cam.z=Math.max(cam.z,1.1);$("#zLbl").textContent=Math.round(cam.z*100)+"%"}
+      }
+      dirty=true;
+    };
+  });
+}
+
+function renderAuditProvenance(f){
+  var eids=(f.entry_ids||[]).slice(0,4);
+  if(!eids.length)return"";
+  var rows=eids.map(function(id){
+    var node=byId.get(id);
+    if(!node||!node.e)return"";
+    var e=node.e;
+    var doc=e.source&&e.source.document?e.source.document:"(no source doc)";
+    var sec=e.source&&e.source.section?" · "+e.source.section:"";
+    var ev=e.source&&e.source.evidence?e.source.evidence:e.content.slice(0,160);
+    return '<div style="margin-top:5px;padding:6px 7px;border-left:2px solid var(--accent);background:rgba(0,0,0,.3);border-radius:0 5px 5px 0">'
+      +'<div style="display:flex;justify-content:space-between;align-items:center;gap:6px;margin-bottom:2px">'
+      +'<span style="font:600 9.5px var(--mono);color:var(--accent)">'+esc(e.id)+' · '+esc(doc)+esc(sec)+'</span>'
+      +'<button data-jump="'+esc(e.id)+'" style="font-size:9px;padding:1px 6px">Detail</button>'
+      +'</div>'
+      +'<div style="font-size:10px;color:var(--soft);line-height:1.35">'+esc(String(ev).slice(0,220))+'</div>'
+      +'</div>';
+  }).join("");
+  return rows?'<div style="margin-top:6px;padding-top:5px;border-top:1px solid var(--line)"><div style="font:600 9px var(--mono);text-transform:uppercase;color:var(--muted);letter-spacing:.06em">Source Provenance</div>'+rows+'</div>':"";
+}
+
+var auditGateChip=$("#auditGateChip");
+if(auditGateChip)auditGateChip.onclick=function(){$("#dp").classList.add("open");switchTab("audit")};
+var auditClearHlBtn=$("#auditClearHlBtn");
+if(auditClearHlBtn)auditClearHlBtn.onclick=clearAuditHighlight;
+// ── Day 6: Timeline Delta Stats + Concise Audit Briefing Export (.md / .doc) ──
+function updateTimelineDelta(iter){
+  var lbl=$("#iterLbl"),dEl=$("#iterDeltaBar");
+  var fr=timelineByIter.get(iter);
+  if(lbl)lbl.textContent="iteration "+iter+(fr?" ("+fr.label+")":"");
+  if(!dEl)return;
+  if(fr){
+    var ed=fr.entries_delta>=0?"+"+fr.entries_delta:""+fr.entries_delta;
+    var sd=fr.signals_resolved_delta>=0?"+"+fr.signals_resolved_delta:""+fr.signals_resolved_delta;
+    var gd=typeof fr.gaps_delta==="number"?(fr.gaps_delta>=0?"+"+fr.gaps_delta:""+fr.gaps_delta):"";
+    var aw=typeof fr.audit_warnings==="number"?" · "+fr.audit_warnings+" warn":"";
+    dEl.textContent=fr.entries_total.toLocaleString()+" entries ("+ed+") · "+fr.signals_addressed+" sigs ("+sd+") · "+fr.gaps_open+" gaps"+(gd?" ("+gd+")":"")+aw;
+  } else {
+    var cum=entries.filter(function(e){return(e.iteration||0)<=iter});
+    var g=cum.filter(function(e){return e.type==="gap"&&e.status==="active"}).length;
+    dEl.textContent=cum.length.toLocaleString()+" entries · "+g+" gaps";
+  }
+}
+
+function buildConciseBriefingMarkdown(){
+  var s=(auditData&&auditData.summary)||{errors:0,warnings:0,info:0,total_findings:0,by_category:{}};
+  var bc=s.by_category||{};
+  var lines=[
+    "# Audit Briefing: "+bb.task,
+    "",
+    "- **Blackboard ID:** \`"+bb.id+"\`",
+    "- **Iteration:** "+bb.iteration+" ("+entries.length+" entries, "+signals.length+" signals, "+docs.length+" documents)",
+    "- **Deterministic Audit Gate:** "+(auditData&&auditData.pass_gate?"PASS":"FAIL")+" ("+(s.errors||0)+" errors, "+(s.warnings||0)+" warnings, "+(s.info||0)+" info · "+(auditData?auditData.runtime_ms:0)+"ms · $0 LLM cost)",
+    "- **By Category:** entity_variance="+(bc.entity_variance||0)+", provenance_gap="+(bc.provenance_gap||0)+", broken_reference="+(bc.broken_reference||0)+", orphaned_signal="+(bc.orphaned_signal||0),
+    "",
+    "## Priority Findings (Errors & Entity Variances)",
+    "",
+  ];
+  var prio=(auditData&&auditData.findings||[]).filter(function(f){return f.severity==="error"||f.category==="entity_variance"}).slice(0,25);
+  if(!prio.length){
+    lines.push("_No error-level findings or entity variances detected._");
+  } else {
+    lines.push("| Severity | Category | Finding | Entry IDs | Suggested Action |");
+    lines.push("|---|---|---|---|---|");
+    prio.forEach(function(f){
+      lines.push("| "+f.severity.toUpperCase()+" | "+f.category+" | "+String(f.title).replace(/\\|/g,"/")+" | "+(f.entry_ids||[]).slice(0,4).join(", ")+" | "+String(f.suggested_action).replace(/\\|/g,"/")+" |");
+    });
+  }
+  var disputed=entries.filter(function(e){return e.status==="disputed"}).slice(0,15);
+  if(disputed.length){
+    lines.push("","## Disputed Entries ("+disputed.length+" shown)","");
+    disputed.forEach(function(e){lines.push("- **["+e.id+"]** "+e.content.slice(0,220))});
+  }
+  return lines.join("\\n")+"\\n";
+}
+
+function downloadBlob(content,mime,filename){
+  var blob=new Blob([content],{type:mime});
+  var url=URL.createObjectURL(blob);
+  var a=document.createElement("a");a.href=url;a.download=filename;a.click();
+  setTimeout(function(){URL.revokeObjectURL(url)},1000);
+}
+
+var briefMdBtn=$("#briefMdBtn");
+if(briefMdBtn)briefMdBtn.onclick=function(){
+  downloadBlob(buildConciseBriefingMarkdown(),"text/markdown;charset=utf-8","blackboard-"+bb.id+"-audit-briefing.md");
+};
+var briefDocBtn=$("#briefDocBtn");
+if(briefDocBtn)briefDocBtn.onclick=function(){
+  var s=(auditData&&auditData.summary)||{errors:0,warnings:0,info:0};
+  var prio=(auditData&&auditData.findings||[]).filter(function(f){return f.severity==="error"||f.category==="entity_variance"}).slice(0,25);
+  var rows=prio.map(function(f){
+    return "<tr><td><b>"+esc(f.severity.toUpperCase())+"</b></td><td>"+esc(f.category)+"</td><td>"+esc(f.title)+"</td><td>"+esc((f.entry_ids||[]).slice(0,4).join(", "))+"</td><td>"+esc(f.suggested_action)+"</td></tr>";
+  }).join("");
+  var docHtml='<html xmlns:o="urn:schemas-microsoft-com:office:office" xmlns:w="urn:schemas-microsoft-com:office:word"><head><meta charset="utf-8"><title>Audit Briefing</title>'
+    +'<style>body{font-family:Calibri,Arial,sans-serif;font-size:11pt;color:#111}table{border-collapse:collapse;width:100%;margin:10px 0}th,td{border:1px solid #bbb;padding:5px 7px;text-align:left;font-size:9.5pt}th{background:#eef2f7}</style></head><body>'
+    +'<h1>Audit Briefing: '+esc(bb.task)+'</h1>'
+    +'<p><b>Blackboard ID:</b> '+esc(bb.id)+' &nbsp;|&nbsp; <b>Iteration:</b> '+bb.iteration+' &nbsp;|&nbsp; <b>Entries:</b> '+entries.length+' &nbsp;|&nbsp; <b>Gate:</b> '+(auditData&&auditData.pass_gate?"PASS":"FAIL")+' ('+(s.errors||0)+' errors, '+(s.warnings||0)+' warnings)</p>'
+    +'<h2>Priority Findings (Errors &amp; Entity Variances)</h2>'
+    +(prio.length?'<table><tr><th>Severity</th><th>Category</th><th>Finding</th><th>Entries</th><th>Suggested Action</th></tr>'+rows+'</table>':'<p>No error-level findings or entity variances detected.</p>')
+    +'<p style="font-size:8.5pt;color:#666">Generated locally by @iqidis/blackboard-mcp — ready for review in Microsoft Word / Irys for Word.</p></body></html>';
+  downloadBlob(docHtml,"application/msword;charset=utf-8","blackboard-"+bb.id+"-audit-briefing.doc");
+};
+
+updateTimelineDelta(bb.iteration);
+renderAuditPanel();
 
 parseHash();
 })();
