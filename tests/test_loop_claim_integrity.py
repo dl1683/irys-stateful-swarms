@@ -521,3 +521,33 @@ def test_run_verify_allows_correct_calculation_to_proceed_to_llm_check():
     assert good_calc.verified is True
     assert good_calc.confidence == 0.95
     assert any(e.kind == "calc_verify_passed" for e in board.events)
+
+
+def test_run_verify_preserves_det_refuted_count_when_llm_response_invalid():
+    from src.loop.actions import _run_verify
+    from src.loop.state import Claim
+    from src.swarm.models import ModelResult
+
+    class MalformedCaller:
+        def complete(self, *_args, **_kwargs):
+            return ModelResult("not valid json", 10, 5, 15, "fake", 1)
+
+    board = _board_with_doc(DOC)
+    bad_calc = Claim(
+        id="c1", kind="calculation",
+        content="Fee check: $1,000,000 * 2% = $25,000",
+        confidence=0.9,
+    )
+    other_claim = Claim(
+        id="c2", kind="observation",
+        content="Gross revenue was $1,000,000.",
+        confidence=0.8,
+    )
+    board.add_claim(bad_calc)
+    board.add_claim(other_claim)
+
+    out = _run_verify({"claim_ids": ["c1", "c2"]}, board, MalformedCaller())
+    assert out == {"verified": 1}
+    assert bad_calc.verified is False
+    assert bad_calc.confidence <= 0.15
+    assert other_claim.verified is None

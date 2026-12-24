@@ -636,7 +636,7 @@ Return JSON:
 
     parsed = call_json(caller, board, prompt, kind="verify", max_tokens=8192)
     if not isinstance(parsed, dict):
-        return {}
+        return {"verified": det_refuted}
     verified = 0
     for v in parsed.get("verdicts", []):
         if not isinstance(v, dict):
