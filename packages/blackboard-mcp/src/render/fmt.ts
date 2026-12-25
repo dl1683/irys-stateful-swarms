@@ -1,4 +1,6 @@
 import type { Blackboard, Entry, Signal, Document, BbSummary } from "../types.js";
+import type { AuditReport } from "../audit.js";
+import type { ConciseBriefing } from "../briefing.js";
 
 // ── Theme Constants ───────────────────────────────────────────────────
 
@@ -769,5 +771,52 @@ function renderAsciiGraph(bb: Blackboard, entries: Entry[]): string {
     lines.push(`│ Graph truncated: ${maxNodes} of ${entries.length} nodes shown`);
   }
 
+  return lines.join("\n");
+}
+
+// ── Render: bb_audit ──────────────────────────────────────────────────
+
+export function renderAudit(report: AuditReport, maxShown = 15): string {
+  const gate = report.pass_gate ? "PASS" : "FAIL";
+  const lines: string[] = [
+    boxTop(`Audit Gate: ${gate} (${report.runtime_ms}ms)`, "bb_audit"),
+    `│ Entries audited: ${report.summary.audited_entries}/${report.summary.total_entries}   Clusters: ${report.summary.entity_clusters_checked}`,
+    `│ Findings: ${report.summary.errors} error(s), ${report.summary.warnings} warning(s), ${report.summary.info} info`,
+    `│   entity_variance=${report.summary.by_category.entity_variance}  provenance_gap=${report.summary.by_category.provenance_gap}  broken_ref=${report.summary.by_category.broken_reference}  orphan_sig=${report.summary.by_category.orphaned_signal}`,
+  ];
+
+  if (report.findings.length === 0) {
+    lines.push(boxMid("Result"));
+    lines.push("│ ✓ No discrepancies, provenance gaps, or orphaned signals found.");
+    lines.push(boxBot());
+    return lines.join("\n");
+  }
+
+  lines.push(boxMid(`Top Findings (showing ${Math.min(maxShown, report.findings.length)} of ${report.findings.length})`));
+  for (const f of report.findings.slice(0, maxShown)) {
+    const icon = f.severity === "error" ? "✕" : f.severity === "warning" ? "⚠" : "·";
+    lines.push(`│ ${icon} [${f.severity.toUpperCase()}] [${f.category}] ${truncate(f.title, BOX_W - 28)}`);
+    if (f.entry_ids.length) lines.push(`│     entries: ${f.entry_ids.slice(0, 8).join(", ")}${f.entry_ids.length > 8 ? "…" : ""}`);
+    lines.push(`│     action:  ${truncate(f.suggested_action, BOX_W - 15)}`);
+  }
+  if (report.findings.length > maxShown) {
+    lines.push(`│ … and ${report.findings.length - maxShown} more finding(s) (use BLACKBOARD_MCP_OUTPUT=json for full list)`);
+  }
+  lines.push(boxBot());
+  return lines.join("\n");
+}
+
+// ── Render: bb_export_briefing ────────────────────────────────────────
+
+export function renderBriefingConfirmation(briefing: ConciseBriefing, paths: string[]): string {
+  const lines: string[] = [
+    boxTop(`Concise Briefing Exported (${briefing.runtime_ms}ms)`, "bb_export_briefing"),
+    `│ Words: ${briefing.briefing_word_count} (compressed from ${briefing.source_word_count} source words — ${briefing.compression_ratio}x, ${briefing.reduction_pct}% shorter)`,
+    `│ Audit Gate: ${briefing.pass_gate ? "PASS" : "FAIL"} (${briefing.audit_summary.errors} error(s), ${briefing.audit_summary.by_category.entity_variance} entity var(s))`,
+    `│ Sections: ${briefing.key_findings.length} key findings · ${briefing.audit_flags.length} audit flags · ${briefing.disputed_items.length} disputed · ${briefing.open_risks.length} open signals`,
+    boxMid("Files Written"),
+    ...paths.map(p => `│   ${p}`),
+    boxBot(),
+  ];
   return lines.join("\n");
 }

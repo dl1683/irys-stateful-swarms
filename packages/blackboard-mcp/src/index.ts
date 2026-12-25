@@ -5,19 +5,28 @@ import { StdioServerTransport } from "@modelcontextprotocol/sdk/server/stdio.js"
 import { z } from "zod";
 import { randomUUID } from "crypto";
 import { mkdirSync, writeFileSync } from "fs";
-import { join } from "path";
+import { dirname, extname, join, resolve } from "path";
+import { fileURLToPath } from "url";
 
 import type { Blackboard, Document, Signal } from "./types.js";
-import { blackboards, saveState, loadState, listAllBlackboards, stateDir, genSignalId } from "./store.js";
+import { blackboards, saveState, loadState, listAllBlackboards, stateDir, genSignalId, STORE_ROOT } from "./store.js";
 import { bbSummary, addEntriesToBb, entryDict, signalDict, docDict } from "./logic.js";
 import {
   renderCreate, renderList, renderAddDocument, renderAddEntries,
   renderAddSignal, renderGetState, renderMarkRead, renderSearch,
   renderConvergence, renderSynthesis, renderIterate, renderSnapshot,
-  renderExportConfirmation, renderDiagramConfirmation, convergenceScore,
+  renderExportConfirmation, renderDiagramConfirmation, renderAudit, renderBriefingConfirmation, convergenceScore,
 } from "./render/fmt.js";
+import { auditBlackboard, writeAuditFindingsToBb } from "./audit.js";
+import { buildConciseBriefing, buildDocxBuffer } from "./briefing.js";
 import { renderMermaidDiagram } from "./render/mermaid.js";
 import { renderBlackboardExportHtml } from "./render/html.js";
+import { loadTimelineDirectory } from "./timeline.js";
+import { resolveContainedPath, resolveAllowedInputDir } from "./pathSafety.js";
+
+const PROJECT_DIR = process.env.CLAUDE_PROJECT_DIR || process.cwd();
+const REPO_EXAMPLES_DIR = resolve(dirname(fileURLToPath(import.meta.url)), "..", "..", "..", "examples");
+const ALLOWED_INPUT_ROOTS = [PROJECT_DIR, STORE_ROOT, REPO_EXAMPLES_DIR];
 
 // ── Output Mode ───────────────────────────────────────────────────────
 
@@ -612,20 +621,63 @@ server.tool(
   }
 );
 
+// ── Tool: bb_audit ────────────────────────────────────────────────────
+
+server.tool(
+  "bb_audit",
+  "Run a deterministic, zero-LLM-cost pre-convergence verification gate on the blackboard. Detects entity name variances across documents, missing provenance/citations, dangling or low-confidence support chains, and orphaned high-priority signals.",
+  {
+    blackboard_id: z.string().describe("The blackboard ID."),
+    strict: z.boolean().optional().describe("If true, warnings also fail pass_gate (default: false — only errors fail)."),
+    write_back: z.boolean().optional().describe("If true, persist error/warning findings as gap entries and critical signals on the blackboard (default: false)."),
+    max_per_category: z.number().int().min(0).max(500).optional().describe("Max findings returned per category (default: 100; 0 = unlimited)."),
+  },
+  async ({ blackboard_id, strict, write_back, max_per_category }) => {
+    const bb = loadState(blackboard_id);
+    if (!bb) return errorResult("Blackboard not found");
+
+    const report = auditBlackboard(bb, {
+      strict: strict ?? false,
+      maxPerCategory: max_per_category ?? 100,
+    });
+
+    let written: { added_entries: number; added_signals: number } | undefined;
+    if (write_back) {
+      const { addedEntries, addedSignals } = writeAuditFindingsToBb(bb, report);
+      if (addedEntries.length > 0 || addedSignals.length > 0) saveState(bb);
+      written = { added_entries: addedEntries.length, added_signals: addedSignals.length };
+    }
+
+    const payload = written ? { ...report, write_back: written } : report;
+    const rich = renderAudit(report) + (written ? `\nWrite-back: +${written.added_entries} gap entry/entries, +${written.added_signals} signal(s).` : "");
+    return toolResult(payload, rich);
+  }
+);
+
 // ── Tool: bb_export ───────────────────────────────────────────────────
 
 server.tool(
   "bb_export",
-  "Export an interactive HTML visualization of the blackboard. Creates a self-contained file you can open in any browser — no server required.",
+  "Export an interactive HTML visualization of the blackboard. Creates a self-contained file you can open in any browser — no server required. Optionally pass iterations_dir for multi-iteration time-travel deltas.",
   {
     blackboard_id: z.string().describe("The blackboard ID."),
     path: z.string().optional().describe("Output file path. Default: .blackboard/<id>/exports/<timestamp>.html"),
+    iterations_dir: z.string().optional().describe("Optional directory containing blackboard_iter_*.json snapshots for timeline delta stats."),
   },
-  async ({ blackboard_id, path }) => {
+  async ({ blackboard_id, path, iterations_dir }) => {
     const bb = loadState(blackboard_id);
     if (!bb) return errorResult("Blackboard not found");
 
-    const { html, counts } = renderBlackboardExportHtml(bb);
+    let timelineFrames: ReturnType<typeof loadTimelineDirectory>["frames"] | undefined;
+    if (iterations_dir) {
+      try {
+        timelineFrames = loadTimelineDirectory(iterations_dir, bb.id).frames;
+      } catch (e) {
+        return errorResult(`Failed to load iterations_dir: ${e}`);
+      }
+    }
+
+    const { html, counts } = renderBlackboardExportHtml(bb, { timeline: timelineFrames });
 
     const exportDir = join(stateDir(blackboard_id), "exports");
     mkdirSync(exportDir, { recursive: true });
@@ -638,9 +690,165 @@ server.tool(
       blackboard_id: bb.id,
       nodes: counts.nodes,
       edges: counts.edges,
+      timeline_frames: timelineFrames?.length ?? 0,
     };
 
     return toolResult(payload, renderExportConfirmation(outPath, bb, counts.nodes, counts.edges));
+  }
+);
+
+// ── Tool: bb_export_timeline ──────────────────────────────────────────
+
+server.tool(
+  "bb_export_timeline",
+  "Export a self-contained interactive HTML time-travel visualization directly from a directory of blackboard_iter_*.json snapshots (e.g., examples/.../swarm/). Includes audit overlay, iteration delta playback, and MD/Word briefing export.",
+  {
+    iterations_dir: z.string().describe("Directory containing blackboard_iter_*.json files (must be inside the project directory, .blackboard/, or repo examples/)."),
+    path: z.string().optional().describe("Optional output HTML file path inside the exports/ directory. Default: .blackboard/[<id>/]exports/<timestamp>-timeline.html"),
+    blackboard_id: z.string().optional().describe("Optional blackboard identifier label."),
+  },
+  async ({ iterations_dir, path, blackboard_id }) => {
+    let safeDir: string;
+    try {
+      safeDir = resolveAllowedInputDir(iterations_dir, ALLOWED_INPUT_ROOTS);
+    } catch (e) {
+      return errorResult(`Invalid iterations_dir: ${(e as Error).message}`);
+    }
+
+    let exportDir: string;
+    if (blackboard_id !== undefined) {
+      if (!/^[A-Za-z0-9][A-Za-z0-9._-]*$/.test(blackboard_id) || blackboard_id.includes("..")) {
+        return errorResult(`Invalid blackboard_id: ${blackboard_id}`);
+      }
+      exportDir = join(STORE_ROOT, blackboard_id, "exports");
+    } else {
+      exportDir = join(STORE_ROOT, "exports");
+    }
+
+    let outPath: string;
+    try {
+      const ts = new Date().toISOString().replace(/[:.]/g, "-");
+      const target = path !== undefined ? path : `${ts}-timeline.html`;
+      outPath = resolveContainedPath(exportDir, target, { allowedExts: [".html"] });
+    } catch (e) {
+      return errorResult(`Invalid output path: ${(e as Error).message}`);
+    }
+
+    let dataset;
+    try {
+      dataset = loadTimelineDirectory(safeDir, blackboard_id);
+    } catch (e) {
+      return errorResult(`Failed to load timeline: ${e}`);
+    }
+
+    const { html, counts } = renderBlackboardExportHtml(dataset.finalBlackboard, {
+      timeline: dataset.frames,
+    });
+    mkdirSync(dirname(outPath), { recursive: true });
+    writeFileSync(outPath, html, "utf-8");
+
+    const payload = {
+      path: outPath,
+      blackboard_id: dataset.finalBlackboard.id,
+      snapshots_scanned: dataset.snapshot_files_scanned,
+      iterations: dataset.frames.length,
+      nodes: counts.nodes,
+      edges: counts.edges,
+      frames: dataset.frames,
+    };
+
+    return toolResult(
+      payload,
+      renderExportConfirmation(outPath, dataset.finalBlackboard, counts.nodes, counts.edges) +
+        `\nTimeline: ${dataset.frames.length} iteration frames (from ${dataset.snapshot_files_scanned} snapshots).`,
+    );
+  }
+);
+
+// ── Tool: bb_export_briefing ──────────────────────────────────────────
+
+server.tool(
+  "bb_export_briefing",
+  "Generate a concise, source-cited executive briefing (strict word/bullet budget) as Markdown (.md) and/or a valid zero-dependency OOXML Word document (.docx) ready for Microsoft Word and the Irys for Word Add-In. Directly addresses verbose form penalties.",
+  {
+    blackboard_id: z.string().describe("The blackboard ID."),
+    format: z.enum(["md", "docx", "both"]).optional().describe("Output format: md, docx, or both (default: both)."),
+    max_words: z.number().int().min(120).max(2000).optional().describe("Strict maximum word budget (default: 500)."),
+    max_bullets: z.number().int().min(3).max(30).optional().describe("Maximum key finding bullets (default: 12)."),
+    include_audit: z.boolean().optional().describe("Include deterministic bb_audit discrepancy summary (default: true)."),
+    path: z.string().optional().describe("Optional output path prefix or file path inside exports/ (.md, .docx, or no extension). Default: .blackboard/<id>/exports/<timestamp>-briefing.{md,docx}"),
+  },
+  async ({ blackboard_id, format, max_words, max_bullets, include_audit, path }) => {
+    const bb = loadState(blackboard_id);
+    if (!bb) return errorResult("Blackboard not found");
+
+    const fmt = format ?? "both";
+    const exportDir = join(stateDir(blackboard_id), "exports");
+    const ts = new Date().toISOString().replace(/[:.]/g, "-");
+
+    let mdPath: string | null = null;
+    let docxPath: string | null = null;
+    try {
+      let base: string;
+      if (path !== undefined) {
+        const checkedRaw = resolveContainedPath(exportDir, path);
+        const ext = extname(checkedRaw).toLowerCase();
+        if (ext !== "" && ext !== ".md" && ext !== ".docx") {
+          throw new Error(`Disallowed file extension '${ext}'. Allowed: .md, .docx, or no extension.`);
+        }
+        base = checkedRaw.replace(/\.(md|docx)$/i, "");
+        if (base === "" || base.endsWith("/") || base.endsWith("\\")) {
+          throw new Error(`Invalid briefing output path: ${path}`);
+        }
+      } else {
+        base = `${ts}-briefing`;
+      }
+
+      if (fmt === "md" || fmt === "both") {
+        mdPath = resolveContainedPath(exportDir, `${base}.md`, { allowedExts: [".md"] });
+      }
+      if (fmt === "docx" || fmt === "both") {
+        docxPath = resolveContainedPath(exportDir, `${base}.docx`, { allowedExts: [".docx"] });
+      }
+    } catch (e) {
+      return errorResult(`Invalid output path: ${(e as Error).message}`);
+    }
+
+    const briefing = buildConciseBriefing(bb, {
+      maxWords: max_words ?? 500,
+      maxBullets: max_bullets ?? 12,
+      includeAudit: include_audit ?? true,
+    });
+
+    const writtenPaths: string[] = [];
+
+    if (mdPath) {
+      mkdirSync(dirname(mdPath), { recursive: true });
+      writeFileSync(mdPath, briefing.markdown, "utf-8");
+      writtenPaths.push(mdPath);
+    }
+    if (docxPath) {
+      mkdirSync(dirname(docxPath), { recursive: true });
+      writeFileSync(docxPath, buildDocxBuffer(briefing));
+      writtenPaths.push(docxPath);
+    }
+
+    const payload = {
+      blackboard_id: bb.id,
+      format: fmt,
+      paths: writtenPaths,
+      md_path: mdPath,
+      docx_path: docxPath,
+      source_word_count: briefing.source_word_count,
+      briefing_word_count: briefing.briefing_word_count,
+      compression_ratio: briefing.compression_ratio,
+      reduction_pct: briefing.reduction_pct,
+      pass_gate: briefing.pass_gate,
+      runtime_ms: briefing.runtime_ms,
+      markdown: briefing.markdown,
+    };
+
+    return toolResult(payload, renderBriefingConfirmation(briefing, writtenPaths));
   }
 );
 

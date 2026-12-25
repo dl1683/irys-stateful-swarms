@@ -59,11 +59,15 @@ This calls `bb_list` — if it returns results, you're connected.
 
 ```bash
 npm test
+node test/test_audit.mjs
+node test/test_timeline.mjs
+node test/test_briefing.mjs
+node test/test_path_safety.mjs
 ```
 
-Expects 33/33 passing.
+Expects `59/59` workflow, `18/18` audit, `13/13` timeline, `18/18` briefing, and `32/32` path-safety assertions passing (`140 passed, 0 failed, 1 skipped` — file-symlink snapshot test skips on Windows without symlink privilege).
 
-## Tools (14)
+## Tools (17)
 
 | Tool | Purpose |
 |------|---------|
@@ -80,7 +84,10 @@ Expects 33/33 passing.
 | `bb_iterate` | Advance to next iteration |
 | `bb_snapshot` | Save a point-in-time snapshot |
 | `bb_diagram` | Generate a Mermaid diagram of the reasoning graph |
-| `bb_export` | Export an interactive HTML visualization of the full blackboard |
+| `bb_audit` | Deterministic zero-LLM pre-convergence gate (entity variances, provenance gaps, broken refs, orphan signals) |
+| `bb_export` | Export an interactive HTML visualization (with embedded Audit tab, provenance zoom, and MD/Word briefing buttons) |
+| `bb_export_timeline` | Export a multi-iteration time-travel replay from a directory of `blackboard_iter_*.json` snapshots |
+| `bb_export_briefing` | Export a concise word-budgeted briefing as `.md` and/or valid zero-dependency OOXML `.docx` |
 
 ## HTML Export
 

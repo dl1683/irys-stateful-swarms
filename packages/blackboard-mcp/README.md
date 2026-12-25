@@ -2,6 +2,8 @@
 
 Persistent structured reasoning for AI agents. Zero API calls, zero cost.
 
+> **Live Interactive Demo (zero login, zero cold start):** **[demo-site-gamma-two.vercel.app](https://demo-site-gamma-two.vercel.app)** — explore `bb_audit` near-misses, 13-frame time-travel replay (`7 → 2,400` nodes), and downloadable `.docx`/`.md` briefings.
+
 Blackboard MCP gives any AI agent (Claude Code, Codex, or anything that speaks MCP) a shared, typed, provenance-tracked knowledge base that persists across sessions. Instead of treating every interaction as a fresh start, agents build cumulative analytical state: observations grounded in source documents, analyses with confidence scores, calculations with supporting evidence, and gaps that flag what's still missing. The blackboard survives between sessions, so the next agent picks up where the last one left off.
 
 ## Quick start
@@ -120,7 +122,7 @@ When a new agent session starts in the same project directory, it calls `bb_list
 
 ## Tools
 
-Blackboard MCP exposes 14 tools:
+Blackboard MCP exposes **17 tools**:
 
 ### Core workflow
 
@@ -148,13 +150,51 @@ Blackboard MCP exposes 14 tools:
 | `bb_convergence` | Check if the analysis is ready: flags blockers, disputed entries, unread sources |
 | `bb_synthesis` | Assemble the final answer from blackboard state: includes must-include entries, disputes, gaps |
 
+### Verification & Quality Gate
+
+| Tool | What it does |
+|------|-------------|
+| `bb_audit` | Deterministic, zero-LLM-cost pre-convergence audit gate (`<100ms`). Detects cross-document entity name variances, provenance gaps, dangling/disputed/low-confidence `supports_entries` chains, and orphaned high/critical signals |
+
 ### Persistence and visualization
 
 | Tool | What it does |
 |------|-------------|
 | `bb_snapshot` | Save a named milestone snapshot (e.g., "after initial reading", "pre-synthesis") |
 | `bb_diagram` | Generate a Mermaid graph of the reasoning topology |
-| `bb_export` | Export an interactive HTML visualization: self-contained, opens in any browser |
+| `bb_export` | Export an interactive HTML visualization (includes embedded `bb_audit` panel, click-to-focus provenance, optional `iterations_dir` timeline deltas, and concise `.md`/Word export buttons) |
+| `bb_export_timeline` | Export a single-file multi-iteration time-travel replay directly from a directory of `blackboard_iter_*.json` snapshots (validates input roots & enforces `.html` containment inside `exports/`) |
+| `bb_export_briefing` | Export a concise, source-cited executive briefing (strict word/bullet budget) as `.md` and/or valid zero-dependency OOXML `.docx` ready for Microsoft Word and *Irys for Word* (enforces `exports/` path containment and `.md`/`.docx` extensions) |
+
+## Deterministic Verification & Concise Briefing Benchmark
+
+Measured locally on Node `v26.2.0` across all 6 repository examples (**$0.00 LLM API cost**, zero new npm dependencies) using `node scripts/benchmark_audit_briefing.mjs`:
+
+| Example | Entries | Entity Var | Prov Gaps | Orphan Sigs | Audit ms | Source → Briefing Words | Compression | `.docx` |
+|---|---:|---:|---:|---:|---:|---:|---:|---:|
+| `compare-credit-agreement-to-commitment-letter` | 2,400 | 5 | 2,132 | 22 | 41.97 | 43,533 → 477 | **91.26x** (98.90%) | 4.0 KB |
+| `datadog-strategic-analysis` | 2,115 | 5 | 1,884 | 14 | 23.63 | 37,481 → 473 | **79.24x** (98.74%) | 3.9 KB |
+| `compare-merger-remedies` | 582 | 2 | 304 | 40 | 14.53 | 21,324 → 490 | **43.52x** (97.70%) | 4.1 KB |
+| `extract-lien-and-debt-information` | 538 | 5 | 225 | 37 | 14.08 | 17,575 → 470 | **37.39x** (97.33%) | 4.0 KB |
+| `draft-safe-agreement` | 390 | 3 | 156 | 5 | 4.74 | 15,385 → 486 | **31.66x** (96.84%) | 4.0 KB |
+| `extract-transaction-entity-details` | 520 | 3 | 246 | 30 | 10.33 | 14,701 → 495 | **29.70x** (96.63%) | 4.0 KB |
+| **Pooled Total** | **6,545** | **23** | **4,947** | **148** | **109.28 ms** | **149,999 → 2,891** | **51.88x** (**98.07%**) | — |
+
+Real Harvey LAB near-misses caught deterministically:
+- `extract-transaction-entity-details` (80/85): `"Zenith Petrochemical Industries LLC"` vs `"Zenith Petrochem Industries LLC"` (`sim=0.871`) and `"Zenith Petroleum Industries FZE"` (`sim=0.774`).
+- `extract-lien-and-debt-information` (54/59): `"Pinnacle Industrial Solutions, Inc"` vs `"Pinnacle Industrial Solutions"` (suffix mismatch) and `"Pinnacle Industrial Services, Inc"` (`sim=0.793`).
+- `compare-credit-agreement-to-commitment-letter`: `"Ridgeline Manufacturing Group, Inc"` vs `"Ridgeline Manufacturing Group, LLC"` (legal form conflict).
+
+Reproduce locally:
+```bash
+npm run build
+npm test
+node test/test_audit.mjs
+node test/test_timeline.mjs
+node test/test_briefing.mjs
+node test/test_path_safety.mjs
+node scripts/benchmark_audit_briefing.mjs
+```
 
 ## Entry types
 
@@ -189,9 +229,11 @@ These relationships form a directed graph. The HTML export visualizes this graph
 - **Detail panel**: click any node to see full content, source evidence, confidence, and connected findings
 - **Insights tab**: cross-document analysis, reasoning chains, source dependency mapping
 - **Sources tab**: document coverage, topic clustering, reading progress
-- **Iteration playback**: step through how the analysis evolved over time
+- **Audit tab (`5`)**: embedded `bb_audit` report with severity/category filters, click-to-zoom node highlighting, and inline source provenance (`doc · section · evidence`)
+- **Iteration playback**: step through `blackboard_iter_*.json` evolution (`1x`/`2x` speed) with live delta counters (`entries`, `signals resolved`, `gaps`, `audit warnings`)
+- **Concise briefing download**: one-click `MD` and `Word` export buttons in the top bar
 - **Filters**: by type, status, confidence threshold, iteration, or search query
-- **Keyboard shortcuts**: `1-4` switch tabs, `Tab`/`Shift+Tab` cycle findings, `F` fit view, `Esc` deselect
+- **Keyboard shortcuts**: `1-5` switch tabs, `Tab`/`Shift+Tab` cycle findings, `F` fit view, `Esc` deselect
 
 No server required. Just open the HTML file in a browser.
 
