@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import json
 import os
+import re
 import uuid
 from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timezone
@@ -813,6 +814,20 @@ Return JSON with these fields."""
     return payload, tokens
 
 
+def _is_repeated_later(text: str, start: int, end: int) -> bool:
+    """True when every line of text[start:end] is written again further on.
+
+    This is what a contents-page line looks like: the section index takes it for
+    a section, but it has a heading and no text. A one-line clause is written
+    once, so it is still read.
+    """
+    def words(value: str) -> str:
+        return " ".join(["", *re.findall(r"\w+", value.lower()), ""])
+
+    rest = words(text[end:])
+    return all(line in rest for line in map(words, text[start:end].split("\n")) if line.strip())
+
+
 def _execute_initial_reading(blackboard: Blackboard, task: Task,
                              caller: ModelCaller,
                              seed_plan: dict | None = None,
@@ -843,6 +858,11 @@ def _execute_initial_reading(blackboard: Blackboard, task: Task,
                 continue
             text = ds.text[section.start_char:section.end_char]
             if len(text.strip()) < 50:
+                continue
+            if _is_repeated_later(ds.text, section.start_char, section.end_char):
+                # Nothing to lose by not reading it. Leaving it unread would
+                # send later workers back to the same line.
+                ds.mark_section_read(section.name)
                 continue
             if len(text) <= CHUNK_SIZE:
                 read_tasks.append({
