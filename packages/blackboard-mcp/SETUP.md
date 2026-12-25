@@ -62,9 +62,10 @@ npm test
 node test/test_audit.mjs
 node test/test_timeline.mjs
 node test/test_briefing.mjs
+node test/test_path_safety.mjs
 ```
 
-Expects `59/59` workflow, `18/18` audit, `13/13` timeline, and `18/18` briefing assertions passing (`108/108` total).
+Expects `59/59` workflow, `18/18` audit, `13/13` timeline, `18/18` briefing, and `32/32` path-safety assertions passing (`140 passed, 0 failed, 1 skipped` — file-symlink snapshot test skips on Windows without symlink privilege).
 
 ## Tools (17)
 

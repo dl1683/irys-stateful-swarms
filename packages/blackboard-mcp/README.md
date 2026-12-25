@@ -163,8 +163,8 @@ Blackboard MCP exposes **17 tools**:
 | `bb_snapshot` | Save a named milestone snapshot (e.g., "after initial reading", "pre-synthesis") |
 | `bb_diagram` | Generate a Mermaid graph of the reasoning topology |
 | `bb_export` | Export an interactive HTML visualization (includes embedded `bb_audit` panel, click-to-focus provenance, optional `iterations_dir` timeline deltas, and concise `.md`/Word export buttons) |
-| `bb_export_timeline` | Export a single-file multi-iteration time-travel replay directly from a directory of `blackboard_iter_*.json` snapshots |
-| `bb_export_briefing` | Export a concise, source-cited executive briefing (strict word/bullet budget) as `.md` and/or valid zero-dependency OOXML `.docx` ready for Microsoft Word and *Irys for Word* |
+| `bb_export_timeline` | Export a single-file multi-iteration time-travel replay directly from a directory of `blackboard_iter_*.json` snapshots (validates input roots & enforces `.html` containment inside `exports/`) |
+| `bb_export_briefing` | Export a concise, source-cited executive briefing (strict word/bullet budget) as `.md` and/or valid zero-dependency OOXML `.docx` ready for Microsoft Word and *Irys for Word* (enforces `exports/` path containment and `.md`/`.docx` extensions) |
 
 ## Deterministic Verification & Concise Briefing Benchmark
 
@@ -188,9 +188,11 @@ Real Harvey LAB near-misses caught deterministically:
 Reproduce locally:
 ```bash
 npm run build
+npm test
 node test/test_audit.mjs
 node test/test_timeline.mjs
 node test/test_briefing.mjs
+node test/test_path_safety.mjs
 node scripts/benchmark_audit_briefing.mjs
 ```
 
