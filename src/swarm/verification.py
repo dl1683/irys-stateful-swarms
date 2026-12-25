@@ -7,6 +7,7 @@ from __future__ import annotations
 
 import ast
 import re
+from pathlib import Path
 
 
 # --- Value extraction patterns ---
@@ -258,6 +259,13 @@ def verify_deterministic(draft: str, must_include: list[dict]) -> tuple[list[int
     return verified, unresolved
 
 
+def _max_decimal_places(text: str) -> int:
+    return max(
+        (len(m.group(1)) for m in re.finditer(r"\d+\.(\d+)", str(text))),
+        default=0,
+    )
+
+
 def verify_calculation_expression(expression: str, expected: str) -> dict:
     """Verify a simple arithmetic expression against an expected numeric result."""
     expr = _normalize_expression(expression)
@@ -278,7 +286,16 @@ def verify_calculation_expression(expression: str, expected: str) -> dict:
             "computed": None,
             "expected": expected_value,
         }
-    tolerance = max(0.01, abs(expected_value) * 0.005)
+    is_percent_expected = bool(re.search(r"%|percent\b", str(expected), re.IGNORECASE))
+    if is_percent_expected:
+        exp_dp = _max_decimal_places(expected)
+        dp = exp_dp if exp_dp > 0 else _max_decimal_places(expression)
+        # Half-ULP of the stated percentage precision (in decimal fraction),
+        # capped at 1e-4 for integer percentages with integer operands.
+        abs_floor = min(1e-4, 0.5 * (10 ** -(dp + 2))) if dp > 0 else 1e-4
+    else:
+        abs_floor = 0.01
+    tolerance = max(abs_floor, abs(expected_value) * 0.005)
     return {
         "verified": abs(computed - expected_value) <= tolerance,
         "reason": "ok",
@@ -401,3 +418,301 @@ def _safe_eval_numeric_expr(expression: str) -> float:
         raise ValueError(f"unsupported_expression_node:{type(node).__name__}")
 
     return float(visit(tree))
+
+
+_PERCENT_TOKEN_RE = re.compile(
+    r"(?<![A-Za-z0-9_])(-?\s*\d+(?:,\d{3})*(?:\.\d+)?)\s*%"
+)
+_PERIOD_UNIT_RE = re.compile(
+    r"(?:/\s*(?:mo|month|yr|year|qtr|quarter|annum|day|week)\b"
+    r"|\b(?:per\s+(?:month|year|annum|quarter)|monthly|annually|quarterly)\b)",
+    re.IGNORECASE,
+)
+_UNSTATED_PCT_CHANGE_RE = re.compile(
+    r"\b(?:increased|decreased|rose|fell|grew|dropped|up|down)\s+(?:by\s+)?\d+(?:\.\d+)?\s*%",
+    re.IGNORECASE,
+)
+_CLAUSE_SPLIT_RE = re.compile(
+    r"(?:\.(?=\s|$)|[;\n]+|\s+(?:while|whereas|versus|vs\.?)\s+)",
+    re.IGNORECASE,
+)
+
+
+def _is_binary_minus(text: str, start: int) -> bool:
+    """Return True if a leading '-' at `start` is binary subtraction after an operand."""
+    before = text[:start].rstrip()
+    if not before:
+        return False
+    return bool(re.search(r"(?:\d|\)|%|\d[BMKbmk])$", before))
+
+
+def extract_typed_numeric_values(text: str) -> list[dict]:
+    """Extract typed monetary and percentage values preserving sign, scale, and span."""
+    if not text:
+        return []
+    tokens: list[dict] = []
+    dollar_spans: list[tuple[int, int]] = []
+    for m in DOLLAR_PATTERN.finditer(text):
+        raw = m.group()
+        start, end = m.start(), m.end()
+        if raw.lstrip().startswith("-") and _is_binary_minus(text, start):
+            trimmed = raw.lstrip()[1:].lstrip()
+            start = end - len(trimmed)
+            raw = trimmed
+        val = normalize_dollar(raw)
+        if val is None:
+            continue
+        span = (start, end)
+        dollar_spans.append(span)
+        tokens.append({
+            "kind": "monetary",
+            "value": float(val),
+            "raw": raw,
+            "span": span,
+        })
+    for m in _PERCENT_TOKEN_RE.finditer(text):
+        start, end = m.start(), m.end()
+        if any(not (end <= ds[0] or start >= ds[1]) for ds in dollar_spans):
+            continue
+        raw = m.group()
+        raw_num = m.group(1).replace(",", "").replace(" ", "")
+        if raw_num.startswith("-") and _is_binary_minus(text, start):
+            trimmed = raw.lstrip()[1:].lstrip()
+            start = end - len(trimmed)
+            raw = trimmed
+            raw_num = raw_num[1:]
+        val = float(raw_num)
+        tokens.append({
+            "kind": "percent",
+            "value": val,
+            "raw": raw,
+            "span": (start, end),
+        })
+    tokens.sort(key=lambda t: t["span"][0])
+    return tokens
+
+
+def _values_match(a: dict, b: dict, tol: float = 1e-6) -> bool:
+    return a["kind"] == b["kind"] and abs(a["value"] - b["value"]) <= tol
+
+
+def _build_source_alias_map(source_docs: list[str]) -> dict[str, str]:
+    """Map exact filenames and unique stems (>=3 chars) to canonical source_doc names."""
+    aliases: dict[str, str] = {}
+    stem_counts: dict[str, list[str]] = {}
+    for doc in source_docs:
+        if not doc:
+            continue
+        aliases[doc.lower()] = doc
+        stem = Path(doc).stem.lower()
+        if len(stem) >= 3:
+            stem_counts.setdefault(stem, []).append(doc)
+    for stem, docs in stem_counts.items():
+        if len(docs) == 1 and stem not in aliases:
+            aliases[stem] = docs[0]
+    return aliases
+
+
+def _find_source_mentions(text: str, alias_map: dict[str, str]) -> list[tuple[int, int, str]]:
+    """Find explicit word-bounded mentions of known source names/stems in text."""
+    if not text or not alias_map:
+        return []
+    ordered_aliases = sorted(alias_map.keys(), key=len, reverse=True)
+    pattern = re.compile(
+        r"(?<![A-Za-z0-9_])(" + "|".join(re.escape(a) for a in ordered_aliases) + r")(?![A-Za-z0-9_])",
+        re.IGNORECASE,
+    )
+    return [(m.start(), m.end(), alias_map[m.group(1).lower()]) for m in pattern.finditer(text)]
+
+
+def verify_cross_doc_claim(
+    claim_text: str,
+    claim_kind: str,
+    support_records: list[dict],
+    *,
+    invalid_refs: list[str] | None = None,
+    missing_evidence_refs: list[str] | None = None,
+    equation_rhs_texts: list[str] | None = None,
+) -> dict:
+    """Deterministically verify numerical attribution across cited support records.
+
+    Never assigns semantic truth; returns one of:
+    - rejected_invalid_refs
+    - rejected_missing_evidence
+    - rejected_ungrounded
+    - rejected_attribution_mismatch
+    - unresolved_ambiguous
+    - deterministic_consistent
+    """
+    invalid_refs = list(invalid_refs or [])
+    missing_evidence_refs = list(missing_evidence_refs or [])
+
+    if invalid_refs:
+        return {
+            "status": "rejected_invalid_refs",
+            "reason": f"invalid_or_inactive_support_refs:{','.join(invalid_refs)}",
+            "invalid_refs": invalid_refs,
+            "missing_evidence_refs": missing_evidence_refs,
+            "by_source": {},
+        }
+
+    if not support_records or missing_evidence_refs:
+        return {
+            "status": "rejected_missing_evidence",
+            "reason": (
+                f"missing_evidence_on_support_refs:{','.join(missing_evidence_refs)}"
+                if missing_evidence_refs else "no_support_refs"
+            ),
+            "invalid_refs": [],
+            "missing_evidence_refs": missing_evidence_refs,
+            "by_source": {},
+        }
+
+    by_source: dict[str, list[dict]] = {}
+    all_support_tokens: list[dict] = []
+    source_periods: set[str] = set()
+    for rec in support_records:
+        src = str(rec.get("source_doc") or "")
+        evidence_only = str(rec.get("evidence") or "").strip()
+        toks = extract_typed_numeric_values(evidence_only)
+        if src:
+            by_source.setdefault(src, []).extend(toks)
+        all_support_tokens.extend(toks)
+        for pm in _PERIOD_UNIT_RE.finditer(evidence_only):
+            source_periods.add(pm.group(0).lower().lstrip("/ ").strip())
+
+    claim_tokens = extract_typed_numeric_values(claim_text)
+    if not claim_tokens:
+        return {
+            "status": "unresolved_ambiguous",
+            "reason": "no_typed_numeric_values_in_claim",
+            "by_source": {k: [t["raw"] for t in v] for k, v in by_source.items()},
+        }
+
+    claim_periods = {
+        pm.group(0).lower().lstrip("/ ").strip()
+        for pm in _PERIOD_UNIT_RE.finditer(claim_text)
+    }
+    if len(claim_periods | source_periods) > 1:
+        return {
+            "status": "unresolved_ambiguous",
+            "reason": f"mixed_period_qualifiers:{sorted(claim_periods | source_periods)}",
+            "by_source": {k: [t["raw"] for t in v] for k, v in by_source.items()},
+        }
+
+    rhs_tokens: list[dict] = []
+    for rhs in (equation_rhs_texts or []):
+        rhs_tokens.extend(extract_typed_numeric_values(rhs))
+
+    if not equation_rhs_texts and _UNSTATED_PCT_CHANGE_RE.search(claim_text):
+        return {
+            "status": "unresolved_ambiguous",
+            "reason": "unstated_percentage_operation",
+            "by_source": {k: [t["raw"] for t in v] for k, v in by_source.items()},
+        }
+
+    # Check if claim mixes monetary and percent without an explicit equation
+    claim_kinds_present = {t["kind"] for t in claim_tokens}
+    support_kinds_present = {t["kind"] for t in all_support_tokens}
+    if (
+        not equation_rhs_texts
+        and len(claim_kinds_present) == 1
+        and claim_kinds_present != support_kinds_present
+        and support_kinds_present
+        and not any(_values_match(ct, st) for ct in claim_tokens for st in all_support_tokens)
+    ):
+        return {
+            "status": "unresolved_ambiguous",
+            "reason": "incompatible_units_between_claim_and_sources",
+            "by_source": {k: [t["raw"] for t in v] for k, v in by_source.items()},
+        }
+
+    source_docs = list(by_source.keys())
+    alias_map = _build_source_alias_map(source_docs)
+    mentions = _find_source_mentions(claim_text, alias_map)
+
+    # Check source-specific attribution when explicit source names appear in the claim
+    if mentions and len(source_docs) >= 2:
+        clauses: list[tuple[int, int]] = []
+        pos = 0
+        for cm in _CLAUSE_SPLIT_RE.finditer(claim_text):
+            clauses.append((pos, cm.start()))
+            pos = cm.end()
+        clauses.append((pos, len(claim_text)))
+
+        attributed_checks = 0
+        for idx, tok in enumerate(claim_tokens):
+            if any(_values_match(tok, rt) for rt in rhs_tokens):
+                continue
+            t_start = tok["span"][0]
+            clause_bounds = next(
+                ((cs, ce) for cs, ce in clauses if cs <= t_start <= ce),
+                (0, len(claim_text)),
+            )
+            cs, ce = clause_bounds
+            prev_tok_end = claim_tokens[idx - 1]["span"][1] if idx > 0 else cs
+            window_start = max(cs, prev_tok_end)
+            clause_mentions = [
+                m for m in mentions if cs <= m[0] and m[1] <= ce
+            ]
+            # Bind to the closest preceding mention since the previous value in the
+            # clause, or a unique post-mention in the clause if none precedes.
+            preceding = [m for m in clause_mentions if window_start <= m[0] and m[1] <= t_start]
+            if preceding:
+                distinct_prev = {m[2] for m in preceding}
+                if len(distinct_prev) > 1:
+                    return {
+                        "status": "unresolved_ambiguous",
+                        "reason": "multiple_sources_in_single_clause",
+                        "by_source": {k: [t["raw"] for t in v] for k, v in by_source.items()},
+                    }
+                target_doc = preceding[-1][2]
+            elif len({m[2] for m in clause_mentions}) == 1:
+                target_doc = clause_mentions[0][2]
+            else:
+                continue
+
+            attributed_checks += 1
+            src_tokens = by_source.get(target_doc, [])
+            if not any(_values_match(tok, st) for st in src_tokens):
+                return {
+                    "status": "rejected_attribution_mismatch",
+                    "reason": f"value_{tok['raw']}_not_in_attributed_source:{target_doc}",
+                    "attributed_source": target_doc,
+                    "value": tok["raw"],
+                    "by_source": {k: [t["raw"] for t in v] for k, v in by_source.items()},
+                }
+
+        if attributed_checks == 0 and not equation_rhs_texts:
+            return {
+                "status": "unresolved_ambiguous",
+                "reason": "source_mentions_not_mapped_to_values",
+                "by_source": {k: [t["raw"] for t in v] for k, v in by_source.items()},
+            }
+
+    # Check every non-RHS numeric token exists in at least one cited support record
+    for tok in claim_tokens:
+        if any(_values_match(tok, rt) for rt in rhs_tokens):
+            continue
+        if not any(_values_match(tok, st) for st in all_support_tokens):
+            return {
+                "status": "rejected_ungrounded",
+                "reason": f"value_not_conserved_in_support_refs:{tok['raw']}",
+                "value": tok["raw"],
+                "by_source": {k: [t["raw"] for t in v] for k, v in by_source.items()},
+            }
+
+    # If multiple sources exist but none were explicitly matched by name in a non-equation
+    # comparison/contradiction, do not guess which alias maps to which file.
+    if len(source_docs) >= 2 and not mentions and not equation_rhs_texts and claim_kind in ("comparison", "contradiction"):
+        return {
+            "status": "unresolved_ambiguous",
+            "reason": "no_explicit_source_names_matched_for_multi_doc_claim",
+            "by_source": {k: [t["raw"] for t in v] for k, v in by_source.items()},
+        }
+
+    return {
+        "status": "deterministic_consistent",
+        "reason": "ok",
+        "by_source": {k: [t["raw"] for t in v] for k, v in by_source.items()},
+    }

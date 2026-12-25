@@ -569,6 +569,8 @@ Return JSON:
     direction = str(parsed.get("strategic_direction", ""))[:500]
     ctrl_feedback = str(parsed.get("controller_feedback", ""))[:300]
 
+    from .actions import _verify_claim_deterministically
+
     cross_findings = 0
     for finding in parsed.get("cross_doc_findings", []):
         if not isinstance(finding, dict):
@@ -580,14 +582,29 @@ Return JSON:
         if not content:
             continue
         support_refs = [str(r) for r in finding.get("support_refs", []) if r]
-        conf = float(finding.get("confidence", 0.8))
-        board.add_claim(Claim(
+        inherited_targets: list[str] = []
+        for ref_id in support_refs:
+            sup = board.find_claim(ref_id)
+            if sup is not None and sup.active:
+                for tid in sup.target_refs:
+                    if tid not in inherited_targets:
+                        inherited_targets.append(tid)
+        try:
+            conf = float(finding.get("confidence", 0.8))
+        except (TypeError, ValueError):
+            conf = 0.8
+        audit_claim = Claim(
             kind=kind,
             content=content,
             support_refs=support_refs,
+            target_refs=inherited_targets,
             confidence=min(max(conf, 0.0), 1.0),
             created_by=f"audit:{board.iteration}",
-        ))
+        )
+        board.add_claim(audit_claim)
+        for tid in inherited_targets:
+            board.bind_claim(audit_claim.id, [tid])
+        _verify_claim_deterministically(audit_claim, board)
         cross_findings += 1
 
     board.log(

@@ -23,6 +23,7 @@ from ..swarm.verification import (
     DOLLAR_PATTERN,
     normalize_dollar,
     verify_calculation_expression,
+    verify_cross_doc_claim,
 )
 
 # Smaller chunks = more parallel extraction calls, each with the full output
@@ -556,6 +557,179 @@ def _extract_arithmetic_equations(text: str) -> list[tuple[str, str]]:
     return equations
 
 
+_DET_EVENT_KINDS = frozenset({
+    "calc_verify_failed",
+    "calc_verify_passed",
+    "cross_doc_invalid_refs",
+    "cross_doc_missing_evidence",
+    "cross_doc_verify_failed",
+    "cross_doc_verify_passed",
+    "cross_doc_verify_unresolved",
+})
+
+
+def _collect_grounded_leaves(
+    ref_claim: Claim,
+    board: Board,
+    visited: set[str],
+    invalid_refs: list[str],
+    missing_evidence_refs: list[str],
+) -> list[Claim]:
+    """Collect grounded leaf claims supporting ref_claim and record any broken/ungrounded branches."""
+    if ref_claim.id in visited:
+        return []
+    if not ref_claim.active:
+        if ref_claim.id not in invalid_refs:
+            invalid_refs.append(ref_claim.id)
+        return []
+    visited.add(ref_claim.id)
+    if not ref_claim.is_derived:
+        if ref_claim.source_doc and ref_claim.evidence.strip():
+            return [ref_claim]
+        if ref_claim.id not in missing_evidence_refs:
+            missing_evidence_refs.append(ref_claim.id)
+        return []
+    if not ref_claim.support_refs:
+        if ref_claim.id not in missing_evidence_refs:
+            missing_evidence_refs.append(ref_claim.id)
+        return []
+    leaves: list[Claim] = []
+    for sub_id in ref_claim.support_refs:
+        sub_key = str(sub_id)
+        sub = board.find_claim(sub_key)
+        if sub is None or not sub.active:
+            if sub_key not in invalid_refs:
+                invalid_refs.append(sub_key)
+            continue
+        leaves.extend(
+            _collect_grounded_leaves(sub, board, visited, invalid_refs, missing_evidence_refs)
+        )
+    return leaves
+
+
+def _resolve_support_records(
+    claim: Claim,
+    board: Board,
+) -> tuple[list[dict], list[str], list[str]]:
+    """Resolve support_refs into grounded source records without mutating claim.support_refs."""
+    records: list[dict] = []
+    invalid_refs: list[str] = []
+    missing_evidence_refs: list[str] = []
+    seen_leaves: set[str] = set()
+
+    for ref_id in claim.support_refs:
+        ref_key = str(ref_id)
+        sup = board.find_claim(ref_key)
+        if sup is None or not sup.active:
+            if ref_key not in invalid_refs:
+                invalid_refs.append(ref_key)
+            continue
+        leaves = _collect_grounded_leaves(sup, board, set(), invalid_refs, missing_evidence_refs)
+        for leaf in leaves:
+            if leaf.id in seen_leaves:
+                continue
+            seen_leaves.add(leaf.id)
+            records.append({
+                "claim_id": leaf.id,
+                "source_doc": leaf.source_doc,
+                "evidence": leaf.evidence,
+                "content": leaf.content,
+            })
+    return records, invalid_refs, missing_evidence_refs
+
+
+def _verify_claim_deterministically(claim: Claim, board: Board) -> str:
+    """Run deterministic arithmetic and cross-doc checks idempotently.
+
+    Returns one of: 'already_refuted', 'already_checked', 'newly_refuted',
+    'passed', 'unresolved', 'skipped'.
+    """
+    if claim.verified is False:
+        return "already_refuted"
+    if any(
+        e.kind in _DET_EVENT_KINDS and isinstance(e.detail, dict) and e.detail.get("claim_id") == claim.id
+        for e in board.events
+    ):
+        return "already_checked"
+
+    equations: list[tuple[str, str]] = []
+    passed_arith = False
+    if claim.kind == "calculation":
+        equations = _extract_arithmetic_equations(claim.content)
+        for expr, expected in equations:
+            res = verify_calculation_expression(expr, expected)
+            if res.get("verified") is False or (
+                res.get("verified") is None
+                and "division by zero" in str(res.get("reason", ""))
+            ):
+                claim.verified = False
+                claim.confidence = min(claim.confidence, 0.15)
+                board.log(
+                    "calc_verify_failed",
+                    f"{claim.id}: {expr} = {expected} (computed {res.get('computed')})",
+                    detail={"claim_id": claim.id, "expression": expr, **res},
+                )
+                return "newly_refuted"
+            if res.get("verified") is True:
+                passed_arith = True
+
+    if claim.kind in ("comparison", "contradiction") or (
+        claim.kind == "calculation" and claim.support_refs
+    ):
+        records, invalid_refs, missing_evidence_refs = _resolve_support_records(claim, board)
+        rhs_texts = [expected for _, expected in equations]
+        cd_res = verify_cross_doc_claim(
+            claim.content,
+            claim.kind,
+            records,
+            invalid_refs=invalid_refs,
+            missing_evidence_refs=missing_evidence_refs,
+            equation_rhs_texts=rhs_texts,
+        )
+        status = cd_res["status"]
+        if status in (
+            "rejected_invalid_refs",
+            "rejected_missing_evidence",
+            "rejected_ungrounded",
+            "rejected_attribution_mismatch",
+        ):
+            event_map = {
+                "rejected_invalid_refs": "cross_doc_invalid_refs",
+                "rejected_missing_evidence": "cross_doc_missing_evidence",
+            }
+            event_kind = event_map.get(status, "cross_doc_verify_failed")
+            claim.verified = False
+            claim.confidence = min(claim.confidence, 0.15)
+            board.log(
+                event_kind,
+                f"{claim.id}: {cd_res.get('reason', status)}",
+                detail={"claim_id": claim.id, **cd_res},
+            )
+            return "newly_refuted"
+        if status == "unresolved_ambiguous":
+            board.log(
+                "cross_doc_verify_unresolved",
+                f"{claim.id}: {cd_res.get('reason', status)}",
+                detail={"claim_id": claim.id, **cd_res},
+            )
+            return "unresolved"
+        board.log(
+            "cross_doc_verify_passed",
+            f"{claim.id}: deterministic attribution check passed",
+            detail={"claim_id": claim.id, **cd_res},
+        )
+        return "passed"
+
+    if passed_arith:
+        board.log(
+            "calc_verify_passed",
+            f"{claim.id}: deterministic arithmetic check passed",
+            detail={"claim_id": claim.id},
+        )
+        return "passed"
+    return "skipped"
+
+
 def _run_verify(action: dict, board: Board, caller) -> dict:
     claim_ids = [str(c) for c in action.get("claim_ids", [])][:10]
     claims = [c for c in (board.find_claim(cid) for cid in claim_ids) if c]
@@ -565,36 +739,12 @@ def _run_verify(action: dict, board: Board, caller) -> dict:
     det_refuted = 0
     llm_claims: list[Claim] = []
     for c in claims:
-        if c.kind == "calculation":
-            equations = _extract_arithmetic_equations(c.content)
-            refuted = False
-            passed_any = False
-            for expr, expected in equations:
-                res = verify_calculation_expression(expr, expected)
-                if res.get("verified") is False or (
-                    res.get("verified") is None
-                    and "division by zero" in str(res.get("reason", ""))
-                ):
-                    c.verified = False
-                    c.confidence = min(c.confidence, 0.15)
-                    board.log(
-                        "calc_verify_failed",
-                        f"{c.id}: {expr} = {expected} (computed {res.get('computed')})",
-                        detail={"claim_id": c.id, "expression": expr, **res},
-                    )
-                    det_refuted += 1
-                    refuted = True
-                    break
-                if res.get("verified") is True:
-                    passed_any = True
-            if refuted:
-                continue
-            if passed_any:
-                board.log(
-                    "calc_verify_passed",
-                    f"{c.id}: deterministic arithmetic check passed",
-                    detail={"claim_id": c.id},
-                )
+        det_status = _verify_claim_deterministically(c, board)
+        if det_status == "already_refuted":
+            continue
+        if det_status == "newly_refuted":
+            det_refuted += 1
+            continue
         llm_claims.append(c)
 
     if not llm_claims:
@@ -603,23 +753,26 @@ def _run_verify(action: dict, board: Board, caller) -> dict:
     blocks = []
     for c in llm_claims:
         evidence_context = ""
-        src = next(
-            (s for s in board.sources if s.name == c.source_doc), None,
-        )
-        if src is None and c.support_refs:
-            sup = board.find_claim(c.support_refs[0])
-            if sup is not None:
-                src = next(
-                    (s for s in board.sources if s.name == sup.source_doc), None,
-                )
-        if src is not None and src.kind == "document":
-            from ..swarm.section_index import resolve_section_text
-            section = c.source_section or ""
-            evidence_context = resolve_section_text(
-                src.text(), src.section_index(), section, max_chars=12_000,
+        if c.support_refs:
+            evidence_context, _ = build_evidence_context(board, [c], max_chars=12_000)
+        if not evidence_context:
+            src = next(
+                (s for s in board.sources if s.name == c.source_doc), None,
             )
+            if src is None and c.support_refs:
+                sup = board.find_claim(c.support_refs[0])
+                if sup is not None:
+                    src = next(
+                        (s for s in board.sources if s.name == sup.source_doc), None,
+                    )
+            if src is not None and src.kind == "document":
+                from ..swarm.section_index import resolve_section_text
+                section = c.source_section or ""
+                evidence_context = resolve_section_text(
+                    src.text(), src.section_index(), section, max_chars=12_000,
+                )
         support_text = "\n".join(
-            f"  support {s.id}: {s.content} | evidence: {s.evidence}"
+            f"  support {s.id} [{s.source_doc or 'derived'}]: {s.content} | evidence: {s.evidence}"
             for s in (board.find_claim(r) for r in c.support_refs) if s
         )
         blocks.append(

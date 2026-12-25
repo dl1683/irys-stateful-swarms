@@ -110,3 +110,140 @@ def test_verify_calculation_expression_division_by_zero_and_malformed():
     malformed = verify_calculation_expression("100 + * 2", "102")
     assert malformed["verified"] is None
     assert "could_not_evaluate_expression" in malformed["reason"]
+
+
+def test_verify_cross_doc_claim_rejects_reversed_source_attribution():
+    from src.swarm.verification import verify_cross_doc_claim
+
+    supports = [
+        {"claim_id": "c1", "source_doc": "commitment-letter.docx", "evidence": "Facility fee is $500.", "content": "Facility fee is $500."},
+        {"claim_id": "c2", "source_doc": "credit-agreement.docx", "evidence": "Facility fee is $700.", "content": "Facility fee is $700."},
+    ]
+    reversed_claim = "commitment-letter.docx reports $700, while credit-agreement.docx reports $500."
+    res = verify_cross_doc_claim(reversed_claim, "contradiction", supports)
+    assert res["status"] == "rejected_attribution_mismatch"
+    assert res["attributed_source"] == "commitment-letter.docx"
+
+    valid_claim = "commitment-letter.docx reports $500, while credit-agreement.docx reports $700."
+    ok = verify_cross_doc_claim(valid_claim, "contradiction", supports)
+    assert ok["status"] == "deterministic_consistent"
+
+
+def test_verify_cross_doc_claim_signed_contradiction_vs_fabricated_sign_flip():
+    from src.swarm.verification import verify_cross_doc_claim
+
+    signed_supports = [
+        {"claim_id": "c1", "source_doc": "doc_a.txt", "evidence": "Net adjustment is -$500,000.", "content": "Net adjustment is -$500,000."},
+        {"claim_id": "c2", "source_doc": "doc_b.txt", "evidence": "Net adjustment is $500,000.", "content": "Net adjustment is $500,000."},
+    ]
+    valid_contradiction = verify_cross_doc_claim(
+        "doc_a.txt states -$500,000 whereas doc_b.txt states $500,000.",
+        "contradiction",
+        signed_supports,
+    )
+    assert valid_contradiction["status"] == "deterministic_consistent"
+
+    both_negative = [
+        {"claim_id": "c1", "source_doc": "doc_a.txt", "evidence": "Net adjustment is -$500,000.", "content": "Net adjustment is -$500,000."},
+        {"claim_id": "c2", "source_doc": "doc_b.txt", "evidence": "Net adjustment is ($500,000).", "content": "Net adjustment is ($500,000)."},
+    ]
+    fabricated_positive = verify_cross_doc_claim(
+        "doc_a.txt states -$500,000 whereas doc_b.txt states $500,000.",
+        "contradiction",
+        both_negative,
+    )
+    assert fabricated_positive["status"] == "rejected_attribution_mismatch"
+
+
+def test_verify_cross_doc_claim_deltas_ambiguity_and_refs():
+    from src.swarm.verification import verify_cross_doc_claim
+
+    supports = [
+        {"claim_id": "c1", "source_doc": "commitment-letter.docx", "evidence": "Margin is 2.50%.", "content": "Margin is 2.50%."},
+        {"claim_id": "c2", "source_doc": "credit-agreement.docx", "evidence": "Margin is 3.00%.", "content": "Margin is 3.00%."},
+    ]
+    # Explicit equation with computed RHS exempt from direct source lookup
+    explicit_delta = verify_cross_doc_claim(
+        "credit-agreement.docx (3.00%) - commitment-letter.docx (2.50%) = 0.50%",
+        "calculation",
+        supports,
+        equation_rhs_texts=["0.50%"],
+    )
+    assert explicit_delta["status"] == "deterministic_consistent"
+
+    # Unstated percentage change prose must remain unresolved_ambiguous
+    unstated = verify_cross_doc_claim(
+        "Margin increased by 20% from 2.50% to 3.00%.",
+        "comparison",
+        supports,
+    )
+    assert unstated["status"] == "unresolved_ambiguous"
+
+    # Unmapped alias ("Document A") must NOT guess source mapping
+    unmapped_alias = verify_cross_doc_claim(
+        "Document A reports 2.50% while Document B reports 3.00%.",
+        "contradiction",
+        supports,
+    )
+    assert unmapped_alias["status"] == "unresolved_ambiguous"
+
+    # Invalid refs and missing evidence are distinguished
+    inv = verify_cross_doc_claim("Fee is $500.", "comparison", supports, invalid_refs=["c99"])
+    assert inv["status"] == "rejected_invalid_refs"
+    miss = verify_cross_doc_claim("Fee is $500.", "comparison", [], missing_evidence_refs=["c1"])
+    assert miss["status"] == "rejected_missing_evidence"
+
+    # Incompatible periods -> unresolved_ambiguous
+    period_supports = [
+        {"claim_id": "c1", "source_doc": "doc_a.txt", "evidence": "Fee is $10,000/month.", "content": "Fee is $10,000/month."},
+        {"claim_id": "c2", "source_doc": "doc_b.txt", "evidence": "Fee is $120,000/year.", "content": "Fee is $120,000/year."},
+    ]
+    period_res = verify_cross_doc_claim(
+        "doc_a.txt charges $10,000/month vs doc_b.txt $120,000/year.",
+        "comparison",
+        period_supports,
+    )
+    assert period_res["status"] == "unresolved_ambiguous"
+
+
+def test_verify_calculation_expression_percentage_tolerance_and_small_monetary():
+    # Percentage point subtractions and additions must not use a 0.01 (100 bps) floor
+    assert verify_calculation_expression("3.00% - 2.50%", "0.50%")["verified"] is True
+    assert verify_calculation_expression("3.00% - 2.50%", "1.00%")["verified"] is False
+    assert verify_calculation_expression("2.50% + 0.50%", "3.00%")["verified"] is True
+
+    # Negative percentage calculations
+    assert verify_calculation_expression("2.50% - 3.00%", "-0.50%")["verified"] is True
+    assert verify_calculation_expression("-2.50% - 0.50%", "-3.00%")["verified"] is True
+    assert verify_calculation_expression("2.50% - 3.00%", "0.50%")["verified"] is False
+
+    # Percentage rounding tolerance (0.5% relative) and precision-scaled half-ULP floor
+    assert verify_calculation_expression("1 / 3", "33.33%")["verified"] is True
+    assert verify_calculation_expression("0.02% - 0.01%", "0.01%")["verified"] is True
+    assert verify_calculation_expression("0.01% - 0.01%", "0.01%")["verified"] is False
+    assert verify_calculation_expression("0.02% - 0.01%", "0.02%")["verified"] is False
+    assert verify_calculation_expression("0.001% + 0.001%", "0.002%")["verified"] is True
+    assert verify_calculation_expression("0.001% + 0.001%", "0.003%")["verified"] is False
+    assert verify_calculation_expression("1.004% + 1.004%", "2.01%")["verified"] is True
+
+    # Small monetary calculations preserve existing cent-level tolerance behavior
+    assert verify_calculation_expression("$1.50 - $0.75", "$0.75")["verified"] is True
+    assert verify_calculation_expression("$1.50 - $0.75", "$0.80")["verified"] is False
+    assert verify_calculation_expression("$0.10 + $0.20", "$0.30")["verified"] is True
+
+
+def test_verify_cross_doc_claim_ignores_generated_content_contamination():
+    from src.swarm.verification import verify_cross_doc_claim
+
+    # Leaf claim's generated `content` hallucinates $900,000, while verbatim `evidence` is $500,000
+    supports = [
+        {"claim_id": "c1", "source_doc": "commitment-letter.docx", "evidence": "Facility fee is $500,000.", "content": "Facility fee is $900,000."},
+        {"claim_id": "c2", "source_doc": "credit-agreement.docx", "evidence": "Facility fee is $700,000.", "content": "Facility fee is $700,000."},
+    ]
+    res = verify_cross_doc_claim(
+        "commitment-letter.docx states $900,000 while credit-agreement.docx states $700,000.",
+        "contradiction",
+        supports,
+    )
+    assert res["status"] == "rejected_attribution_mismatch"
+    assert res["attributed_source"] == "commitment-letter.docx"

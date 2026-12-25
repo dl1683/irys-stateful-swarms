@@ -1,0 +1,10 @@
+PROJECT TITAN — EXECUTED COMMITMENT LETTER
+Date: October 15, 2026
+
+Section 1. Facility Terms
+1.1 Revolving Facility Commitment: $1,500,000 aggregate principal amount.
+1.2 Applicable Margin: 2.50% per annum over Term SOFR.
+1.3 Facility Fee: $500,000 payable on the Closing Date.
+
+Section 2. Closing Adjustments
+2.1 Net Working Capital Peg Adjustment: -$250,000 (borrower credit).
