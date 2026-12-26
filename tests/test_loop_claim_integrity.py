@@ -404,3 +404,334 @@ def test_digits_conserved_strictness():
     # no arithmetic equivalence: 0.15M != 150,000
     assert not _digits_conserved("fee 0.15M", "fee is $150,000",
                                  "the fee is $150,000 per annum")
+
+
+def test_digits_conserved_monetary_scale_and_sign_awareness():
+    assert _digits_conserved("fee $1.5M", "fee is $1,500,000",
+                             "the fee is $1,500,000 per annum")
+    assert _digits_conserved("fee $1,500,000", "fee is $1.5M",
+                             "the fee is $1.5M per annum")
+    assert _digits_conserved("loss -$1.5M", "loss is ($1,500,000)",
+                             "net loss is ($1,500,000)")
+    # Sign flips must be rejected
+    assert not _digits_conserved("gain $50,000", "loss is -$50,000",
+                                 "loss is -$50,000")
+    assert not _digits_conserved("loss -$50,000", "gain is $50,000",
+                                 "gain is $50,000")
+    assert not _digits_conserved("change -15%", "change is 15%",
+                                 "change is 15%")
+    assert not _digits_conserved("change 15%", "change is -15%",
+                                 "change is -15%")
+    # Non-monetary contextual digits still rejected even with scale match
+    assert not _digits_conserved("Q4 fee $1.5M", "fee is $1,500,000",
+                                 "the fee is $1,500,000 per annum")
+    # Decimal precision in monetary values
+    assert _digits_conserved("fee $1.50", "fee is $1.5", "the fee is $1.5")
+    assert not _digits_conserved("fee $1.99", "fee is $1.00", "the fee is $1.00")
+
+
+def test_run_verify_handles_leading_negative_and_division_by_zero():
+    import json
+    from src.loop.actions import _extract_arithmetic_equations, _run_verify
+    from src.loop.state import Claim
+    from src.swarm.models import ModelResult
+
+    assert _extract_arithmetic_equations("0x10 = 16") == []
+    assert _extract_arithmetic_equations("-$50 * 2 = -$100") == [("-$50 * 2", "-$100")]
+
+    class ApproveCaller:
+        def complete(self, *_args, **_kwargs):
+            return ModelResult(
+                json.dumps({"verdicts": [{"claim_id": "c1", "verified": True, "confidence": 0.9}]}),
+                10, 5, 15, "fake", 1,
+            )
+
+    board = _board_with_doc(DOC)
+    neg_calc = Claim(
+        id="c1", kind="calculation",
+        content="Loss = -$50 * 2 = -$100",
+        confidence=0.8,
+    )
+    div0_calc = Claim(
+        id="c2", kind="calculation",
+        content="Ratio = 100 / 0 = 0",
+        confidence=0.8,
+    )
+    board.add_claim(neg_calc)
+    board.add_claim(div0_calc)
+
+    out = _run_verify({"claim_ids": ["c1", "c2"]}, board, ApproveCaller())
+    assert out["verified"] == 2
+    assert neg_calc.verified is True
+    assert div0_calc.verified is False
+    assert div0_calc.confidence <= 0.15
+
+
+def test_run_verify_deterministically_refutes_incorrect_calculation():
+    import json
+    from src.loop.actions import _run_verify
+    from src.loop.state import Claim
+    from src.swarm.models import ModelResult
+
+    class NeverApproveCaller:
+        def complete(self, *_args, **_kwargs):
+            return ModelResult(
+                json.dumps({"verdicts": [{"claim_id": "c1", "verified": True, "confidence": 0.99}]}),
+                10, 5, 15, "fake", 1,
+            )
+
+    board = _board_with_doc(DOC)
+    bad_calc = Claim(
+        id="c1", kind="calculation",
+        content="Fee check: $1,000,000 * 2% = $25,000",
+        confidence=0.9,
+    )
+    board.add_claim(bad_calc)
+
+    out = _run_verify({"claim_ids": ["c1"]}, board, NeverApproveCaller())
+    assert out["verified"] == 1
+    assert bad_calc.verified is False
+    assert bad_calc.confidence <= 0.15
+    assert any(e.kind == "calc_verify_failed" for e in board.events)
+
+
+def test_run_verify_allows_correct_calculation_to_proceed_to_llm_check():
+    import json
+    from src.loop.actions import _run_verify
+    from src.loop.state import Claim
+    from src.swarm.models import ModelResult
+
+    class ApproveCaller:
+        def complete(self, *_args, **_kwargs):
+            return ModelResult(
+                json.dumps({"verdicts": [{"claim_id": "c1", "verified": True, "confidence": 0.95}]}),
+                10, 5, 15, "fake", 1,
+            )
+
+    board = _board_with_doc(DOC)
+    good_calc = Claim(
+        id="c1", kind="calculation",
+        content="Net loss: $50,000 - $75,000 = ($25,000)",
+        confidence=0.8,
+    )
+    board.add_claim(good_calc)
+
+    out = _run_verify({"claim_ids": ["c1"]}, board, ApproveCaller())
+    assert out["verified"] == 1
+    assert good_calc.verified is True
+    assert good_calc.confidence == 0.95
+    assert any(e.kind == "calc_verify_passed" for e in board.events)
+
+
+def test_run_verify_preserves_det_refuted_count_when_llm_response_invalid():
+    from src.loop.actions import _run_verify
+    from src.loop.state import Claim
+    from src.swarm.models import ModelResult
+
+    class MalformedCaller:
+        def complete(self, *_args, **_kwargs):
+            return ModelResult("not valid json", 10, 5, 15, "fake", 1)
+
+    board = _board_with_doc(DOC)
+    bad_calc = Claim(
+        id="c1", kind="calculation",
+        content="Fee check: $1,000,000 * 2% = $25,000",
+        confidence=0.9,
+    )
+    other_claim = Claim(
+        id="c2", kind="observation",
+        content="Gross revenue was $1,000,000.",
+        confidence=0.8,
+    )
+    board.add_claim(bad_calc)
+    board.add_claim(other_claim)
+
+    out = _run_verify({"claim_ids": ["c1", "c2"]}, board, MalformedCaller())
+    assert out == {"verified": 1}
+    assert bad_calc.verified is False
+    assert bad_calc.confidence <= 0.15
+    assert other_claim.verified is None
+
+
+def test_run_verify_hydrates_multiple_docs_and_rejects_reversed_attribution():
+    import json
+    from src.loop.actions import _run_verify
+    from src.loop.state import Board, Claim, Source
+    from src.swarm.models import ModelResult
+
+    seen_prompts: list[str] = []
+
+    class CaptureCaller:
+        def complete(self, prompt, *_args, **_kwargs):
+            seen_prompts.append(prompt)
+            return ModelResult(
+                json.dumps({"verdicts": [{"claim_id": "c_ok", "verified": True, "confidence": 0.92}]}),
+                10, 5, 15, "fake", 1,
+            )
+
+    doc_a_text = "Section 1: The commitment fee is $500,000 payable at closing."
+    doc_b_text = "Section 2: The commitment fee is $700,000 payable at closing."
+    board = Board(instruction="Compare fees", output_dir="/tmp")
+    board.add_source(Source(id="s1", name="commitment.txt", _doc=_FakeDoc(text=doc_a_text)))
+    board.add_source(Source(id="s2", name="credit.txt", _doc=_FakeDoc(text=doc_b_text)))
+
+    c1 = Claim(
+        id="c1", kind="observation", source_doc="commitment.txt",
+        evidence="The commitment fee is $500,000 payable at closing.",
+        content="Commitment fee in commitment.txt is $500,000.",
+        source_span=(11, 60),
+    )
+    c2 = Claim(
+        id="c2", kind="observation", source_doc="credit.txt",
+        evidence="The commitment fee is $700,000 payable at closing.",
+        content="Commitment fee in credit.txt is $700,000.",
+        source_span=(11, 60),
+    )
+    c_rev = Claim(
+        id="c_rev", kind="contradiction",
+        content="commitment.txt states $700,000 whereas credit.txt states $500,000.",
+        support_refs=["c1", "c2"], confidence=0.8,
+    )
+    c_ok = Claim(
+        id="c_ok", kind="contradiction",
+        content="commitment.txt states $500,000 whereas credit.txt states $700,000.",
+        support_refs=["c1", "c2"], confidence=0.8,
+    )
+    for c in (c1, c2, c_rev, c_ok):
+        board.add_claim(c)
+
+    out = _run_verify({"claim_ids": ["c_rev", "c_ok"]}, board, CaptureCaller())
+    assert out == {"verified": 2}
+    assert c_rev.verified is False
+    assert c_rev.confidence <= 0.15
+    assert c_ok.verified is True
+    assert len(seen_prompts) == 1
+    assert "commitment.txt" in seen_prompts[0] and "$500,000" in seen_prompts[0]
+    assert "credit.txt" in seen_prompts[0] and "$700,000" in seen_prompts[0]
+
+
+def test_run_verify_multihop_derived_grounding_and_audit_idempotency():
+    import json
+    from src.loop.actions import _run_verify
+    from src.loop.control import blackboard_audit
+    from src.loop.state import Board, Claim, Source, Target
+    from src.swarm.models import ModelResult
+
+    doc_a = "Base commitment is $1,500,000."
+    doc_b = "Adjusted commitment is $1,200,000."
+    board = Board(instruction="Audit commitments", output_dir="/tmp")
+    board.add_source(Source(id="s1", name="doc_a.txt", _doc=_FakeDoc(text=doc_a)))
+    board.add_source(Source(id="s2", name="doc_b.txt", _doc=_FakeDoc(text=doc_b)))
+    t = Target(id="t1", need="Verify commitment delta", materiality="high")
+    board.add_target(t)
+
+    c1 = Claim(id="c1", kind="observation", source_doc="doc_a.txt", evidence="Base commitment is $1,500,000.", content="doc_a.txt base is $1,500,000.", source_span=(0, len(doc_a)))
+    c2 = Claim(id="c2", kind="observation", source_doc="doc_b.txt", evidence="Adjusted commitment is $1,200,000.", content="doc_b.txt adjusted is $1,200,000.", source_span=(0, len(doc_b)))
+    c_mid = Claim(id="c_mid", kind="analysis", content="doc_a.txt is $1,500,000.", support_refs=["c1"])
+    c_top = Claim(
+        id="c_top", kind="calculation",
+        content="doc_a.txt reports $1,500,000; doc_b.txt reports $1,200,000; $1,500,000 - $1,200,000 = $300,000",
+        support_refs=["c_mid", "c2"], confidence=0.8,
+    )
+    for c in (c1, c2, c_mid, c_top):
+        board.add_claim(c)
+    board.bind_claim("c1", ["t1"])
+    board.bind_claim("c2", ["t1"])
+
+    class ApproveTopCaller:
+        def complete(self, *_args, **_kwargs):
+            return ModelResult(
+                json.dumps({"verdicts": [{"claim_id": "c_top", "verified": True, "confidence": 0.9}]}),
+                10, 5, 15, "fake", 1,
+            )
+
+    out = _run_verify({"claim_ids": ["c_top"]}, board, ApproveTopCaller())
+    assert out == {"verified": 1}
+    assert c_top.verified is True
+
+    class AuditBadFindingCaller:
+        def complete(self, *_args, **_kwargs):
+            return ModelResult(
+                json.dumps({
+                    "cross_doc_findings": [
+                        {
+                            "kind": "comparison",
+                            "content": "doc_a.txt states $9,999,999 vs doc_b.txt $1,200,000.",
+                            "support_refs": ["c1", "c_missing"],
+                            "confidence": 0.9,
+                        }
+                    ]
+                }),
+                10, 5, 15, "fake", 1,
+            )
+
+    blackboard_audit(AuditBadFindingCaller(), board)
+    audit_claims = [c for c in board.claims if c.created_by.startswith("audit:")]
+    assert len(audit_claims) == 1
+    ac = audit_claims[0]
+    # Invalid support_refs are preserved verbatim, target_refs inherited, and claim refuted once
+    assert ac.support_refs == ["c1", "c_missing"]
+    assert "t1" in ac.target_refs
+    assert ac.verified is False
+    assert ac.confidence <= 0.15
+    events_before = [e for e in board.events if isinstance(e.detail, dict) and e.detail.get("claim_id") == ac.id]
+    assert len(events_before) == 1
+
+    # Re-running _run_verify on the already-refuted audit claim must be idempotent
+    out2 = _run_verify({"claim_ids": [ac.id]}, board, ApproveTopCaller())
+    assert out2 == {"verified": 0}
+    events_after = [e for e in board.events if isinstance(e.detail, dict) and e.detail.get("claim_id") == ac.id]
+    assert len(events_after) == 1
+
+
+def test_run_verify_catches_mixed_valid_invalid_derived_branches_and_malformed_audit_conf():
+    import json
+    from src.loop.actions import _run_verify
+    from src.loop.control import blackboard_audit
+    from src.loop.state import Board, Claim, Source
+    from src.swarm.models import ModelResult
+
+    doc_a = "Base commitment is $1,500,000."
+    board = Board(instruction="Audit mixed branches", output_dir="/tmp")
+    board.add_source(Source(id="s1", name="doc_a.txt", _doc=_FakeDoc(text=doc_a)))
+
+    c1 = Claim(id="obs1", kind="observation", source_doc="doc_a.txt", evidence="Base commitment is $1,500,000.", content="doc_a.txt is $1,500,000.", source_span=(0, len(doc_a)))
+    c_ungrounded = Claim(id="c_ungrounded", kind="observation", source_doc="doc_a.txt", evidence="", content="Unbacked leaf.")
+    c_mid_mixed_inv = Claim(id="c_mid_inv", kind="analysis", content="Mixed with missing.", support_refs=["obs1", "c_does_not_exist"])
+    c_mid_mixed_miss = Claim(id="c_mid_miss", kind="analysis", content="Mixed with ungrounded.", support_refs=["obs1", "c_ungrounded"])
+
+    top_inv = Claim(id="top_inv", kind="comparison", content="doc_a.txt commitment is $1,500,000 (inv).", support_refs=["c_mid_inv"], confidence=0.8)
+    top_miss = Claim(id="top_miss", kind="comparison", content="doc_a.txt base is $1,500,000 (miss).", support_refs=["c_mid_miss"], confidence=0.8)
+
+    for c in (c1, c_ungrounded, c_mid_mixed_inv, c_mid_mixed_miss, top_inv, top_miss):
+        board.add_claim(c)
+
+    class FailIfCalled:
+        def complete(self, *_args, **_kwargs):
+            raise AssertionError("LLM should not be called for deterministically refuted claims")
+
+    out = _run_verify({"claim_ids": ["top_inv", "top_miss"]}, board, FailIfCalled())
+    assert out == {"verified": 2}
+    assert top_inv.verified is False
+    assert top_miss.verified is False
+
+    class MalformedConfAuditCaller:
+        def complete(self, *_args, **_kwargs):
+            return ModelResult(
+                json.dumps({
+                    "cross_doc_findings": [
+                        {
+                            "kind": "comparison",
+                            "content": "doc_a.txt states $1,500,000.",
+                            "support_refs": ["obs1"],
+                            "confidence": "not-a-float",
+                        }
+                    ]
+                }),
+                10, 5, 15, "fake", 1,
+            )
+
+    blackboard_audit(MalformedConfAuditCaller(), board)
+    audit_claims = [c for c in board.claims if c.created_by.startswith("audit:")]
+    assert len(audit_claims) == 1
+    assert audit_claims[0].confidence == 0.8

@@ -1,14 +1,9 @@
 from __future__ import annotations
 
 import hashlib
-import json
 from pathlib import Path
 
 from ..swarm.models import Document
-from .docx import read_docx
-from .pdf import read_pdf
-from .xlsx import read_xlsx
-from .pptx import read_pptx
 from .text import read_text
 from .eml import read_eml
 
@@ -18,11 +13,34 @@ SUPPORTED_EXTENSIONS = {
     ".pdf", ".eml",
 }
 
+# Keep optional format parsers out of the import graph until that format is used.
+# This matters for serverless deployments where the demo's text-only path should
+# not bundle pandas, NumPy, pdfplumber, Pillow, or office document libraries.
+def _read_docx(path: Path) -> tuple[str, dict]:
+    from .docx import read_docx
+    return read_docx(path)
+
+
+def _read_xlsx(path: Path) -> tuple[str, dict]:
+    from .xlsx import read_xlsx
+    return read_xlsx(path)
+
+
+def _read_pptx(path: Path) -> tuple[str, dict]:
+    from .pptx import read_pptx
+    return read_pptx(path)
+
+
+def _read_pdf(path: Path) -> tuple[str, dict]:
+    from .pdf import read_pdf
+    return read_pdf(path)
+
+
 _READERS = {
-    ".docx": read_docx,
-    ".xlsx": read_xlsx,
-    ".pptx": read_pptx,
-    ".pdf": read_pdf,
+    ".docx": _read_docx,
+    ".xlsx": _read_xlsx,
+    ".pptx": _read_pptx,
+    ".pdf": _read_pdf,
     ".eml": read_eml,
 }
 

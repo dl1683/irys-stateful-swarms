@@ -1,0 +1,696 @@
+{
+  "metadata": {
+    "repo_root": "D:\\workspace\\irys\\irys-stateful-swarms",
+    "git_sha": "df4904836f9132288ecc110192798d59ab00f943",
+    "git_dirty": true,
+    "python_version": "3.14.7",
+    "platform": "Windows-11-10.0.26300-SP0",
+    "dataset_path": "D:\\workspace\\irys\\irys-stateful-swarms\\benchmarks\\numeric_verification\\data\\cases.jsonl",
+    "dataset_sha256": "92a9b03caf60b91ab2aa951068777d6c8afe41732d23c389bacf3ce7f04f4e4f"
+  },
+  "metrics": {
+    "total_cases": 57,
+    "correct_classifications": 57,
+    "accuracy": 1.0,
+    "binary_confusion": {
+      "tp": 26,
+      "fp": 0,
+      "tn": 21,
+      "fn": 0
+    },
+    "precision": 1.0,
+    "recall": 1.0,
+    "false_acceptance_rate": 0.0,
+    "false_rejection_rate": 0.0,
+    "total_latency_ms": 1.989,
+    "mean_latency_ms": 0.0349,
+    "by_category": {
+      "accounting_notation": {
+        "total": 4,
+        "correct": 4,
+        "errors": 0,
+        "accuracy": 1.0
+      },
+      "arithmetic_correctness": {
+        "total": 5,
+        "correct": 5,
+        "errors": 0,
+        "accuracy": 1.0
+      },
+      "decimal_precision": {
+        "total": 4,
+        "correct": 4,
+        "errors": 0,
+        "accuracy": 1.0
+      },
+      "division_by_zero": {
+        "total": 3,
+        "correct": 3,
+        "errors": 0,
+        "accuracy": 1.0
+      },
+      "evidence_grounding": {
+        "total": 4,
+        "correct": 4,
+        "errors": 0,
+        "accuracy": 1.0
+      },
+      "false_accept_reject": {
+        "total": 4,
+        "correct": 4,
+        "errors": 0,
+        "accuracy": 1.0
+      },
+      "hexadecimal": {
+        "total": 3,
+        "correct": 3,
+        "errors": 0,
+        "accuracy": 1.0
+      },
+      "kmb_normalization": {
+        "total": 5,
+        "correct": 5,
+        "errors": 0,
+        "accuracy": 1.0
+      },
+      "malformed_expression": {
+        "total": 4,
+        "correct": 4,
+        "errors": 0,
+        "accuracy": 1.0
+      },
+      "negative_monetary": {
+        "total": 4,
+        "correct": 4,
+        "errors": 0,
+        "accuracy": 1.0
+      },
+      "negative_multiplication": {
+        "total": 6,
+        "correct": 6,
+        "errors": 0,
+        "accuracy": 1.0
+      },
+      "positive_monetary": {
+        "total": 3,
+        "correct": 3,
+        "errors": 0,
+        "accuracy": 1.0
+      },
+      "sign_mismatch": {
+        "total": 5,
+        "correct": 5,
+        "errors": 0,
+        "accuracy": 1.0
+      },
+      "variable_x": {
+        "total": 3,
+        "correct": 3,
+        "errors": 0,
+        "accuracy": 1.0
+      }
+    },
+    "latency_stats": {
+      "warmups": 2,
+      "reps": 20,
+      "suite_mean_ms": 2.0851,
+      "suite_median_ms": 2.0245,
+      "suite_stdev_ms": 0.1441,
+      "suite_min_ms": 1.9591,
+      "suite_max_ms": 2.4542,
+      "per_case_mean_ms": 0.0366
+    }
+  },
+  "cases": [
+    {
+      "id": "pos_mon_01",
+      "category": "positive_monetary",
+      "surface": "verify_deterministic",
+      "expected": true,
+      "actual": true,
+      "correct": true,
+      "error": null,
+      "latency_ms": 0.0368
+    },
+    {
+      "id": "pos_mon_02",
+      "category": "positive_monetary",
+      "surface": "verify_deterministic",
+      "expected": true,
+      "actual": true,
+      "correct": true,
+      "error": null,
+      "latency_ms": 0.0365
+    },
+    {
+      "id": "pos_mon_03",
+      "category": "positive_monetary",
+      "surface": "verify_deterministic",
+      "expected": false,
+      "actual": false,
+      "correct": true,
+      "error": null,
+      "latency_ms": 0.0301
+    },
+    {
+      "id": "neg_mon_01",
+      "category": "negative_monetary",
+      "surface": "verify_deterministic",
+      "expected": true,
+      "actual": true,
+      "correct": true,
+      "error": null,
+      "latency_ms": 0.0326
+    },
+    {
+      "id": "neg_mon_02",
+      "category": "negative_monetary",
+      "surface": "verify_deterministic",
+      "expected": true,
+      "actual": true,
+      "correct": true,
+      "error": null,
+      "latency_ms": 0.033
+    },
+    {
+      "id": "neg_mon_03",
+      "category": "negative_monetary",
+      "surface": "value_survives_in_text",
+      "expected": true,
+      "actual": true,
+      "correct": true,
+      "error": null,
+      "latency_ms": 0.0129
+    },
+    {
+      "id": "neg_mon_04",
+      "category": "negative_monetary",
+      "surface": "verify_deterministic",
+      "expected": false,
+      "actual": false,
+      "correct": true,
+      "error": null,
+      "latency_ms": 0.0294
+    },
+    {
+      "id": "acct_01",
+      "category": "accounting_notation",
+      "surface": "verify_deterministic",
+      "expected": true,
+      "actual": true,
+      "correct": true,
+      "error": null,
+      "latency_ms": 0.0284
+    },
+    {
+      "id": "acct_02",
+      "category": "accounting_notation",
+      "surface": "verify_deterministic",
+      "expected": true,
+      "actual": true,
+      "correct": true,
+      "error": null,
+      "latency_ms": 0.0333
+    },
+    {
+      "id": "acct_03",
+      "category": "accounting_notation",
+      "surface": "value_survives_in_text",
+      "expected": true,
+      "actual": true,
+      "correct": true,
+      "error": null,
+      "latency_ms": 0.0128
+    },
+    {
+      "id": "acct_04",
+      "category": "accounting_notation",
+      "surface": "verify_deterministic",
+      "expected": false,
+      "actual": false,
+      "correct": true,
+      "error": null,
+      "latency_ms": 0.0277
+    },
+    {
+      "id": "dec_01",
+      "category": "decimal_precision",
+      "surface": "verify_deterministic",
+      "expected": true,
+      "actual": true,
+      "correct": true,
+      "error": null,
+      "latency_ms": 0.0275
+    },
+    {
+      "id": "dec_02",
+      "category": "decimal_precision",
+      "surface": "verify_deterministic",
+      "expected": true,
+      "actual": true,
+      "correct": true,
+      "error": null,
+      "latency_ms": 0.032
+    },
+    {
+      "id": "dec_03",
+      "category": "decimal_precision",
+      "surface": "verify_deterministic",
+      "expected": false,
+      "actual": false,
+      "correct": true,
+      "error": null,
+      "latency_ms": 0.0269
+    },
+    {
+      "id": "dec_04",
+      "category": "decimal_precision",
+      "surface": "verify_deterministic",
+      "expected": false,
+      "actual": false,
+      "correct": true,
+      "error": null,
+      "latency_ms": 0.0297
+    },
+    {
+      "id": "kmb_01",
+      "category": "kmb_normalization",
+      "surface": "digits_conserved",
+      "expected": true,
+      "actual": true,
+      "correct": true,
+      "error": null,
+      "latency_ms": 0.0465
+    },
+    {
+      "id": "kmb_02",
+      "category": "kmb_normalization",
+      "surface": "digits_conserved",
+      "expected": true,
+      "actual": true,
+      "correct": true,
+      "error": null,
+      "latency_ms": 0.0431
+    },
+    {
+      "id": "kmb_03",
+      "category": "kmb_normalization",
+      "surface": "digits_conserved",
+      "expected": false,
+      "actual": false,
+      "correct": true,
+      "error": null,
+      "latency_ms": 0.0139
+    },
+    {
+      "id": "kmb_04",
+      "category": "kmb_normalization",
+      "surface": "verify_calculation_expression",
+      "expected": true,
+      "actual": true,
+      "correct": true,
+      "error": null,
+      "latency_ms": 0.0467
+    },
+    {
+      "id": "kmb_05",
+      "category": "kmb_normalization",
+      "surface": "verify_calculation_expression",
+      "expected": true,
+      "actual": true,
+      "correct": true,
+      "error": null,
+      "latency_ms": 0.0416
+    },
+    {
+      "id": "sign_01",
+      "category": "sign_mismatch",
+      "surface": "digits_conserved",
+      "expected": false,
+      "actual": false,
+      "correct": true,
+      "error": null,
+      "latency_ms": 0.0157
+    },
+    {
+      "id": "sign_02",
+      "category": "sign_mismatch",
+      "surface": "digits_conserved",
+      "expected": false,
+      "actual": false,
+      "correct": true,
+      "error": null,
+      "latency_ms": 0.0121
+    },
+    {
+      "id": "sign_03",
+      "category": "sign_mismatch",
+      "surface": "digits_conserved",
+      "expected": false,
+      "actual": false,
+      "correct": true,
+      "error": null,
+      "latency_ms": 0.0095
+    },
+    {
+      "id": "sign_04",
+      "category": "sign_mismatch",
+      "surface": "value_survives_in_text",
+      "expected": false,
+      "actual": false,
+      "correct": true,
+      "error": null,
+      "latency_ms": 0.0105
+    },
+    {
+      "id": "sign_05",
+      "category": "sign_mismatch",
+      "surface": "digits_conserved",
+      "expected": true,
+      "actual": true,
+      "correct": true,
+      "error": null,
+      "latency_ms": 0.0365
+    },
+    {
+      "id": "arith_01",
+      "category": "arithmetic_correctness",
+      "surface": "verify_calculation_expression",
+      "expected": true,
+      "actual": true,
+      "correct": true,
+      "error": null,
+      "latency_ms": 0.0342
+    },
+    {
+      "id": "arith_02",
+      "category": "arithmetic_correctness",
+      "surface": "verify_calculation_expression",
+      "expected": true,
+      "actual": true,
+      "correct": true,
+      "error": null,
+      "latency_ms": 0.031
+    },
+    {
+      "id": "arith_03",
+      "category": "arithmetic_correctness",
+      "surface": "verify_calculation_expression",
+      "expected": false,
+      "actual": false,
+      "correct": true,
+      "error": null,
+      "latency_ms": 0.0309
+    },
+    {
+      "id": "arith_04",
+      "category": "arithmetic_correctness",
+      "surface": "run_verify",
+      "expected": false,
+      "actual": false,
+      "correct": true,
+      "error": null,
+      "latency_ms": 0.0768
+    },
+    {
+      "id": "arith_05",
+      "category": "arithmetic_correctness",
+      "surface": "run_verify",
+      "expected": true,
+      "actual": true,
+      "correct": true,
+      "error": null,
+      "latency_ms": 0.1046
+    },
+    {
+      "id": "div0_01",
+      "category": "division_by_zero",
+      "surface": "verify_calculation_expression",
+      "expected": null,
+      "actual": null,
+      "correct": true,
+      "error": null,
+      "latency_ms": 0.028
+    },
+    {
+      "id": "div0_02",
+      "category": "division_by_zero",
+      "surface": "run_verify",
+      "expected": false,
+      "actual": false,
+      "correct": true,
+      "error": null,
+      "latency_ms": 0.0714
+    },
+    {
+      "id": "div0_03",
+      "category": "division_by_zero",
+      "surface": "run_verify",
+      "expected": false,
+      "actual": false,
+      "correct": true,
+      "error": null,
+      "latency_ms": 0.0664
+    },
+    {
+      "id": "negmul_01",
+      "category": "negative_multiplication",
+      "surface": "verify_calculation_expression",
+      "expected": true,
+      "actual": true,
+      "correct": true,
+      "error": null,
+      "latency_ms": 0.0256
+    },
+    {
+      "id": "negmul_02",
+      "category": "negative_multiplication",
+      "surface": "verify_calculation_expression",
+      "expected": true,
+      "actual": true,
+      "correct": true,
+      "error": null,
+      "latency_ms": 0.0237
+    },
+    {
+      "id": "negmul_03",
+      "category": "negative_multiplication",
+      "surface": "verify_calculation_expression",
+      "expected": true,
+      "actual": true,
+      "correct": true,
+      "error": null,
+      "latency_ms": 0.0298
+    },
+    {
+      "id": "negmul_04",
+      "category": "negative_multiplication",
+      "surface": "run_verify",
+      "expected": true,
+      "actual": true,
+      "correct": true,
+      "error": null,
+      "latency_ms": 0.0853
+    },
+    {
+      "id": "negmul_05",
+      "category": "negative_multiplication",
+      "surface": "run_verify",
+      "expected": true,
+      "actual": true,
+      "correct": true,
+      "error": null,
+      "latency_ms": 0.0908
+    },
+    {
+      "id": "negmul_06",
+      "category": "negative_multiplication",
+      "surface": "run_verify",
+      "expected": false,
+      "actual": false,
+      "correct": true,
+      "error": null,
+      "latency_ms": 0.0545
+    },
+    {
+      "id": "hex_01",
+      "category": "hexadecimal",
+      "surface": "normalize_expression",
+      "expected": "0x10 + 1",
+      "actual": "0x10 + 1",
+      "correct": true,
+      "error": null,
+      "latency_ms": 0.0083
+    },
+    {
+      "id": "hex_02",
+      "category": "hexadecimal",
+      "surface": "normalize_expression",
+      "expected": "0XFF + 1",
+      "actual": "0XFF + 1",
+      "correct": true,
+      "error": null,
+      "latency_ms": 0.0061
+    },
+    {
+      "id": "hex_03",
+      "category": "hexadecimal",
+      "surface": "run_verify",
+      "expected": true,
+      "actual": true,
+      "correct": true,
+      "error": null,
+      "latency_ms": 0.0525
+    },
+    {
+      "id": "varx_01",
+      "category": "variable_x",
+      "surface": "verify_calculation_expression",
+      "expected": null,
+      "actual": null,
+      "correct": true,
+      "error": null,
+      "latency_ms": 0.0278
+    },
+    {
+      "id": "varx_02",
+      "category": "variable_x",
+      "surface": "verify_calculation_expression",
+      "expected": null,
+      "actual": null,
+      "correct": true,
+      "error": null,
+      "latency_ms": 0.0221
+    },
+    {
+      "id": "varx_03",
+      "category": "variable_x",
+      "surface": "normalize_expression",
+      "expected": "fixed_cost + tax",
+      "actual": "fixed_cost + tax",
+      "correct": true,
+      "error": null,
+      "latency_ms": 0.0068
+    },
+    {
+      "id": "mal_01",
+      "category": "malformed_expression",
+      "surface": "verify_calculation_expression",
+      "expected": null,
+      "actual": null,
+      "correct": true,
+      "error": null,
+      "latency_ms": 0.0284
+    },
+    {
+      "id": "mal_02",
+      "category": "malformed_expression",
+      "surface": "verify_calculation_expression",
+      "expected": null,
+      "actual": null,
+      "correct": true,
+      "error": null,
+      "latency_ms": 0.0051
+    },
+    {
+      "id": "mal_03",
+      "category": "malformed_expression",
+      "surface": "verify_calculation_expression",
+      "expected": null,
+      "actual": null,
+      "correct": true,
+      "error": null,
+      "latency_ms": 0.0162
+    },
+    {
+      "id": "mal_04",
+      "category": "malformed_expression",
+      "surface": "verify_calculation_expression",
+      "expected": null,
+      "actual": null,
+      "correct": true,
+      "error": null,
+      "latency_ms": 0.0264
+    },
+    {
+      "id": "evid_01",
+      "category": "evidence_grounding",
+      "surface": "digits_conserved",
+      "expected": true,
+      "actual": true,
+      "correct": true,
+      "error": null,
+      "latency_ms": 0.0514
+    },
+    {
+      "id": "evid_02",
+      "category": "evidence_grounding",
+      "surface": "digits_conserved",
+      "expected": false,
+      "actual": false,
+      "correct": true,
+      "error": null,
+      "latency_ms": 0.0237
+    },
+    {
+      "id": "evid_03",
+      "category": "evidence_grounding",
+      "surface": "digits_conserved",
+      "expected": false,
+      "actual": false,
+      "correct": true,
+      "error": null,
+      "latency_ms": 0.0128
+    },
+    {
+      "id": "evid_04",
+      "category": "evidence_grounding",
+      "surface": "digits_conserved",
+      "expected": false,
+      "actual": false,
+      "correct": true,
+      "error": null,
+      "latency_ms": 0.0269
+    },
+    {
+      "id": "far_01",
+      "category": "false_accept_reject",
+      "surface": "verify_deterministic",
+      "expected": false,
+      "actual": false,
+      "correct": true,
+      "error": null,
+      "latency_ms": 0.0561
+    },
+    {
+      "id": "far_02",
+      "category": "false_accept_reject",
+      "surface": "verify_deterministic",
+      "expected": false,
+      "actual": false,
+      "correct": true,
+      "error": null,
+      "latency_ms": 0.0341
+    },
+    {
+      "id": "far_03",
+      "category": "false_accept_reject",
+      "surface": "verify_deterministic",
+      "expected": true,
+      "actual": true,
+      "correct": true,
+      "error": null,
+      "latency_ms": 0.0328
+    },
+    {
+      "id": "far_04",
+      "category": "false_accept_reject",
+      "surface": "run_verify",
+      "expected": false,
+      "actual": false,
+      "correct": true,
+      "error": null,
+      "latency_ms": 0.0932
+    }
+  ]
+}

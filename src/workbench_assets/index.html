@@ -1,0 +1,279 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Financial Document Verification Workbench — Irys Prove &amp; Build</title>
+  <link rel="stylesheet" href="/assets/styles.css">
+</head>
+<body>
+<div class="app-shell">
+  <header class="topbar">
+    <div class="topbar-inner">
+      <div class="brand">
+        <div class="brand-mark" aria-hidden="true">
+          <svg width="20" height="20" viewBox="0 0 20 20" fill="none">
+            <rect x="2" y="2" width="7" height="7" rx="1.5" fill="#51FFD6"/>
+            <rect x="11" y="2" width="7" height="7" rx="1.5" stroke="#FFFFFF" stroke-width="1.5"/>
+            <rect x="2" y="11" width="7" height="7" rx="1.5" stroke="#FFFFFF" stroke-width="1.5"/>
+            <rect x="11" y="11" width="7" height="7" rx="1.5" fill="#FFFFFF"/>
+          </svg>
+        </div>
+        <div>
+          <div class="brand-title-row">
+            <h1 class="brand-title">Financial Document Verification Workbench</h1>
+            <span class="community-pill">Community Build · IRYS Prove &amp; Build</span>
+          </div>
+          <p class="brand-sub">Cross-document financial due diligence, figure attribution, and auditable evidence tracing</p>
+        </div>
+      </div>
+
+      <div class="topbar-controls">
+        <label for="modeSelect" class="sr-only">Verification Mode</label>
+        <select id="modeSelect" class="mode-select" aria-label="Verification Mode">
+          <option value="offline">Offline Deterministic Audit (Pre-Extracted Claims)</option>
+          <option value="live">Live Document Extraction &amp; AI Verification</option>
+        </select>
+        <button id="runAuditBtn" class="btn btn-primary" type="button">
+          <span class="btn-dot" aria-hidden="true"></span>
+          <span id="runAuditLabel">Run Audit</span>
+        </button>
+        <a id="exportJsonBtn" class="btn btn-secondary" href="/api/report.json" target="_blank" rel="noopener" hidden>Export JSON</a>
+        <a id="exportHtmlBtn" class="btn btn-secondary" href="/api/report.html" target="_blank" rel="noopener" hidden>HTML Report</a>
+      </div>
+    </div>
+
+    <nav class="nav-bar" aria-label="Workbench Sections">
+      <div class="nav-inner" role="tablist" aria-label="Due Diligence Views">
+        <button class="nav-tab" role="tab" id="tab-overview" aria-selected="true" aria-controls="panel-overview" data-view="overview" type="button">
+          Overview
+        </button>
+        <button class="nav-tab" role="tab" id="tab-documents" aria-selected="false" aria-controls="panel-documents" data-view="documents" type="button">
+          Documents <span class="nav-count" id="navCountDocs">0</span>
+        </button>
+        <button class="nav-tab" role="tab" id="tab-findings" aria-selected="false" aria-controls="panel-findings" data-view="findings" type="button">
+          Findings <span class="nav-count" id="navCountFindings">Not run</span>
+        </button>
+        <button class="nav-tab" role="tab" id="tab-evidence" aria-selected="false" aria-controls="panel-evidence" data-view="evidence" type="button">
+          Evidence review
+        </button>
+        <button class="nav-tab" role="tab" id="tab-report" aria-selected="false" aria-controls="panel-report" data-view="report" type="button">
+          Audit report
+        </button>
+      </div>
+    </nav>
+  </header>
+
+  <main class="main-wrap">
+    <div id="modeBanner" class="mode-banner" role="status">
+      <div id="modeBannerText">
+        <strong>Offline Deterministic Audit:</strong> Ingests the bundled 4-document deal pack and runs deterministic numeric, sign, arithmetic, and attribution checks on pre-extracted claims. Semantic confirmation remains pending without Live AI mode.
+      </div>
+      <span id="auditTimestamp" class="mono muted">Not yet run</span>
+    </div>
+
+    <div id="alertBanner" class="alert-banner" role="alert" aria-live="polite"></div>
+
+    <!-- OVERVIEW -->
+    <section id="panel-overview" class="view-panel active" role="tabpanel" aria-labelledby="tab-overview">
+      <div class="section-header">
+        <div>
+          <h2 class="section-title" id="overviewTxName">Financial Deal Pack Review</h2>
+          <p class="section-subtitle" id="overviewTxStatus">Ready to audit. Select a mode above and click Run Audit to verify cross-document figures.</p>
+        </div>
+        <div style="display:flex;gap:8px;flex-wrap:wrap;">
+          <button class="btn btn-secondary btn-sm" type="button" data-goto="findings">Review Findings</button>
+          <button class="btn btn-secondary btn-sm" type="button" data-goto="evidence">Inspect Evidence</button>
+        </div>
+      </div>
+
+      <div class="kpi-grid">
+        <div class="kpi-card">
+          <div class="kpi-label">Documents Loaded</div>
+          <div class="kpi-value" id="kpiDocs">-</div>
+          <div class="kpi-hint">Ingested source files</div>
+        </div>
+        <div class="kpi-card">
+          <div class="kpi-label">Findings Requiring Attention</div>
+          <div class="kpi-value" id="kpiAttention" style="color:var(--bad-fg)">-</div>
+          <div class="kpi-hint">Rejected claims &amp; discrepancies</div>
+        </div>
+        <div class="kpi-card">
+          <div class="kpi-label">Source-Supported Checks</div>
+          <div class="kpi-value" id="kpiSupported" style="color:var(--ok-fg)">-</div>
+          <div class="kpi-hint">Matching figures &amp; math (semantic check separate)</div>
+        </div>
+        <div class="kpi-card">
+          <div class="kpi-label">Discrepancies</div>
+          <div class="kpi-value" id="kpiDiscrepancies" style="color:var(--disc-fg)">-</div>
+          <div class="kpi-hint">Cross-document differences</div>
+        </div>
+        <div class="kpi-card">
+          <div class="kpi-label">Unresolved Items</div>
+          <div class="kpi-value" id="kpiUnresolved" style="color:var(--warn-fg)">-</div>
+          <div class="kpi-hint">Pending review or semantic check</div>
+        </div>
+      </div>
+
+      <div class="two-col">
+        <div class="card">
+          <h3 class="card-title">Audit Scope &amp; Instruction</h3>
+          <label for="auditInstruction" class="sr-only">Audit Instruction</label>
+          <textarea id="auditInstruction" class="instruction-input" rows="3">Audit financial terms, fees, margins, and working capital adjustments across the Commitment Letter, Draft Credit Agreement, Fee Schedule, and Financial Model.</textarea>
+          <p class="muted" style="margin:10px 0 0;font-size:12.5px;">
+            Every check traces cited figures back to verbatim source excerpts. Numerical discrepancies and rejected claims are never masked as verified.
+          </p>
+        </div>
+
+        <div class="card">
+          <h3 class="card-title">Recent Audit Activity</h3>
+          <div id="activityFeed" class="muted">Run an audit to view verification activity.</div>
+        </div>
+      </div>
+
+      <div class="card" style="padding:0;overflow:hidden;">
+        <div style="padding:14px 18px;border-bottom:1px solid var(--border);display:flex;justify-content:space-between;align-items:center;gap:12px;flex-wrap:wrap;">
+          <h3 class="card-title" style="margin:0;">Findings Preview</h3>
+          <button class="btn btn-secondary btn-sm" type="button" data-goto="findings">Open Full Findings Table</button>
+        </div>
+        <div id="overviewFindingsPreview" style="padding:18px;" class="muted">
+          Run an audit to preview cross-document findings, document references, and review status.
+        </div>
+      </div>
+    </section>
+
+    <!-- DOCUMENTS -->
+    <section id="panel-documents" class="view-panel" role="tabpanel" aria-labelledby="tab-documents">
+      <div class="section-header">
+        <div>
+          <h2 class="section-title">Source Documents</h2>
+          <p class="section-subtitle">Ingested transaction files, metadata extracted from headers, and linked evidence references.</p>
+        </div>
+      </div>
+
+      <div class="docs-layout">
+        <div class="table-wrap">
+          <table>
+            <thead>
+              <tr>
+                <th>Document Name</th>
+                <th>Document Type</th>
+                <th>Version / Date</th>
+                <th>Processing Status</th>
+                <th>Evidence Refs</th>
+              </tr>
+            </thead>
+            <tbody id="documentsTableBody">
+              <tr><td colspan="5" class="muted">Loading source documents...</td></tr>
+            </tbody>
+          </table>
+        </div>
+
+        <div class="card" id="docDetailCard">
+          <h3 class="card-title">Source Preview</h3>
+          <div id="docDetailBody" class="muted">Select a document from the table to inspect its full text and linked findings.</div>
+        </div>
+      </div>
+    </section>
+
+    <!-- FINDINGS -->
+    <section id="panel-findings" class="view-panel" role="tabpanel" aria-labelledby="tab-findings">
+      <div class="section-header">
+        <div>
+          <h2 class="section-title">Audit Findings</h2>
+          <p class="section-subtitle">Cross-document claims evaluated for source attribution, sign consistency, and arithmetic accuracy.</p>
+        </div>
+      </div>
+
+      <div class="toolbar">
+        <label for="findingSearch" class="sr-only">Search findings</label>
+        <input id="findingSearch" class="search-input" type="search" placeholder="Search claims, documents, figures, or explanations...">
+        <label for="outcomeFilter" class="sr-only">Filter by verification outcome</label>
+        <select id="outcomeFilter" class="filter-select">
+          <option value="all">All Outcomes</option>
+          <option value="rejected">Claim Rejected</option>
+          <option value="discrepancy">Discrepancy Detected</option>
+          <option value="review">Needs Human Review</option>
+          <option value="supported">Source Supported</option>
+          <option value="verified">Verified</option>
+        </select>
+        <label for="severityFilter" class="sr-only">Filter by severity</label>
+        <select id="severityFilter" class="filter-select">
+          <option value="all">All Severities</option>
+          <option value="critical">Critical</option>
+          <option value="warning">Warning / Review</option>
+          <option value="info">Supported / Verified</option>
+        </select>
+        <label for="docFilter" class="sr-only">Filter by document</label>
+        <select id="docFilter" class="filter-select">
+          <option value="all">All Documents</option>
+        </select>
+      </div>
+
+      <div id="findingsContainer" class="table-wrap">
+        <table>
+          <thead>
+            <tr>
+              <th style="width:140px">Severity &amp; Category</th>
+              <th>Financial Claim</th>
+              <th style="width:185px">Documents Involved</th>
+              <th style="width:205px">Actual Source Values</th>
+              <th style="width:185px">Verification Outcome</th>
+              <th style="width:130px">Reviewer Action</th>
+            </tr>
+          </thead>
+          <tbody id="findingsTableBody">
+            <tr><td colspan="6" class="muted" style="padding:24px;text-align:center;">Run an audit to populate financial findings.</td></tr>
+          </tbody>
+        </table>
+      </div>
+    </section>
+
+    <!-- EVIDENCE REVIEW -->
+    <section id="panel-evidence" class="view-panel" role="tabpanel" aria-labelledby="tab-evidence">
+      <div class="section-header">
+        <div>
+          <h2 class="section-title">Evidence Review</h2>
+          <p class="section-subtitle">Side-by-side comparison of the generated claim under review against verbatim source document excerpts.</p>
+        </div>
+        <div style="display:flex;gap:8px;align-items:center;">
+          <label for="evidenceSelect" class="sr-only">Select finding to review</label>
+          <select id="evidenceSelect" class="filter-select" style="min-width:280px;"></select>
+          <button id="prevEvidenceBtn" class="btn btn-secondary btn-sm" type="button">Previous</button>
+          <button id="nextEvidenceBtn" class="btn btn-secondary btn-sm" type="button">Next</button>
+        </div>
+      </div>
+
+      <div id="evidenceReviewBody">
+        <div class="empty-state">Run an audit or select a finding to inspect side-by-side source evidence.</div>
+      </div>
+    </section>
+
+    <!-- AUDIT REPORT -->
+    <section id="panel-report" class="view-panel" role="tabpanel" aria-labelledby="tab-report">
+      <div class="section-header">
+        <div>
+          <h2 class="section-title">Executive Audit Report</h2>
+          <p class="section-subtitle">Analyst-ready summary of verified items, discrepancies, rejected claims, and open decisions.</p>
+        </div>
+        <div style="display:flex;gap:8px;flex-wrap:wrap;">
+          <a id="reportExportJson" class="btn btn-secondary" href="/api/report.json" target="_blank" rel="noopener" hidden>Export JSON Report</a>
+          <a id="reportExportHtml" class="btn btn-primary" href="/api/report.html" target="_blank" rel="noopener" hidden>Open Printable HTML Report</a>
+        </div>
+      </div>
+
+      <div id="auditReportBody">
+        <div class="empty-state">Run an audit to generate the executive financial verification report.</div>
+      </div>
+    </section>
+  </main>
+
+  <footer class="footer-note">
+    <span>Community-built Financial Verification Workbench for the IRYS Prove &amp; Build submission. Not an official Irys product.</span>
+    <span>All verification results originate from actual backend document ingestion and deterministic/AI checks.</span>
+  </footer>
+</div>
+
+<script src="/assets/app.js"></script>
+</body>
+</html>

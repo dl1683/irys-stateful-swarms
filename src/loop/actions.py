@@ -19,6 +19,12 @@ from concurrent.futures import ThreadPoolExecutor, as_completed
 from .hydration import build_evidence_context, source_claims_for_hydration
 from .llm import call_json
 from .state import CLAIM_KINDS, Board, Claim, Source, Target, Unit
+from ..swarm.verification import (
+    DOLLAR_PATTERN,
+    normalize_dollar,
+    verify_calculation_expression,
+    verify_cross_doc_claim,
+)
 
 # Smaller chunks = more parallel extraction calls, each with the full output
 # budget — dense documents (policies, schedules, tables) lose their tail when
@@ -529,32 +535,244 @@ Rules:
 
 # --- VERIFY ---
 
+_ARITH_EQ_RE = re.compile(
+    r"(?<![A-Za-z0-9_])((?:-?\s*\$?\s*|\(\s*\$?\s*)[\d(][$\d.,\s+\-*/×÷^()xX%BMKbmk]{0,120}?)\s*=\s*"
+    r"(\(\s*\$?\s*[\d,]+(?:\.\d+)?(?:\s*[BMKbmk%])?\s*\)"
+    r"|-?\s*\$?\s*-?\s*[\d,]+(?:\.\d+)?(?:\s*[BMKbmk%])?)",
+)
+_ARITH_OP_RE = re.compile(
+    r"[+\-*/×÷^]|(?<=[0-9%.)])(?:\s+[xX]\s+|(?<!\b0)[xX])(?=[0-9$(-])"
+)
+
+
+def _extract_arithmetic_equations(text: str) -> list[tuple[str, str]]:
+    """Extract explicit '<arithmetic_expr> = <numeric_result>' pairs from text."""
+    equations: list[tuple[str, str]] = []
+    for m in _ARITH_EQ_RE.finditer(text):
+        expr = m.group(1).strip()
+        expected = m.group(2).strip()
+        if not _ARITH_OP_RE.search(expr):
+            continue
+        equations.append((expr, expected))
+    return equations
+
+
+_DET_EVENT_KINDS = frozenset({
+    "calc_verify_failed",
+    "calc_verify_passed",
+    "cross_doc_invalid_refs",
+    "cross_doc_missing_evidence",
+    "cross_doc_verify_failed",
+    "cross_doc_verify_passed",
+    "cross_doc_verify_unresolved",
+})
+
+
+def _collect_grounded_leaves(
+    ref_claim: Claim,
+    board: Board,
+    visited: set[str],
+    invalid_refs: list[str],
+    missing_evidence_refs: list[str],
+) -> list[Claim]:
+    """Collect grounded leaf claims supporting ref_claim and record any broken/ungrounded branches."""
+    if ref_claim.id in visited:
+        return []
+    if not ref_claim.active:
+        if ref_claim.id not in invalid_refs:
+            invalid_refs.append(ref_claim.id)
+        return []
+    visited.add(ref_claim.id)
+    if not ref_claim.is_derived:
+        if ref_claim.source_doc and ref_claim.evidence.strip():
+            return [ref_claim]
+        if ref_claim.id not in missing_evidence_refs:
+            missing_evidence_refs.append(ref_claim.id)
+        return []
+    if not ref_claim.support_refs:
+        if ref_claim.id not in missing_evidence_refs:
+            missing_evidence_refs.append(ref_claim.id)
+        return []
+    leaves: list[Claim] = []
+    for sub_id in ref_claim.support_refs:
+        sub_key = str(sub_id)
+        sub = board.find_claim(sub_key)
+        if sub is None or not sub.active:
+            if sub_key not in invalid_refs:
+                invalid_refs.append(sub_key)
+            continue
+        leaves.extend(
+            _collect_grounded_leaves(sub, board, visited, invalid_refs, missing_evidence_refs)
+        )
+    return leaves
+
+
+def _resolve_support_records(
+    claim: Claim,
+    board: Board,
+) -> tuple[list[dict], list[str], list[str]]:
+    """Resolve support_refs into grounded source records without mutating claim.support_refs."""
+    records: list[dict] = []
+    invalid_refs: list[str] = []
+    missing_evidence_refs: list[str] = []
+    seen_leaves: set[str] = set()
+
+    for ref_id in claim.support_refs:
+        ref_key = str(ref_id)
+        sup = board.find_claim(ref_key)
+        if sup is None or not sup.active:
+            if ref_key not in invalid_refs:
+                invalid_refs.append(ref_key)
+            continue
+        leaves = _collect_grounded_leaves(sup, board, set(), invalid_refs, missing_evidence_refs)
+        for leaf in leaves:
+            if leaf.id in seen_leaves:
+                continue
+            seen_leaves.add(leaf.id)
+            records.append({
+                "claim_id": leaf.id,
+                "source_doc": leaf.source_doc,
+                "evidence": leaf.evidence,
+                "content": leaf.content,
+            })
+    return records, invalid_refs, missing_evidence_refs
+
+
+def _verify_claim_deterministically(claim: Claim, board: Board) -> str:
+    """Run deterministic arithmetic and cross-doc checks idempotently.
+
+    Returns one of: 'already_refuted', 'already_checked', 'newly_refuted',
+    'passed', 'unresolved', 'skipped'.
+    """
+    if claim.verified is False:
+        return "already_refuted"
+    if any(
+        e.kind in _DET_EVENT_KINDS and isinstance(e.detail, dict) and e.detail.get("claim_id") == claim.id
+        for e in board.events
+    ):
+        return "already_checked"
+
+    equations: list[tuple[str, str]] = []
+    passed_arith = False
+    if claim.kind == "calculation":
+        equations = _extract_arithmetic_equations(claim.content)
+        for expr, expected in equations:
+            res = verify_calculation_expression(expr, expected)
+            if res.get("verified") is False or (
+                res.get("verified") is None
+                and "division by zero" in str(res.get("reason", ""))
+            ):
+                claim.verified = False
+                claim.confidence = min(claim.confidence, 0.15)
+                board.log(
+                    "calc_verify_failed",
+                    f"{claim.id}: {expr} = {expected} (computed {res.get('computed')})",
+                    detail={"claim_id": claim.id, "expression": expr, **res},
+                )
+                return "newly_refuted"
+            if res.get("verified") is True:
+                passed_arith = True
+
+    if claim.kind in ("comparison", "contradiction") or (
+        claim.kind == "calculation" and claim.support_refs
+    ):
+        records, invalid_refs, missing_evidence_refs = _resolve_support_records(claim, board)
+        rhs_texts = [expected for _, expected in equations]
+        cd_res = verify_cross_doc_claim(
+            claim.content,
+            claim.kind,
+            records,
+            invalid_refs=invalid_refs,
+            missing_evidence_refs=missing_evidence_refs,
+            equation_rhs_texts=rhs_texts,
+        )
+        status = cd_res["status"]
+        if status in (
+            "rejected_invalid_refs",
+            "rejected_missing_evidence",
+            "rejected_ungrounded",
+            "rejected_attribution_mismatch",
+        ):
+            event_map = {
+                "rejected_invalid_refs": "cross_doc_invalid_refs",
+                "rejected_missing_evidence": "cross_doc_missing_evidence",
+            }
+            event_kind = event_map.get(status, "cross_doc_verify_failed")
+            claim.verified = False
+            claim.confidence = min(claim.confidence, 0.15)
+            board.log(
+                event_kind,
+                f"{claim.id}: {cd_res.get('reason', status)}",
+                detail={"claim_id": claim.id, **cd_res},
+            )
+            return "newly_refuted"
+        if status == "unresolved_ambiguous":
+            board.log(
+                "cross_doc_verify_unresolved",
+                f"{claim.id}: {cd_res.get('reason', status)}",
+                detail={"claim_id": claim.id, **cd_res},
+            )
+            return "unresolved"
+        board.log(
+            "cross_doc_verify_passed",
+            f"{claim.id}: deterministic attribution check passed",
+            detail={"claim_id": claim.id, **cd_res},
+        )
+        return "passed"
+
+    if passed_arith:
+        board.log(
+            "calc_verify_passed",
+            f"{claim.id}: deterministic arithmetic check passed",
+            detail={"claim_id": claim.id},
+        )
+        return "passed"
+    return "skipped"
+
+
 def _run_verify(action: dict, board: Board, caller) -> dict:
     claim_ids = [str(c) for c in action.get("claim_ids", [])][:10]
     claims = [c for c in (board.find_claim(cid) for cid in claim_ids) if c]
     if not claims:
         return {}
 
-    blocks = []
+    det_refuted = 0
+    llm_claims: list[Claim] = []
     for c in claims:
+        det_status = _verify_claim_deterministically(c, board)
+        if det_status == "already_refuted":
+            continue
+        if det_status == "newly_refuted":
+            det_refuted += 1
+            continue
+        llm_claims.append(c)
+
+    if not llm_claims:
+        return {"verified": det_refuted}
+
+    blocks = []
+    for c in llm_claims:
         evidence_context = ""
-        src = next(
-            (s for s in board.sources if s.name == c.source_doc), None,
-        )
-        if src is None and c.support_refs:
-            sup = board.find_claim(c.support_refs[0])
-            if sup is not None:
-                src = next(
-                    (s for s in board.sources if s.name == sup.source_doc), None,
-                )
-        if src is not None and src.kind == "document":
-            from ..swarm.section_index import resolve_section_text
-            section = c.source_section or ""
-            evidence_context = resolve_section_text(
-                src.text(), src.section_index(), section, max_chars=12_000,
+        if c.support_refs:
+            evidence_context, _ = build_evidence_context(board, [c], max_chars=12_000)
+        if not evidence_context:
+            src = next(
+                (s for s in board.sources if s.name == c.source_doc), None,
             )
+            if src is None and c.support_refs:
+                sup = board.find_claim(c.support_refs[0])
+                if sup is not None:
+                    src = next(
+                        (s for s in board.sources if s.name == sup.source_doc), None,
+                    )
+            if src is not None and src.kind == "document":
+                from ..swarm.section_index import resolve_section_text
+                section = c.source_section or ""
+                evidence_context = resolve_section_text(
+                    src.text(), src.section_index(), section, max_chars=12_000,
+                )
         support_text = "\n".join(
-            f"  support {s.id}: {s.content} | evidence: {s.evidence}"
+            f"  support {s.id} [{s.source_doc or 'derived'}]: {s.content} | evidence: {s.evidence}"
             for s in (board.find_claim(r) for r in c.support_refs) if s
         )
         blocks.append(
@@ -571,7 +789,7 @@ Return JSON:
 
     parsed = call_json(caller, board, prompt, kind="verify", max_tokens=8192)
     if not isinstance(parsed, dict):
-        return {}
+        return {"verified": det_refuted}
     verified = 0
     for v in parsed.get("verdicts", []):
         if not isinstance(v, dict):
@@ -585,7 +803,7 @@ Return JSON:
         except (TypeError, ValueError):
             pass
         verified += 1
-    return {"verified": verified}
+    return {"verified": det_refuted + verified}
 
 
 # --- quote matching ---
@@ -808,12 +1026,92 @@ def _digit_runs(s: str) -> set[str]:
     return set(_DIGIT_RUN_RE.findall(unicodedata.normalize("NFKC", s)))
 
 
+_SIGNED_NON_DOLLAR_RE = re.compile(
+    r"(?<![A-Za-z0-9/.\-])(-)\s*(\d+(?:,\d{3})*(?:\.\d+)?)\s*(%?)"
+)
+
+
+def _dollar_matches(s: str) -> list[tuple[int, int, float]]:
+    out: list[tuple[int, int, float]] = []
+    for m in DOLLAR_PATTERN.finditer(s):
+        val = normalize_dollar(m.group())
+        if val is not None:
+            out.append((m.start(), m.end(), float(val)))
+    return out
+
+
+def _negative_non_dollar_values(s: str, dollar_spans: list[tuple[int, int]]) -> set[str]:
+    vals: set[str] = set()
+    for m in _SIGNED_NON_DOLLAR_RE.finditer(s):
+        pos = m.start(1)
+        if any(lo <= pos < hi for lo, hi in dollar_spans):
+            continue
+        num = m.group(2).replace(",", "")
+        pct = m.group(3)
+        vals.add(f"-{num}{pct}")
+    return vals
+
+
+def _pair_conserved(src: str, dst: str) -> bool:
+    src_dollars = _dollar_matches(src)
+    dst_dollars = _dollar_matches(dst)
+    dst_dollar_vals = [v for _, _, v in dst_dollars]
+
+    matched_spans: list[tuple[int, int]] = []
+    for lo, hi, val in src_dollars:
+        if any(abs(dv - val) <= 1e-6 for dv in dst_dollar_vals):
+            matched_spans.append((lo, hi))
+        else:
+            # Explicit monetary value in src has no sign-and-scale-matching
+            # counterpart in dst (e.g. sign flip -$50k vs $50k).
+            return False
+
+    # Check non-dollar negative signs (e.g. -15% in src must appear as -15% in dst)
+    src_neg = _negative_non_dollar_values(src, [(lo, hi) for lo, hi, _ in src_dollars])
+    dst_neg = _negative_non_dollar_values(dst, [(lo, hi) for lo, hi, _ in dst_dollars])
+    if not (src_neg <= dst_neg):
+        return False
+
+    # If src asserts a positive non-dollar digit run while dst only has it negated
+    # (without an un-negated occurrence), reject sign flip.
+    src_runs = _digit_runs_outside_spans(src, matched_spans)
+    dst_runs = _digit_runs(dst)
+    if not (src_runs <= dst_runs):
+        return False
+
+    for neg_token in dst_neg - src_neg:
+        core_digits = _digit_runs(neg_token)
+        if core_digits and core_digits <= src_runs:
+            # Ensure src actually has a non-negated occurrence, or dst also has one
+            dst_pos_runs = _digit_runs_outside_spans(
+                dst, [(m.start(), m.end()) for m in _SIGNED_NON_DOLLAR_RE.finditer(dst)]
+            )
+            if not (core_digits <= dst_pos_runs):
+                return False
+
+    return True
+
+
+def _digit_runs_outside_spans(s: str, spans: list[tuple[int, int]]) -> set[str]:
+    if not spans:
+        return _digit_runs(s)
+    runs: set[str] = set()
+    norm = unicodedata.normalize("NFKC", s)
+    for m in _DIGIT_RUN_RE.finditer(norm):
+        if any(lo <= m.start() < hi for lo, hi in spans):
+            continue
+        runs.add(m.group())
+    return runs
+
+
 def _digits_conserved(content: str, evidence: str, slice_text: str) -> bool:
-    """Every digit run asserted in content must occur in the evidence; every
-    digit run in the evidence must occur in the cited slice. No arithmetic
-    equivalence, unit conversion, or inference."""
-    return (_digit_runs(content) <= _digit_runs(evidence)
-            and _digit_runs(evidence) <= _digit_runs(slice_text))
+    """Every digit run and monetary/numeric sign asserted in content must be
+    conserved in evidence, and from evidence to the cited slice.
+
+    Supports equivalent monetary scales (e.g. $1.5M <-> $1,500,000) when both
+    sides are explicit monetary expressions with matching sign and value.
+    """
+    return _pair_conserved(content, evidence) and _pair_conserved(evidence, slice_text)
 
 
 def _ingest_claims(parsed, board: Board, *, source: Source | None,

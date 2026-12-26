@@ -58,8 +58,40 @@ def main():
     ask_p.add_argument("--synthesis-model", default=None)
     ask_p.add_argument("--no-reviewer", action="store_true",
                        help="Skip reviewer model (faster, cheaper)")
+    ask_p.add_argument("--arch", choices=["swarm", "loop"], default=None,
+                       help="Execution architecture (default: SWARM_ARCH or swarm)")
     ask_p.add_argument("--verbose", "-v", action="store_true",
                        help="Show progress details")
+
+    # Verify — cross-document financial verification & audit report
+    verify_p = sub.add_parser(
+        "verify",
+        help="Run cross-document financial verification and emit JSON/HTML audit reports",
+    )
+    verify_p.add_argument(
+        "--docs", "-d", type=Path, default=None,
+        help="Directory of financial documents (default: bundled deal pack)",
+    )
+    verify_p.add_argument(
+        "--mode", choices=["offline", "live"], default="offline",
+        help="offline = deterministic audit on pre-extracted claims; live = full Gemini Loop",
+    )
+    verify_p.add_argument(
+        "--output", "-o", type=Path, default=Path("irys-verify-output"),
+        help="Output directory for verification_report.json and verification_report.html",
+    )
+
+    # Workbench — local Financial Document Verification Workbench UI
+    wb_p = sub.add_parser(
+        "workbench",
+        help="Launch the local Financial Document Verification Workbench UI",
+    )
+    wb_p.add_argument(
+        "--docs", "-d", type=Path, default=None,
+        help="Directory of financial documents (default: bundled deal pack)",
+    )
+    wb_p.add_argument("--host", default="127.0.0.1")
+    wb_p.add_argument("--port", type=int, default=8765)
 
     # Single task
     run_p = sub.add_parser("run", help="Run a single task from a task directory")
@@ -159,6 +191,10 @@ def main():
     elif args.command == "bench":
         from .bench import cmd_bench
         cmd_bench(args)
+    elif args.command == "verify":
+        _cmd_verify(args)
+    elif args.command == "workbench":
+        _cmd_workbench(args)
 
 
 def _cmd_ask(args):
@@ -238,12 +274,21 @@ def _cmd_ask(args):
     print("Working...\n")
 
     t0 = time.time()
+    arch = (args.arch or os.getenv("SWARM_ARCH", "swarm")).strip().lower()
     try:
-        deliverable, blackboard = run_swarm(
-            task, worker_caller,
-            synthesis_caller=synth_caller,
-            reviewer_caller=reviewer_caller,
-        )
+        if arch == "loop":
+            from .loop import run_loop
+            deliverable, blackboard = run_loop(
+                task, worker_caller,
+                smart_caller=synth_caller,
+                synthesis_caller=synth_caller,
+            )
+        else:
+            deliverable, blackboard = run_swarm(
+                task, worker_caller,
+                synthesis_caller=synth_caller,
+                reviewer_caller=reviewer_caller,
+            )
     except KeyboardInterrupt:
         print("\nInterrupted.", file=sys.stderr)
         sys.exit(130)
@@ -717,6 +762,49 @@ def _cmd_summarize_lifecycle(args):
         f"{source_claims.get('risky_claims', 0)}/"
         f"{source_claims.get('fallback_files', 0)}"
     )
+
+
+def _cmd_verify(args):
+    from .loop.verification_report import render_verification_report_html
+    from .workbench import (
+        DEFAULT_DEAL_PACK_DIR,
+        run_live_loop_audit,
+        run_offline_deterministic_audit,
+    )
+
+    docs_dir = (args.docs or DEFAULT_DEAL_PACK_DIR).resolve()
+    try:
+        if args.mode == "live":
+            _, report = run_live_loop_audit(docs_dir=docs_dir)
+        else:
+            _, report = run_offline_deterministic_audit(docs_dir=docs_dir)
+    except Exception as exc:
+        print(f"Error: {exc}", file=sys.stderr)
+        sys.exit(1)
+
+    out_dir = args.output.resolve()
+    out_dir.mkdir(parents=True, exist_ok=True)
+    json_path = out_dir / "verification_report.json"
+    html_path = out_dir / "verification_report.html"
+    json_path.write_text(json.dumps(report, indent=2), encoding="utf-8")
+    html_path.write_text(render_verification_report_html(report), encoding="utf-8")
+    s = report["summary"]
+    print(
+        f"Verification complete ({report['mode']}): "
+        f"audited={s['audited_findings']}, verified={s['verified']}, "
+        f"rejected={s['rejected']}, unresolved={s['unresolved']}"
+    )
+    print(f"JSON report: {json_path}")
+    print(f"HTML report: {html_path}")
+
+
+def _cmd_workbench(args):
+    from .workbench import DEFAULT_DEAL_PACK_DIR, serve_workbench
+
+    docs_dir = (args.docs or DEFAULT_DEAL_PACK_DIR).resolve()
+    print(f"Starting Financial Document Verification Workbench on http://{args.host}:{args.port}")
+    print(f"Deal pack: {docs_dir}")
+    serve_workbench(docs_dir=docs_dir, host=args.host, port=args.port)
 
 
 def _extract_task_id(run_dir: Path, results_root: Path) -> str:

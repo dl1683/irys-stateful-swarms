@@ -1,0 +1,8 @@
+PROJECT TITAN — CLOSING FINANCIAL MODEL (SUMMARY)
+Version: Final v4.2
+
+Key Assumptions:
+- Modeled Revolving Facility Size: $1,200,000
+- Annual Administrative Agent Fee: $25,000
+- Annual Monitoring Fee Budget: $120,000/year
+- Structuring Fee Line Item: $75,000
