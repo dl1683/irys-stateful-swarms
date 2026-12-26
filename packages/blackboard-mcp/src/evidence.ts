@@ -8,7 +8,7 @@ import type { Blackboard, Document, Entry } from "./types.js";
  * when a document is registered after the entry that cites it.
  */
 export type EvidenceStatus =
-  | "verified"          // quote is in the document (ignoring case, spacing, typography)
+  | "verified"          // quote is in the document (ignoring case, spacing, punctuation)
   | "shortened"         // "A ... B": every part is in the document, in order
   | "altered"           // nearly in the document, but the wording was changed
   | "not_found"         // quote is not in the document
@@ -44,11 +44,31 @@ export function normalize(text: string): string {
     .toLowerCase();
 }
 
+/**
+ * Drops punctuation and Markdown marks that don't carry meaning. Anything that could
+ * change a value stays: currency signs, minus signs, "12.3", ".5" and "(5)".
+ */
+function withoutPunctuation(text: string): string {
+  return text
+    .replace(/[*_`]+/g, " ")
+    .replace(/[.,;:!?"'](?!\p{N})/gu, " ")
+    .replace(/(?<!\p{N})[()[\]](?!\p{N})/gu, " ")
+    .replace(/\s+/g, " ")
+    .trim();
+}
+
 /** Normalized text per document. Weak, so it is dropped with the board it came from. */
 const cache = new WeakMap<Document, string>();
 function docText(doc: Document): string {
   let t = cache.get(doc);
   if (t === undefined) cache.set(doc, (t = normalize(doc.text)));
+  return t;
+}
+
+const plainCache = new WeakMap<Document, string>();
+function docPlainText(doc: Document): string {
+  let t = plainCache.get(doc);
+  if (t === undefined) plainCache.set(doc, (t = withoutPunctuation(docText(doc))));
   return t;
 }
 
@@ -149,7 +169,7 @@ function compareQuote(doc: Document, rawQuote: string): EvidenceCheck {
   if (!isWord(quote.match(/[\p{L}\p{N}]/u)?.[0])) return { status: "no_quote", document: doc.id };
   // Before matching: finding the words "Section 4" says nothing about what it contains.
   if (LOCATOR.test(quote)) return { status: "locator", document: doc.id };
-  if (findWhole(text, quote) >= 0) {
+  if (findWhole(text, quote) >= 0 || findWhole(docPlainText(doc), withoutPunctuation(quote)) >= 0) {
     return { status: isSubstantial(quote) ? "verified" : "too_short", document: doc.id };
   }
 
@@ -189,15 +209,13 @@ export function resolveDocuments(bb: Blackboard, ref: string): Document[] {
 const RANK: EvidenceStatus[] = ["verified", "shortened", "locator", "no_quote", "altered", "too_short", "not_found", "unknown_document"];
 
 /**
- * Returns null when there is nothing to check: a gap, or reasoning that other active
- * entries support. An observation is by definition a sourced fact, so it needs a source.
+ * Returns null when there is nothing to check: a gap, or reasoning that rests on
+ * entries whose own quotes were found. An observation is by definition a sourced fact, so it needs a source.
  */
 export function checkEntry(bb: Blackboard, e: Entry): EvidenceCheck | null {
   if (!e.source || (!e.source.document && !e.source.evidence)) {
     if (e.type === "gap") return null;
-    const supported = e.type !== "observation"
-      && bb.entries.some(o => o.id !== e.id && o.status === "active" && o.supports_entries.includes(e.id));
-    return supported ? null : { status: "no_source" };
+    return e.type !== "observation" && isGrounded(bb, e) ? null : { status: "no_source" };
   }
   const docs = resolveDocuments(bb, e.source.document);
   if (docs.length === 0) return { status: "unknown_document" };
@@ -205,6 +223,16 @@ export function checkEntry(bb: Blackboard, e: Entry): EvidenceCheck | null {
   return docs
     .map(d => checkQuote(d, e.source!.evidence))
     .sort((a, b) => RANK.indexOf(a.status) - RANK.indexOf(b.status))[0];
+}
+
+const isFound = (c: EvidenceCheck | null): boolean => c?.status === "verified" || c?.status === "shortened";
+
+/** Follows support links back to a quote that was found. `seen` stops circular support. */
+function isGrounded(bb: Blackboard, e: Entry, seen = new Set<string>()): boolean {
+  if (seen.has(e.id)) return false;
+  seen.add(e.id);
+  return bb.entries.some(o => o.status === "active" && o.supports_entries.includes(e.id)
+    && (o.source ? isFound(checkEntry(bb, o)) : isGrounded(bb, o, seen)));
 }
 
 const FAILED = new Set<EvidenceStatus>(["altered", "too_short", "not_found", "unknown_document"]);
@@ -223,6 +251,30 @@ export function isFailed(bb: Blackboard, e: Entry, c: EvidenceCheck | null = che
 export const evidenceBlocks = (): boolean => process.env.BLACKBOARD_EVIDENCE !== "warn";
 
 export interface EvidenceFinding { entry: Entry; check: EvidenceCheck }
+
+/**
+ * Usable, but its evidence was not confirmed. On a board with no documents nothing can
+ * be confirmed, so entries there are not singled out.
+ */
+export function needsCaution(bb: Blackboard, e: Entry): boolean {
+  const check = checkEntry(bb, e);
+  return check !== null && !isFound(check) && !isFailed(bb, e, check) && bb.documents.length > 0;
+}
+
+/**
+ * Why `entry` may not change other entries or signals, or null if it may.
+ * With a `target` it is being asked to replace that entry: a finding whose quote was
+ * found can only be replaced by another whose quote was found.
+ */
+export function whyPowerless(bb: Blackboard, entry: Entry, target?: Entry): string | null {
+  if (!evidenceBlocks()) return null;
+  const check = checkEntry(bb, entry);
+  if (check && isFailed(bb, entry, check)) return describeCheck(check).slice(2);
+  if (target && isFound(checkEntry(bb, target)) && !isFound(check)) {
+    return `${target.id} has a verified quote, so its replacement needs one too`;
+  }
+  return null;
+}
 
 /** Active entries whose evidence failed, and those that deserve a second look. */
 export function auditEvidence(bb: Blackboard): { failed: EvidenceFinding[]; warnings: EvidenceFinding[] } {
