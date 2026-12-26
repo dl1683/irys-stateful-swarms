@@ -2,7 +2,7 @@
 // Runs against real server processes over stdio, in a temporary project directory.
 import { spawn } from "child_process";
 import { mkdtempSync, readFileSync, rmSync, writeFileSync, utimesSync, existsSync } from "fs";
-import { tmpdir } from "os";
+import { hostname, tmpdir } from "os";
 import { dirname, join } from "path";
 import { fileURLToPath } from "url";
 import { checkQuote } from "../dist/evidence.js";
@@ -185,6 +185,13 @@ async function influence() {
   check("a verified entry can still replace and close", b.e1.status === "superseded" && b.open === 0 && !b.r.withheld_effects);
   b = await board({ content: "x", contradicts_entries: ["e1"], source: { document: "doc_1", evidence: "Uptime was 99.95%" } });
   check("a verified entry can still dispute", b.e1.status === "disputed");
+  b = await board({ type: "gap", content: "x", contradicts_entries: ["e1"], supersedes_entries: ["e1"], addresses_signals: ["s1"] });
+  check("a gap with no source can't dispute, replace or close", b.e1.status === "active" && b.open === 1 && b.r.withheld_effects?.length === 3, b.r);
+  check("the gap itself is kept without a warning", b.entries.length === 2 && !b.conv.evidence_warnings?.some(w => w.entry_id === "e2"), b.conv);
+  b = await board({ type: "gap", content: "x", addresses_signals: ["s1"], source: { document: "doc_1", evidence: "Uptime was 99.95%" } });
+  check("a gap with a verified quote can still close a question", b.open === 0);
+  b = await board({ type: "analysis", content: "x", contradicts_entries: ["e1"] });
+  check("reasoning can still dispute a finding, which blocks convergence", b.e1.status === "disputed" && !b.conv.converged, b.e1);
   b = await board({ type: "analysis", content: "x", addresses_signals: ["s1"] });
   check("reasoning can still answer a question", b.open === 0);
   b = await board({ content: "x", supersedes_entries: ["e2"], source: { document: "doc_1", evidence: "Uptime was 99.95%" } });
@@ -236,6 +243,39 @@ async function concurrency() {
   const after = await Promise.all(all.map(call => call("bb_add_entries", { blackboard_id: id, entries: [{ content: "after crash" }] })));
   const n = JSON.parse(readFileSync(join(dir, ".blackboard", id, "state.json"), "utf-8")).entries.length;
   check("a crashed session's lock is cleared safely", after.every(r => r.created_entries) && n === N * EACH + N, n);
+
+  const held = (pid, ageMs) => {
+    writeFileSync(lock, JSON.stringify({ pid, host: hostname(), token: "other" }));
+    const t = new Date(Date.now() - ageMs);
+    utimesSync(lock, t, t);
+  };
+  const add = content => all[0]("bb_add_entries", { blackboard_id: id, entries: [{ content }] });
+  const dead = spawn("node", ["-e", ""]);
+  await new Promise(r => dead.on("exit", r));
+  held(dead.pid, 0);
+  const t0 = Date.now();
+  check("a dead session's lock is cleared at once", (await add("after dead")).created_entries && Date.now() - t0 < 5000);
+  held(process.pid, 11 * 60_000);
+  check("a reused process ID can't block a board forever", (await add("after reuse")).created_entries);
+
+  // The slow writer below blocks this process, so the other session acts while the lock is held.
+  process.env.CLAUDE_PROJECT_DIR = dir;
+  const { updateState, loadState } = await import("../dist/store.js");
+  const contents = () => loadState(id).entries.map(e => e.content);
+  let other;
+  await updateState(id, bb => {
+    const t = new Date(Date.now() - 60_000);
+    utimesSync(lock, t, t);
+    other = add("fast writer");
+    Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 1500);
+    bb.entries.push({ ...bb.entries[0], id: "e9999", content: "slow writer" });
+  });
+  await other;
+  check("a slow writer keeps its lock, and both updates are saved", contents().includes("slow writer") && contents().includes("fast writer"), contents().slice(-3));
+  const lost = await updateState(id, bb => { bb.entries.push({ ...bb.entries[0], content: "too late" }); held(1, 0); }).catch(e => e.message);
+  check("a writer that lost its lock saves nothing and says so", String(lost).includes("Nothing was saved") && !contents().includes("too late"), lost);
+  check("it leaves the new owner's lock alone", existsSync(lock));
+  rmSync(lock);
 
   writeFileSync(lock, "1");
   const busy = await all[0]("bb_add_entries", { blackboard_id: id, entries: [{ content: "blocked" }] });

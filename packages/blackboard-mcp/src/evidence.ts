@@ -273,6 +273,9 @@ export function whyPowerless(bb: Blackboard, entry: Entry, target?: Entry): stri
   if (target && isFound(checkEntry(bb, target)) && !isFound(check)) {
     return `${target.id} has a verified quote, so its replacement needs one too`;
   }
+  if (entry.type === "gap" && bb.documents.length > 0 && !isFound(check)) {
+    return "a gap records missing evidence, so it needs a verified quote to change anything else";
+  }
   return null;
 }
 

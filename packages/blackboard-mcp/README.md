@@ -198,7 +198,7 @@ When an entry cites a document, the server looks for the quoted `evidence` in th
 
 Blocked entries stop `bb_convergence` and are left out of must-include. Entries with a warning are returned by `bb_synthesis` as `caution_entries`, not as must-include. To clear a block, re-read the source and add an entry with the exact quote and `supersedes_entries`. To get reports without blocking, set `BLACKBOARD_EVIDENCE=warn`.
 
-An entry whose evidence fails also can't dispute or replace another entry, or close a signal. A finding with a verified quote can only be replaced by another finding with one. Anything not applied is reported back as `withheld_effects`.
+An entry whose evidence fails also can't dispute or replace another entry, or close a signal. A finding with a verified quote can only be replaced by another finding with one. On a board with documents, a `gap` needs a verified quote to do any of these. Anything not applied is reported back as `withheld_effects`.
 
 **Scanned documents:** the check is only as good as the registered text. If text recognition read "compliant" as "conpliant", a correct quote is blocked. Correct the registered text, or use `BLACKBOARD_EVIDENCE=warn` for poor scans.
 
@@ -206,7 +206,7 @@ An entry whose evidence fails also can't dispute or replace another entry, or cl
 
 - A real quote used out of context, or one that doesn't support the conclusion drawn from it.
 - A document whose text was made up when it was registered. The server only sees what the agent passes in.
-- A fact labelled as `analysis` to avoid citing a source. It gets a warning, not a block, and it can't replace a sourced finding.
+- A fact labelled as `analysis` to avoid citing a source. It gets a warning, not a block, and it can't replace a sourced finding, but it can dispute one or close a signal.
 
 `supports_entries` raises confidence only when the supporting entry has a verified quote from a source the finding doesn't already rest on. Run `npm run bench:evidence` to measure the check on this repository's own documents.
 
@@ -283,7 +283,7 @@ All state is stored as JSON files in `.blackboard/<id>/`:
 
 No database, no external services, no API calls, just files on disk.
 
-Several sessions can write to the same board. Each update locks the board, re-reads it, applies the change and saves, so no session overwrites another's findings.
+Several sessions can write to the same board. Each update locks the board, re-reads it, applies the change and saves, so no session overwrites another's findings. A lock left by a crashed session is cleared; one whose session is still running on the same machine is respected for up to 10 minutes. If a session does lose its lock, its update fails with an error instead of overwriting newer work.
 
 ## License
 

@@ -21102,17 +21102,20 @@ var StdioServerTransport = class {
 };
 
 // src/index.ts
-import { randomUUID } from "crypto";
+import { randomUUID as randomUUID2 } from "crypto";
 import { mkdirSync as mkdirSync2, writeFileSync as writeFileSync2 } from "fs";
 import { join as join2 } from "path";
 
 // src/store.ts
 import { mkdirSync, writeFileSync, readFileSync, existsSync, readdirSync, renameSync, rmSync, statSync } from "fs";
+import { randomUUID } from "crypto";
+import { hostname as hostname2 } from "os";
 import { join } from "path";
 var PROJECT_DIR = process.env.CLAUDE_PROJECT_DIR || process.cwd();
 var STORE_ROOT = join(PROJECT_DIR, ".blackboard");
 var LOCK_TIMEOUT_MS = 1e4;
 var LOCK_STALE_MS = 3e4;
+var LOCK_LIVE_MS = 10 * 6e4;
 function nextId(prefix, items) {
   let max = 0;
   for (const { id } of items) {
@@ -21131,7 +21134,7 @@ function stateDir(bbId) {
 function saveState(bb) {
   const d = stateDir(bb.id);
   bb.updated_at = (/* @__PURE__ */ new Date()).toISOString();
-  const tmp = join(d, "state.tmp");
+  const tmp = join(d, `state.${randomUUID()}.tmp`);
   const target = join(d, "state.json");
   writeFileSync(tmp, JSON.stringify(bb, null, 2), "utf-8");
   renameSync(tmp, target);
@@ -21142,21 +21145,41 @@ function loadState(bbId) {
   if (!existsSync(f)) return null;
   return JSON.parse(readFileSync(f, "utf-8"));
 }
-function tryCreate(path) {
+function tryCreate(path, token = "") {
   try {
-    writeFileSync(path, String(process.pid), { flag: "wx" });
+    writeFileSync(path, JSON.stringify({ pid: process.pid, host: hostname2(), token }), { flag: "wx" });
     return true;
   } catch (e) {
     if (e.code === "EEXIST") return false;
     throw e;
   }
 }
-function isStale(path) {
+function readLock(path) {
   try {
-    return Date.now() - statSync(path).mtimeMs > LOCK_STALE_MS;
+    return JSON.parse(readFileSync(path, "utf-8")) ?? {};
+  } catch {
+    return {};
+  }
+}
+function isRunning(pid) {
+  if (pid === process.pid) return false;
+  try {
+    process.kill(pid, 0);
+    return true;
+  } catch (e) {
+    return e.code === "EPERM";
+  }
+}
+function isStale(path) {
+  let age;
+  try {
+    age = Date.now() - statSync(path).mtimeMs;
   } catch {
     return false;
   }
+  const { pid, host } = readLock(path);
+  if (!pid || host !== hostname2()) return age > LOCK_STALE_MS;
+  return !isRunning(pid) || age > LOCK_LIVE_MS;
 }
 function clearStale(lock) {
   if (!isStale(lock)) return;
@@ -21174,8 +21197,10 @@ function clearStale(lock) {
 async function updateState(bbId, change) {
   if (!loadState(bbId)) return null;
   const lock = join(STORE_ROOT, bbId, ".lock");
+  const token = randomUUID();
+  const isOurs = () => readLock(lock).token === token;
   const deadline = Date.now() + LOCK_TIMEOUT_MS;
-  while (!tryCreate(lock)) {
+  while (!tryCreate(lock, token)) {
     clearStale(lock);
     if (Date.now() > deadline) {
       throw new Error(`Blackboard ${bbId} is being updated by another session. Nothing was saved; try again.`);
@@ -21186,10 +21211,11 @@ async function updateState(bbId, change) {
     const bb = loadState(bbId);
     if (!bb) return null;
     const result = change(bb);
+    if (!isOurs()) throw new Error(`Blackboard ${bbId} was taken over by another session. Nothing was saved; try again.`);
     saveState(bb);
     return result;
   } finally {
-    rmSync(lock, { force: true });
+    if (isOurs()) rmSync(lock, { force: true });
   }
 }
 function listAllBlackboards() {
@@ -21391,6 +21417,9 @@ function whyPowerless(bb, entry, target) {
   if (check2 && isFailed(bb, entry, check2)) return describeCheck(check2).slice(2);
   if (target && isFound(checkEntry(bb, target)) && !isFound(check2)) {
     return `${target.id} has a verified quote, so its replacement needs one too`;
+  }
+  if (entry.type === "gap" && bb.documents.length > 0 && !isFound(check2)) {
+    return "a gap records missing evidence, so it needs a verified quote to change anything else";
   }
   return null;
 }
@@ -24835,7 +24864,7 @@ server.tool(
     metadata: external_exports.string().optional().describe("Optional JSON metadata string.")
   },
   async ({ task, metadata }) => {
-    const bbId = randomUUID().slice(0, 8);
+    const bbId = randomUUID2().slice(0, 8);
     let meta = {};
     if (metadata) {
       try {
