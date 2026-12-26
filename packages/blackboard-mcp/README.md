@@ -60,6 +60,7 @@ node dist/index.js
 - [Tools](#tools)
 - [Entry types](#entry-types)
 - [Relationships](#relationships)
+- [Evidence checking](#evidence-checking)
 - [Interactive HTML export](#interactive-html-export)
 - [Screenshots](#screenshots)
 - [Typical workflow](#typical-workflow)
@@ -145,7 +146,7 @@ Blackboard MCP exposes 14 tools:
 
 | Tool | What it does |
 |------|-------------|
-| `bb_convergence` | Check if the analysis is ready: flags blockers, disputed entries, unread sources |
+| `bb_convergence` | Check if the analysis is ready: flags blockers, disputed entries, unread sources, and quotes that are not in the cited document |
 | `bb_synthesis` | Assemble the final answer from blackboard state: includes must-include entries, disputes, gaps |
 
 ### Persistence and visualization
@@ -179,6 +180,24 @@ Entries connect to each other explicitly:
 - **opens_questions**: this finding raises a new question
 
 These relationships form a directed graph. The HTML export visualizes this graph interactively, so you can see how evidence flows, where contradictions exist, and which conclusions are well-supported vs. fragile.
+
+## Evidence checking
+
+When an entry cites a document, the server looks for the quoted `evidence` in the text registered with `bb_add_document`. No model call is involved.
+
+| Result | Meaning | Effect |
+|---|---|---|
+| `verified` | The quote is in the document (case, spacing and typography are ignored) | None |
+| `close` | Nearly the same, with matching numbers, negations and words like "shall" or "may" | Warning, with the real wording |
+| `locator`, `no_quote` | A pointer such as "p. 12", or no quote at all | Warning |
+| `not_found` | The quote is not in the document | Blocks convergence and is left out of must-include |
+| `unknown_document` | The cited document was never registered | Blocks convergence and is left out of must-include |
+
+To clear a block, re-read the source and add a corrected entry with `supersedes_entries`. To get reports without blocking, set `BLACKBOARD_EVIDENCE=warn`.
+
+**What it can't tell you:** a verified quote exists in the document. It may still be out of context, or fail to support the conclusion drawn from it.
+
+`supports_entries` raises confidence only when the supporting entry has a verified quote from a source the finding doesn't already rest on. Run `npm run bench:evidence` to measure the check on this repository's own documents.
 
 ## Interactive HTML export
 
@@ -252,6 +271,8 @@ All state is stored as JSON files in `.blackboard/<id>/`:
 ```
 
 No database, no external services, no API calls, just files on disk.
+
+Several sessions can write to the same board. Each update locks the board, re-reads it, applies the change and saves, so no session overwrites another's findings.
 
 ## License
 

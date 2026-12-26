@@ -1,21 +1,26 @@
-import { mkdirSync, writeFileSync, readFileSync, existsSync, readdirSync, renameSync } from "fs";
+import { mkdirSync, writeFileSync, readFileSync, existsSync, readdirSync, renameSync, rmSync, statSync } from "fs";
 import { join } from "path";
 import type { Blackboard } from "./types.js";
 
 const PROJECT_DIR = process.env.CLAUDE_PROJECT_DIR || process.cwd();
 export const STORE_ROOT = join(PROJECT_DIR, ".blackboard");
-export const blackboards = new Map<string, Blackboard>();
 
-let entryCounter = 0;
-let signalCounter = 0;
+const LOCK_TIMEOUT_MS = 10_000;
+/** Every update is short and synchronous, so a lock this old was left by a crash. */
+const LOCK_STALE_MS = 30_000;
 
-export function genEntryId(): string {
-  return `e${++entryCounter}`;
+/** IDs come from the board itself, so they stay unique when several servers write to it. */
+function nextId(prefix: string, items: Array<{ id: string }>): string {
+  let max = 0;
+  for (const { id } of items) {
+    const n = parseInt(id.slice(1), 10);
+    if (n > max) max = n;
+  }
+  return `${prefix}${max + 1}`;
 }
 
-export function genSignalId(): string {
-  return `s${++signalCounter}`;
-}
+export const genEntryId = (bb: Blackboard): string => nextId("e", bb.entries);
+export const genSignalId = (bb: Blackboard): string => nextId("s", bb.signals);
 
 export function stateDir(bbId: string): string {
   const d = join(STORE_ROOT, bbId);
@@ -32,21 +37,65 @@ export function saveState(bb: Blackboard): void {
   renameSync(tmp, target);
 }
 
+/** Always reads from disk: another session may have changed the board since the last call. */
 export function loadState(bbId: string): Blackboard | null {
-  if (blackboards.has(bbId)) return blackboards.get(bbId)!;
-  const f = join(stateDir(bbId), "state.json");
+  if (!/^[\w-]+$/.test(bbId)) return null;
+  const f = join(STORE_ROOT, bbId, "state.json");
   if (!existsSync(f)) return null;
-  const bb: Blackboard = JSON.parse(readFileSync(f, "utf-8"));
-  blackboards.set(bbId, bb);
-  for (const e of bb.entries) {
-    const n = parseInt(e.id.slice(1));
-    if (n > entryCounter) entryCounter = n;
+  return JSON.parse(readFileSync(f, "utf-8"));
+}
+
+function tryCreate(path: string): boolean {
+  try {
+    writeFileSync(path, String(process.pid), { flag: "wx" });
+    return true;
+  } catch (e) {
+    if ((e as NodeJS.ErrnoException).code === "EEXIST") return false;
+    throw e;
   }
-  for (const s of bb.signals) {
-    const n = parseInt(s.id.slice(1));
-    if (n > signalCounter) signalCounter = n;
+}
+
+function isStale(path: string): boolean {
+  try { return Date.now() - statSync(path).mtimeMs > LOCK_STALE_MS; } catch { return false; }
+}
+
+/** Removes a lock left by a crash. A second lock stops two waiters both "removing" it. */
+function clearStale(lock: string): void {
+  if (!isStale(lock)) return;
+  const guard = `${lock}.clear`;
+  if (!tryCreate(guard)) {
+    if (isStale(guard)) rmSync(guard, { force: true });
+    return;
   }
-  return bb;
+  try { if (isStale(lock)) rmSync(lock, { force: true }); }
+  finally { rmSync(guard, { force: true }); }
+}
+
+/**
+ * Runs `change` on the latest saved board and saves the result, one writer at a time
+ * across all server processes. Returns null if the board does not exist.
+ * `change` must be synchronous, so nothing can interleave while the lock is held.
+ */
+export async function updateState<T>(bbId: string, change: (bb: Blackboard) => T): Promise<T | null> {
+  if (!loadState(bbId)) return null;
+  const lock = join(STORE_ROOT, bbId, ".lock");
+  const deadline = Date.now() + LOCK_TIMEOUT_MS;
+  while (!tryCreate(lock)) {
+    clearStale(lock);
+    if (Date.now() > deadline) {
+      throw new Error(`Blackboard ${bbId} is being updated by another session. Nothing was saved; try again.`);
+    }
+    await new Promise(r => setTimeout(r, 5 + Math.random() * 20));
+  }
+  try {
+    const bb = loadState(bbId);
+    if (!bb) return null;
+    const result = change(bb);
+    saveState(bb);
+    return result;
+  } finally {
+    rmSync(lock, { force: true });
+  }
 }
 
 export function listAllBlackboards(): Array<Record<string, unknown>> {

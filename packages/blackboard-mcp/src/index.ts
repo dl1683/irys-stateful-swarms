@@ -8,8 +8,9 @@ import { mkdirSync, writeFileSync } from "fs";
 import { join } from "path";
 
 import type { Blackboard, Document, Signal } from "./types.js";
-import { blackboards, saveState, loadState, listAllBlackboards, stateDir, genSignalId } from "./store.js";
+import { saveState, loadState, updateState, listAllBlackboards, stateDir, genSignalId } from "./store.js";
 import { bbSummary, addEntriesToBb, entryDict, signalDict, docDict } from "./logic.js";
+import { auditEvidence, evidenceBlocks, isFailed, checkEntry } from "./evidence.js";
 import {
   renderCreate, renderList, renderAddDocument, renderAddEntries,
   renderAddSignal, renderGetState, renderMarkRead, renderSearch,
@@ -53,7 +54,7 @@ Workflow — new analysis:
 3. Read documents with your file tools, then call bb_add_document to register text.
 4. Call bb_add_entries to record findings (observation, analysis, calculation, strategy, gap).
 5. Connect entries: supports_entries, contradicts_entries, opens_questions, addresses_signals.
-6. Call bb_convergence before your final answer — resolve blockers first.
+6. Call bb_convergence before your final answer — resolve blockers first. If a quote was not found, re-read the source and add a corrected entry with supersedes_entries. Never invent a quote to clear the blocker.
 7. Call bb_synthesis to assemble the answer from blackboard state.
 
 Workflow — continuing from existing blackboard:
@@ -105,7 +106,6 @@ server.tool(
       created_at: new Date().toISOString(),
       updated_at: new Date().toISOString(),
     };
-    blackboards.set(bbId, bb);
     saveState(bb);
 
     const summary = bbSummary(bb);
@@ -149,38 +149,37 @@ server.tool(
     sections: z.array(z.string()).optional().describe("Section headings found in the document."),
   },
   async ({ blackboard_id, name, text, sections }) => {
-    const bb = loadState(blackboard_id);
-    if (!bb) return errorResult("Blackboard not found");
-
-    const docId = `doc_${bb.documents.length + 1}`;
-    let detectedSections = sections || [];
-    if (detectedSections.length === 0) {
-      const headerPattern = /^#{1,4}\s+(.+)$/gm;
-      let match;
-      while ((match = headerPattern.exec(text)) !== null) {
-        detectedSections.push(match[1].trim());
+    const result = await updateState(blackboard_id, bb => {
+      const docId = `doc_${bb.documents.length + 1}`;
+      let detectedSections = sections || [];
+      if (detectedSections.length === 0) {
+        const headerPattern = /^#{1,4}\s+(.+)$/gm;
+        let match;
+        while ((match = headerPattern.exec(text)) !== null) {
+          detectedSections.push(match[1].trim());
+        }
       }
-    }
-    const doc: Document = {
-      id: docId,
-      name,
-      text,
-      sections: detectedSections,
-      sections_read: [],
-      read_status: "unread",
-    };
-    bb.documents.push(doc);
-    saveState(bb);
+      const doc: Document = {
+        id: docId,
+        name,
+        text,
+        sections: detectedSections,
+        sections_read: [],
+        read_status: "unread",
+      };
+      bb.documents.push(doc);
 
-    const payload = {
-      doc_id: docId,
-      name,
-      text_length: text.length,
-      sections: doc.sections,
-      summary: bbSummary(bb),
-    };
+      const payload = {
+        doc_id: docId,
+        name,
+        text_length: text.length,
+        sections: doc.sections,
+        summary: bbSummary(bb),
+      };
 
-    return toolResult(payload, renderAddDocument(docId, name, text.length, doc.sections, bb.documents, bbSummary(bb), bb));
+      return toolResult(payload, renderAddDocument(docId, name, text.length, doc.sections, bb.documents, bbSummary(bb), bb));
+    });
+    return result ?? errorResult("Blackboard not found");
   }
 );
 
@@ -188,7 +187,7 @@ server.tool(
 
 server.tool(
   "bb_add_entries",
-  `Add structured findings to the blackboard. The blackboard automatically: creates signals from opens_questions, marks contradictions as disputed, resolves signals from addresses_signals, and propagates confidence.`,
+  `Add structured findings to the blackboard. The blackboard automatically: creates signals from opens_questions, marks contradictions as disputed, resolves signals from addresses_signals, and checks each evidence quote against the registered document. Confidence rises only when a supporting entry brings a verified quote from a new source.`,
   {
     blackboard_id: z.string().describe("The blackboard ID."),
     entries: z.union([
@@ -199,7 +198,7 @@ server.tool(
         source: z.object({
           document: z.string().describe("Document ID."),
           section: z.string().optional().describe("Section heading."),
-          evidence: z.string().optional().describe("Short quote or source locator."),
+          evidence: z.string().optional().describe("Exact quote copied from the document. It is checked against the registered text."),
         }).optional().describe("Source provenance."),
         confidence: z.number().min(0).max(1).optional().describe("Confidence 0.0-1.0 (default: 0.7)."),
         tags: z.array(z.string()).optional(),
@@ -214,33 +213,32 @@ server.tool(
     worker_id: z.string().optional().describe("Who created these entries (default: agent)."),
   },
   async ({ blackboard_id, entries, worker_id }) => {
-    const bb = loadState(blackboard_id);
-    if (!bb) return errorResult("Blackboard not found");
-
-    let rawEntries: unknown[];
-    if (typeof entries === "string") {
-      try {
-        rawEntries = JSON.parse(entries);
-      } catch (e) {
-        return errorResult(`Invalid entries JSON: ${e}`);
+    const result = await updateState(blackboard_id, bb => {
+      let rawEntries: unknown[];
+      if (typeof entries === "string") {
+        try {
+          rawEntries = JSON.parse(entries);
+        } catch (e) {
+          return errorResult(`Invalid entries JSON: ${e}`);
+        }
+        if (!Array.isArray(rawEntries)) {
+          return errorResult("entries must be a JSON array");
+        }
+      } else {
+        rawEntries = entries;
       }
-      if (!Array.isArray(rawEntries)) {
-        return errorResult("entries must be a JSON array");
-      }
-    } else {
-      rawEntries = entries;
-    }
 
-    const { newEntries, newSignals } = addEntriesToBb(bb, rawEntries, worker_id || "agent");
-    saveState(bb);
+      const { newEntries, newSignals } = addEntriesToBb(bb, rawEntries, worker_id || "agent");
 
-    const payload = {
-      created_entries: newEntries.map(entryDict),
-      new_signals: newSignals.map(signalDict),
-      summary: bbSummary(bb),
-    };
+      const payload = {
+        created_entries: newEntries.map(e => entryDict(bb, e)),
+        new_signals: newSignals.map(signalDict),
+        summary: bbSummary(bb),
+      };
 
-    return toolResult(payload, renderAddEntries(newEntries, newSignals, bb));
+      return toolResult(payload, renderAddEntries(newEntries, newSignals, bb));
+    });
+    return result ?? errorResult("Blackboard not found");
   }
 );
 
@@ -257,38 +255,37 @@ server.tool(
     origin_entry: z.string().optional().describe("Entry ID that raised this signal."),
   },
   async ({ blackboard_id, signal_type, content, priority, origin_entry }) => {
-    const bb = loadState(blackboard_id);
-    if (!bb) return errorResult("Blackboard not found");
+    const result = await updateState(blackboard_id, bb => {
+      const exists = bb.signals.some(
+        s => s.status === "open" && s.content.toLowerCase() === content.toLowerCase()
+      );
+      if (exists) {
+        const payload = { deduped: true, summary: bbSummary(bb) };
+        const fakeSig: Signal = { id: "", type: signal_type, content, origin_entry: origin_entry || "", priority: priority || "medium", status: "open", addressed_by: null, iteration_created: bb.iteration };
+        return toolResult(payload, renderAddSignal(fakeSig, true, bb));
+      }
 
-    const exists = bb.signals.some(
-      s => s.status === "open" && s.content.toLowerCase() === content.toLowerCase()
-    );
-    if (exists) {
-      const payload = { deduped: true, summary: bbSummary(bb) };
-      const fakeSig: Signal = { id: "", type: signal_type, content, origin_entry: origin_entry || "", priority: priority || "medium", status: "open", addressed_by: null, iteration_created: bb.iteration };
-      return toolResult(payload, renderAddSignal(fakeSig, true, bb));
-    }
+      const sig: Signal = {
+        id: genSignalId(bb),
+        type: signal_type,
+        content,
+        origin_entry: origin_entry || "",
+        priority: priority || "medium",
+        status: "open",
+        addressed_by: null,
+        iteration_created: bb.iteration,
+      };
+      bb.signals.push(sig);
 
-    const sig: Signal = {
-      id: genSignalId(),
-      type: signal_type,
-      content,
-      origin_entry: origin_entry || "",
-      priority: priority || "medium",
-      status: "open",
-      addressed_by: null,
-      iteration_created: bb.iteration,
-    };
-    bb.signals.push(sig);
-    saveState(bb);
+      const payload = {
+        signal: signalDict(sig),
+        deduped: false,
+        summary: bbSummary(bb),
+      };
 
-    const payload = {
-      signal: signalDict(sig),
-      deduped: false,
-      summary: bbSummary(bb),
-    };
-
-    return toolResult(payload, renderAddSignal(sig, false, bb));
+      return toolResult(payload, renderAddSignal(sig, false, bb));
+    });
+    return result ?? errorResult("Blackboard not found");
   }
 );
 
@@ -314,7 +311,7 @@ server.tool(
       blackboard_id: bb.id,
       task: bb.task,
       summary: bbSummary(bb),
-      entries: filtered.map(entryDict),
+      entries: filtered.map(e => entryDict(bb, e)),
       signals: openSigs.map(signalDict),
       documents: bb.documents.map(docDict),
     };
@@ -334,36 +331,35 @@ server.tool(
     sections: z.array(z.string()).optional().describe("Section names to mark as read. If omitted, marks entire document as read."),
   },
   async ({ blackboard_id, doc_id, sections }) => {
-    const bb = loadState(blackboard_id);
-    if (!bb) return errorResult("Blackboard not found");
+    const result = await updateState(blackboard_id, bb => {
+      const doc = bb.documents.find(d => d.id === doc_id);
+      if (!doc) return errorResult("Document not found");
 
-    const doc = bb.documents.find(d => d.id === doc_id);
-    if (!doc) return errorResult("Document not found");
-
-    if (sections) {
-      for (const s of sections) {
-        if (!doc.sections_read.includes(s)) doc.sections_read.push(s);
-      }
-      if (doc.sections.length > 0 && doc.sections.every(s => doc.sections_read.includes(s))) {
+      if (sections) {
+        for (const s of sections) {
+          if (!doc.sections_read.includes(s)) doc.sections_read.push(s);
+        }
+        if (doc.sections.length > 0 && doc.sections.every(s => doc.sections_read.includes(s))) {
+          doc.read_status = "fully_read";
+        } else if (doc.sections_read.length > 0) {
+          doc.read_status = "partially_read";
+        }
+      } else {
+        doc.sections_read = [...doc.sections];
         doc.read_status = "fully_read";
-      } else if (doc.sections_read.length > 0) {
-        doc.read_status = "partially_read";
       }
-    } else {
-      doc.sections_read = [...doc.sections];
-      doc.read_status = "fully_read";
-    }
 
-    saveState(bb);
 
-    const payload = {
-      doc_id: doc.id,
-      read_status: doc.read_status,
-      sections_read: doc.sections_read,
-      summary: bbSummary(bb),
-    };
+      const payload = {
+        doc_id: doc.id,
+        read_status: doc.read_status,
+        sections_read: doc.sections_read,
+        summary: bbSummary(bb),
+      };
 
-    return toolResult(payload, renderMarkRead(doc, sections, bb));
+      return toolResult(payload, renderMarkRead(doc, sections, bb));
+    });
+    return result ?? errorResult("Blackboard not found");
   }
 );
 
@@ -426,7 +422,7 @@ server.tool(
 
 server.tool(
   "bb_convergence",
-  "Check if the blackboard analysis is complete. Returns blockers: critical signals, disputed entries, unread documents. Do NOT present a final answer while blockers exist.",
+  "Check if the blackboard analysis is complete. Returns blockers: critical signals, disputed entries, unread documents, and quotes that are not in the cited document. Do NOT present a final answer while blockers exist.",
   {
     blackboard_id: z.string().describe("The blackboard ID."),
   },
@@ -445,13 +441,19 @@ server.tool(
     if (critical.length) blockers.push(`${critical.length} critical signal(s) unresolved`);
     if (disputed.length) blockers.push(`${disputed.length} disputed entry/entries`);
     if (unread.length) blockers.push(`${unread.length} document(s) completely unread`);
+    const evidence = auditEvidence(bb);
+    if (evidence.failed.length && evidenceBlocks()) {
+      blockers.push(`${evidence.failed.length} entry/entries with evidence that could not be verified`);
+    }
 
     const payload = {
       converged: blockers.length === 0,
       blockers,
       critical_signals: critical.map(signalDict),
       high_signals: high.map(signalDict),
-      disputed_entries: disputed.map(entryDict),
+      disputed_entries: disputed.map(e => entryDict(bb, e)),
+      unverified_entries: evidence.failed.map(f => entryDict(bb, f.entry)),
+      evidence_warnings: evidence.warnings.map(w => ({ entry_id: w.entry.id, ...w.check })),
       unread_documents: unread.map(docDict),
       partially_read_documents: partial.map(docDict),
       summary: bbSummary(bb),
@@ -465,7 +467,7 @@ server.tool(
 
 server.tool(
   "bb_synthesis",
-  "Get everything needed to synthesize a final answer. Returns must-include entries, disputed entries, and open signals. Base your answer on THIS, not on memory.",
+  "Get everything needed to synthesize a final answer. Returns must-include entries, entries whose evidence could not be verified (do not cite these), disputed entries, and open signals. Base your answer on THIS, not on memory.",
   {
     blackboard_id: z.string().describe("The blackboard ID."),
   },
@@ -474,14 +476,16 @@ server.tool(
     if (!bb) return errorResult("Blackboard not found");
 
     const active = bb.entries.filter(e => e.status === "active");
-    const highConf = active.filter(e => e.confidence >= 0.6);
+    const unverified = active.filter(e => isFailed(checkEntry(bb, e)));
+    const highConf = active.filter(e => e.confidence >= 0.6 && !unverified.includes(e));
     const disputed = bb.entries.filter(e => e.status === "disputed");
     const openSigs = bb.signals.filter(s => s.status === "open");
 
     const payload = {
       task: bb.task,
-      must_include_entries: highConf.map(entryDict),
-      disputed_entries: disputed.map(entryDict),
+      must_include_entries: highConf.map(e => entryDict(bb, e)),
+      unverified_entries: unverified.map(e => entryDict(bb, e)),
+      disputed_entries: disputed.map(e => entryDict(bb, e)),
       open_signals: openSigs.map(signalDict),
       documents: bb.documents.map(d => ({ name: d.name, read_status: d.read_status })),
       summary: bbSummary(bb),
@@ -501,30 +505,29 @@ server.tool(
     expire_stale: z.boolean().optional().describe("Expire stale low/medium signals (default: true)."),
   },
   async ({ blackboard_id, expire_stale }) => {
-    const bb = loadState(blackboard_id);
-    if (!bb) return errorResult("Blackboard not found");
-
-    const prevIteration = bb.iteration;
-    bb.iteration++;
-    const expired: Signal[] = [];
-    if (expire_stale !== false) {
-      const threshold = bb.iteration - 3;
-      for (const s of bb.signals) {
-        if (s.status === "open" && (s.priority === "low" || s.priority === "medium") && s.iteration_created < threshold) {
-          s.status = "expired";
-          expired.push(s);
+    const result = await updateState(blackboard_id, bb => {
+      const prevIteration = bb.iteration;
+      bb.iteration++;
+      const expired: Signal[] = [];
+      if (expire_stale !== false) {
+        const threshold = bb.iteration - 3;
+        for (const s of bb.signals) {
+          if (s.status === "open" && (s.priority === "low" || s.priority === "medium") && s.iteration_created < threshold) {
+            s.status = "expired";
+            expired.push(s);
+          }
         }
       }
-    }
-    saveState(bb);
 
-    const payload = {
-      iteration: bb.iteration,
-      expired_signals: expired.map(signalDict),
-      summary: bbSummary(bb),
-    };
+      const payload = {
+        iteration: bb.iteration,
+        expired_signals: expired.map(signalDict),
+        summary: bbSummary(bb),
+      };
 
-    return toolResult(payload, renderIterate(bb, prevIteration, expired));
+      return toolResult(payload, renderIterate(bb, prevIteration, expired));
+    });
+    return result ?? errorResult("Blackboard not found");
   }
 );
 

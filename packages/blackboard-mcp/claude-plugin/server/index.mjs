@@ -2235,8 +2235,8 @@ var require_resolve = __commonJS({
       }
       return count;
     }
-    function getFullPath(resolver, id = "", normalize) {
-      if (normalize !== false)
+    function getFullPath(resolver, id = "", normalize2) {
+      if (normalize2 !== false)
         id = normalizeId(id);
       const p = resolver.parse(id);
       return _getFullPath(resolver, p);
@@ -3632,7 +3632,7 @@ var require_fast_uri = __commonJS({
     "use strict";
     var { normalizeIPv6, removeDotSegments, recomposeAuthority, normalizePercentEncoding, normalizePathEncoding, escapePreservingEscapes, reescapeHostDelimiters, isIPv4, nonSimpleDomain } = require_utils();
     var { SCHEMES, getSchemeHandler } = require_schemes();
-    function normalize(uri, options) {
+    function normalize2(uri, options) {
       if (typeof uri === "string") {
         uri = /** @type {T} */
         normalizeString(uri, options);
@@ -3899,7 +3899,7 @@ var require_fast_uri = __commonJS({
     }
     var fastUri = {
       SCHEMES,
-      normalize,
+      normalize: normalize2,
       resolve,
       resolveComponent,
       equal,
@@ -7423,9 +7423,9 @@ var ParseStatus = class _ParseStatus {
     if (this.value !== "aborted")
       this.value = "aborted";
   }
-  static mergeArray(status, results) {
+  static mergeArray(status, results2) {
     const arrayValue = [];
-    for (const s of results) {
+    for (const s of results2) {
       if (s.status === "aborted")
         return INVALID;
       if (s.status === "dirty")
@@ -9599,19 +9599,19 @@ var ZodUnion = class extends ZodType {
   _parse(input) {
     const { ctx } = this._processInputParams(input);
     const options = this._def.options;
-    function handleResults(results) {
-      for (const result of results) {
+    function handleResults(results2) {
+      for (const result of results2) {
         if (result.result.status === "valid") {
           return result.result;
         }
       }
-      for (const result of results) {
+      for (const result of results2) {
         if (result.result.status === "dirty") {
           ctx.common.issues.push(...result.ctx.common.issues);
           return result.result;
         }
       }
-      const unionErrors = results.map((result) => new ZodError(result.ctx.common.issues));
+      const unionErrors = results2.map((result) => new ZodError(result.ctx.common.issues));
       addIssueToContext(ctx, {
         code: ZodIssueCode.invalid_union,
         unionErrors
@@ -9923,8 +9923,8 @@ var ZodTuple = class _ZodTuple extends ZodType {
       return schema._parse(new ParseInputLazyPath(ctx, item, ctx.path, itemIndex));
     }).filter((x) => !!x);
     if (ctx.common.async) {
-      return Promise.all(items).then((results) => {
-        return ParseStatus.mergeArray(status, results);
+      return Promise.all(items).then((results2) => {
+        return ParseStatus.mergeArray(status, results2);
       });
     } else {
       return ParseStatus.mergeArray(status, items);
@@ -11133,10 +11133,10 @@ function getElementAtPath(obj, path) {
 function promiseAllObject(promisesObj) {
   const keys = Object.keys(promisesObj);
   const promises = keys.map((key) => promisesObj[key]);
-  return Promise.all(promises).then((results) => {
+  return Promise.all(promises).then((results2) => {
     const resolvedObj = {};
     for (let i = 0; i < keys.length; i++) {
-      resolvedObj[keys[i]] = results[i];
+      resolvedObj[keys[i]] = results2[i];
     }
     return resolvedObj;
   });
@@ -12814,8 +12814,8 @@ var $ZodObject = /* @__PURE__ */ $constructor("$ZodObject", (inst, def) => {
     });
   };
 });
-function handleUnionResults(results, final, inst, ctx) {
-  for (const result of results) {
+function handleUnionResults(results2, final, inst, ctx) {
+  for (const result of results2) {
     if (result.issues.length === 0) {
       final.value = result.value;
       return final;
@@ -12825,7 +12825,7 @@ function handleUnionResults(results, final, inst, ctx) {
     code: "invalid_union",
     input: final.value,
     inst,
-    errors: results.map((result) => result.issues.map((iss) => finalizeIssue(iss, ctx, config())))
+    errors: results2.map((result) => result.issues.map((iss) => finalizeIssue(iss, ctx, config())))
   });
   return final;
 }
@@ -12848,25 +12848,25 @@ var $ZodUnion = /* @__PURE__ */ $constructor("$ZodUnion", (inst, def) => {
   });
   inst._zod.parse = (payload, ctx) => {
     let async = false;
-    const results = [];
+    const results2 = [];
     for (const option of def.options) {
       const result = option._zod.run({
         value: payload.value,
         issues: []
       }, ctx);
       if (result instanceof Promise) {
-        results.push(result);
+        results2.push(result);
         async = true;
       } else {
         if (result.issues.length === 0)
           return result;
-        results.push(result);
+        results2.push(result);
       }
     }
     if (!async)
-      return handleUnionResults(results, payload, inst, ctx);
-    return Promise.all(results).then((results2) => {
       return handleUnionResults(results2, payload, inst, ctx);
+    return Promise.all(results2).then((results3) => {
+      return handleUnionResults(results3, payload, inst, ctx);
     });
   };
 });
@@ -21107,19 +21107,22 @@ import { mkdirSync as mkdirSync2, writeFileSync as writeFileSync2 } from "fs";
 import { join as join2 } from "path";
 
 // src/store.ts
-import { mkdirSync, writeFileSync, readFileSync, existsSync, readdirSync, renameSync } from "fs";
+import { mkdirSync, writeFileSync, readFileSync, existsSync, readdirSync, renameSync, rmSync, statSync } from "fs";
 import { join } from "path";
 var PROJECT_DIR = process.env.CLAUDE_PROJECT_DIR || process.cwd();
 var STORE_ROOT = join(PROJECT_DIR, ".blackboard");
-var blackboards = /* @__PURE__ */ new Map();
-var entryCounter = 0;
-var signalCounter = 0;
-function genEntryId() {
-  return `e${++entryCounter}`;
+var LOCK_TIMEOUT_MS = 1e4;
+var LOCK_STALE_MS = 3e4;
+function nextId(prefix, items) {
+  let max = 0;
+  for (const { id } of items) {
+    const n = parseInt(id.slice(1), 10);
+    if (n > max) max = n;
+  }
+  return `${prefix}${max + 1}`;
 }
-function genSignalId() {
-  return `s${++signalCounter}`;
-}
+var genEntryId = (bb) => nextId("e", bb.entries);
+var genSignalId = (bb) => nextId("s", bb.signals);
 function stateDir(bbId) {
   const d = join(STORE_ROOT, bbId);
   mkdirSync(d, { recursive: true });
@@ -21134,23 +21137,63 @@ function saveState(bb) {
   renameSync(tmp, target);
 }
 function loadState(bbId) {
-  if (blackboards.has(bbId)) return blackboards.get(bbId);
-  const f = join(stateDir(bbId), "state.json");
+  if (!/^[\w-]+$/.test(bbId)) return null;
+  const f = join(STORE_ROOT, bbId, "state.json");
   if (!existsSync(f)) return null;
-  const bb = JSON.parse(readFileSync(f, "utf-8"));
-  blackboards.set(bbId, bb);
-  for (const e of bb.entries) {
-    const n = parseInt(e.id.slice(1));
-    if (n > entryCounter) entryCounter = n;
+  return JSON.parse(readFileSync(f, "utf-8"));
+}
+function tryCreate(path) {
+  try {
+    writeFileSync(path, String(process.pid), { flag: "wx" });
+    return true;
+  } catch (e) {
+    if (e.code === "EEXIST") return false;
+    throw e;
   }
-  for (const s of bb.signals) {
-    const n = parseInt(s.id.slice(1));
-    if (n > signalCounter) signalCounter = n;
+}
+function isStale(path) {
+  try {
+    return Date.now() - statSync(path).mtimeMs > LOCK_STALE_MS;
+  } catch {
+    return false;
   }
-  return bb;
+}
+function clearStale(lock) {
+  if (!isStale(lock)) return;
+  const guard = `${lock}.clear`;
+  if (!tryCreate(guard)) {
+    if (isStale(guard)) rmSync(guard, { force: true });
+    return;
+  }
+  try {
+    if (isStale(lock)) rmSync(lock, { force: true });
+  } finally {
+    rmSync(guard, { force: true });
+  }
+}
+async function updateState(bbId, change) {
+  if (!loadState(bbId)) return null;
+  const lock = join(STORE_ROOT, bbId, ".lock");
+  const deadline = Date.now() + LOCK_TIMEOUT_MS;
+  while (!tryCreate(lock)) {
+    clearStale(lock);
+    if (Date.now() > deadline) {
+      throw new Error(`Blackboard ${bbId} is being updated by another session. Nothing was saved; try again.`);
+    }
+    await new Promise((r) => setTimeout(r, 5 + Math.random() * 20));
+  }
+  try {
+    const bb = loadState(bbId);
+    if (!bb) return null;
+    const result = change(bb);
+    saveState(bb);
+    return result;
+  } finally {
+    rmSync(lock, { force: true });
+  }
 }
 function listAllBlackboards() {
-  const results = [];
+  const results2 = [];
   if (existsSync(STORE_ROOT)) {
     for (const name of readdirSync(STORE_ROOT)) {
       const f = join(STORE_ROOT, name, "state.json");
@@ -21164,7 +21207,7 @@ function listAllBlackboards() {
           for (const e of entries) {
             if (e.status === "active") typeCounts[e.type] = (typeCounts[e.type] || 0) + 1;
           }
-          results.push({
+          results2.push({
             blackboard_id: name,
             task: (data.task || "").slice(0, 200),
             entries: entries.length,
@@ -21179,7 +21222,195 @@ function listAllBlackboards() {
       }
     }
   }
-  return results;
+  return results2;
+}
+
+// src/evidence.ts
+var CLOSE_THRESHOLD = 0.85;
+var NEAREST_THRESHOLD = 0.5;
+var MAX_ALIGN_CELLS = 4e7;
+var MEANING_WORDS = /* @__PURE__ */ new Set([
+  "no",
+  "not",
+  "never",
+  "none",
+  "nor",
+  "neither",
+  "without",
+  "cannot",
+  "except",
+  "unless",
+  "only",
+  "shall",
+  "must",
+  "may",
+  "might",
+  "will",
+  "would",
+  "can",
+  "could",
+  "should"
+]);
+var LOCATOR = /^(?:(?:pp?|pages?|lines?|ll?|sections?|sec|§+|clauses?|cl|articles?|art|paras?|paragraphs?|tables?|figures?|fig|rows?|chapters?|ch|slides?|sheets?)\.?\s*#?[\divxlc]+(?:[.\-:–][\da-z]+)*(?:\([\da-z]+\))*[\s,;&]*)+$/i;
+function normalize(text) {
+  return text.normalize("NFKC").replace(/[\u00AD\u200B-\u200D\u2060\uFEFF]/g, "").replace(/[\u2018\u2019\u201A\u201B\u2032]/g, "'").replace(/[\u201C\u201D\u201E\u201F\u2033\u00AB\u00BB]/g, '"').replace(/[\u2010-\u2015\u2212]/g, "-").replace(/\s+/g, " ").trim().toLowerCase();
+}
+var cache = /* @__PURE__ */ new WeakMap();
+function docText(doc) {
+  let t = cache.get(doc);
+  if (t === void 0) cache.set(doc, t = normalize(doc.text));
+  return t;
+}
+var isWord = (c) => c !== void 0 && /[\p{L}\p{M}\p{N}]/u.test(c);
+var isDigit = (c) => c !== void 0 && new RegExp("\\p{N}", "u").test(c);
+function findWhole(text, quote, from = 0) {
+  for (let i = text.indexOf(quote, from); i >= 0; i = text.indexOf(quote, i + 1)) {
+    const end = i + quote.length;
+    const first = quote[0], last = quote[quote.length - 1];
+    const cutsStart = isWord(first) && isWord(text[i - 1]) || isDigit(first) && /[.,]/.test(text[i - 1] ?? "") && isDigit(text[i - 2]);
+    const cutsEnd = isWord(last) && isWord(text[end]) || isDigit(last) && /[.,]/.test(text[end] ?? "") && isDigit(text[end + 1]);
+    if (!cutsStart && !cutsEnd) return i;
+  }
+  return -1;
+}
+var words = (s) => s.match(/[\p{L}\p{M}\p{N}]+(?:['.,\-/][\p{L}\p{M}\p{N}]+)*[%]?/gu) ?? [];
+var tokenCache = /* @__PURE__ */ new WeakMap();
+function docTokens(doc) {
+  let t = tokenCache.get(doc);
+  if (!t) {
+    const list = words(docText(doc));
+    const vocab = /* @__PURE__ */ new Map();
+    const ids = Uint32Array.from(list, (w) => {
+      let id = vocab.get(w);
+      if (id === void 0) vocab.set(w, id = vocab.size + 1);
+      return id;
+    });
+    tokenCache.set(doc, t = { list, ids, vocab });
+  }
+  return t;
+}
+function align(q, d) {
+  let prev = new Uint32Array(d.length + 1);
+  let prevStart = new Uint32Array(d.length + 1).map((_, j) => j);
+  let cur = new Uint32Array(d.length + 1);
+  let curStart = new Uint32Array(d.length + 1);
+  for (let i = 1; i <= q.length; i++) {
+    cur[0] = i;
+    curStart[0] = 0;
+    const word = q[i - 1];
+    let left = i, leftStart = 0;
+    for (let j = 1; j <= d.length; j++) {
+      let cost = prev[j - 1] + (word === d[j - 1] ? 0 : 1);
+      let start = prevStart[j - 1];
+      const del = prev[j] + 1, ins = left + 1;
+      if (del < cost || del === cost && prevStart[j] < start) {
+        cost = del;
+        start = prevStart[j];
+      }
+      if (ins < cost || ins === cost && leftStart < start) {
+        cost = ins;
+        start = leftStart;
+      }
+      cur[j] = left = cost;
+      curStart[j] = leftStart = start;
+    }
+    [prev, cur] = [cur, prev];
+    [prevStart, curStart] = [curStart, prevStart];
+  }
+  let end = 0;
+  for (let j = 1; j <= d.length; j++) {
+    if (prev[j] < prev[end] || prev[j] === prev[end] && j - prevStart[j] > end - prevStart[end]) end = j;
+  }
+  return { similarity: 1 - prev[end] / q.length, start: prevStart[end], end };
+}
+var meaning = (ws) => ws.filter((w) => new RegExp("\\p{N}", "u").test(w) || MEANING_WORDS.has(w) || w.endsWith("n't")).join(" ");
+var results = /* @__PURE__ */ new WeakMap();
+function checkQuote(doc, rawQuote) {
+  let seen = results.get(doc);
+  if (!seen) results.set(doc, seen = /* @__PURE__ */ new Map());
+  let check2 = seen.get(rawQuote);
+  if (!check2) seen.set(rawQuote, check2 = compareQuote(doc, rawQuote));
+  return check2;
+}
+function compareQuote(doc, rawQuote) {
+  const text = docText(doc);
+  const quote = normalize(rawQuote).replace(/^["']+|["']+$/g, "").trim();
+  if (!isWord(quote.match(/[\p{L}\p{N}]/u)?.[0])) return { status: "no_quote", document: doc.id };
+  if (findWhole(text, quote) >= 0) return { status: "verified", document: doc.id };
+  if (LOCATOR.test(quote)) return { status: "locator", document: doc.id };
+  const parts = quote.split(/\s*(?:\[\s*)?\.{3,}(?:\s*\])?\s*/).filter((p) => words(p).length > 0);
+  if (parts.length > 1) {
+    let pos = 0, first = -1;
+    const inOrder = parts.every((p) => {
+      const i = findWhole(text, p, pos);
+      if (i < 0) return false;
+      if (first < 0) first = i;
+      pos = i + p.length;
+      return true;
+    });
+    if (inOrder) return { status: "close", document: doc.id, nearest: clip(text.slice(first, pos)) };
+  }
+  const q = words(quote), d = docTokens(doc);
+  if (d.list.length === 0 || q.length * d.list.length > MAX_ALIGN_CELLS) return { status: "not_found", document: doc.id };
+  const best = align(Uint32Array.from(q, (w) => d.vocab.get(w) ?? 0), d.ids);
+  const passage = d.list.slice(best.start, best.end);
+  const nearest = best.similarity >= NEAREST_THRESHOLD ? clip(passage.join(" ")) : void 0;
+  const close = best.similarity >= CLOSE_THRESHOLD && meaning(q) === meaning(passage);
+  return { status: close ? "close" : "not_found", document: doc.id, ...nearest ? { nearest } : {} };
+}
+function clip(s, max = 300) {
+  return s.length > max ? s.slice(0, max - 1) + "\u2026" : s;
+}
+function resolveDocuments(bb, ref) {
+  const byId = bb.documents.filter((d) => d.id === ref);
+  return byId.length ? byId : bb.documents.filter((d) => d.name === ref);
+}
+var RANK = ["verified", "close", "locator", "no_quote", "not_found", "unknown_document"];
+function checkEntry(bb, e) {
+  if (!e.source || !e.source.document && !e.source.evidence) return null;
+  const docs = resolveDocuments(bb, e.source.document);
+  if (docs.length === 0) return { status: "unknown_document" };
+  return docs.map((d) => checkQuote(d, e.source.evidence)).sort((a, b) => RANK.indexOf(a.status) - RANK.indexOf(b.status))[0];
+}
+var isFailed = (c) => c?.status === "not_found" || c?.status === "unknown_document";
+var evidenceBlocks = () => process.env.BLACKBOARD_EVIDENCE !== "warn";
+function auditEvidence(bb) {
+  const failed = [], warnings = [];
+  for (const entry of bb.entries) {
+    if (entry.status !== "active") continue;
+    const check2 = checkEntry(bb, entry);
+    if (!check2 || check2.status === "verified") continue;
+    (isFailed(check2) ? failed : warnings).push({ entry, check: check2 });
+  }
+  return { failed, warnings };
+}
+function describeCheck(c) {
+  switch (c.status) {
+    case "verified":
+      return "\u2713 quote found in document";
+    case "close":
+      return "\u26A0 close match, wording differs";
+    case "not_found":
+      return "\u2715 quote NOT found in document";
+    case "unknown_document":
+      return "\u2715 cited document is not registered";
+    case "locator":
+      return "\u26A0 location only, no quote to check";
+    case "no_quote":
+      return "\u26A0 no quote given";
+  }
+}
+function backing(bb, e) {
+  const c = checkEntry(bb, e);
+  if (c?.status !== "verified") return null;
+  const doc = bb.documents.find((d) => d.id === c.document);
+  return doc ? docText(doc) : null;
+}
+function addsIndependentSource(bb, target, supporter) {
+  if (supporter.id === target.id) return false;
+  const source = backing(bb, supporter);
+  if (source === null || source === backing(bb, target)) return false;
+  return !bb.entries.some((e) => e.id !== supporter.id && e.supports_entries.includes(target.id) && backing(bb, e) === source);
 }
 
 // src/logic.ts
@@ -21224,7 +21455,7 @@ function addEntriesToBb(bb, rawEntries, workerId) {
       return v.filter((x) => typeof x === "string");
     };
     const entry = {
-      id: genEntryId(),
+      id: genEntryId(bb),
       type: entryType,
       label: String(ed.label || ""),
       content: String(ed.content || ""),
@@ -21249,7 +21480,7 @@ function addEntriesToBb(bb, rawEntries, workerId) {
       );
       if (!exists) {
         const sig = {
-          id: genSignalId(),
+          id: genSignalId(bb),
           type: "question",
           content: q,
           origin_entry: entry.id,
@@ -21280,16 +21511,16 @@ function addEntriesToBb(bb, rawEntries, workerId) {
       const target = bb.entries.find((e) => e.id === sId);
       if (target) target.status = "superseded";
     }
-    for (const sId of entry.supports_entries) {
+    for (const sId of new Set(entry.supports_entries)) {
       const target = bb.entries.find((e) => e.id === sId);
-      if (target && target.status === "active") {
+      if (target && target.status === "active" && addsIndependentSource(bb, target, entry)) {
         target.confidence = Math.min(1, target.confidence + 0.05);
       }
     }
   }
   return { newEntries, newSignals };
 }
-function entryDict(e) {
+function entryDict(bb, e) {
   const d = {
     id: e.id,
     type: e.type,
@@ -21302,6 +21533,8 @@ function entryDict(e) {
   };
   if (e.label) d.label = e.label;
   if (e.source) d.source = e.source;
+  const check2 = checkEntry(bb, e);
+  if (check2) d.evidence_check = check2;
   if (e.opens_questions.length) d.opens_questions = e.opens_questions;
   if (e.supports_entries.length) d.supports_entries = e.supports_entries;
   if (e.contradicts_entries.length) d.contradicts_entries = e.contradicts_entries;
@@ -21423,7 +21656,9 @@ function convergenceScore(bb) {
   if (critical) blockers.push(`critical ${critical === 1 ? "signal" : "signals"} ${critical}`);
   if (disputed) blockers.push(`disputed ${disputed === 1 ? "entry" : "entries"} ${disputed}`);
   if (unread) blockers.push(`unread ${unread === 1 ? "doc" : "docs"} ${unread}`);
-  const score = Math.max(0, Math.min(100, 100 - critical * 22 - high * 9 - disputed * 7 - unread * 11));
+  const unverified = evidenceBlocks() ? auditEvidence(bb).failed.length : 0;
+  if (unverified) blockers.push(`unverified ${unverified === 1 ? "quote" : "quotes"} ${unverified}`);
+  const score = Math.max(0, Math.min(100, 100 - critical * 22 - high * 9 - disputed * 7 - unread * 11 - unverified * 15));
   const status = blockers.length === 0 ? "\u2713 converged" : "\u26A0 blocked";
   return { score, status, blockers };
 }
@@ -21470,17 +21705,17 @@ function renderCreate(bbId, task, summary) {
   ];
   return lines.join("\n");
 }
-function renderList(blackboards2) {
+function renderList(blackboards) {
   const lines = [
     boxTop("Blackboard MCP", "bb_list"),
     boxLine(`Project store: .blackboard/`),
-    boxLine(`Found ${blackboards2.length} blackboard${blackboards2.length === 1 ? "" : "s"}`)
+    boxLine(`Found ${blackboards.length} blackboard${blackboards.length === 1 ? "" : "s"}`)
   ];
-  if (blackboards2.length === 0) {
+  if (blackboards.length === 0) {
     lines.push(boxMid("No Blackboards"));
     lines.push(boxLine("Call bb_create to start a new analysis."));
   } else {
-    for (const b of blackboards2) {
+    for (const b of blackboards) {
       lines.push(boxMid(String(b.blackboard_id)));
       const task = truncate(String(b.task || ""), BOX_W - 10);
       lines.push(boxLine(task));
@@ -21495,7 +21730,7 @@ function renderList(blackboards2) {
     }
   }
   lines.push(boxBot());
-  if (blackboards2.length > 0) {
+  if (blackboards.length > 0) {
     lines.push(`Hint: continue with bb_get_state on a relevant blackboard.`);
   }
   return lines.join("\n");
@@ -21560,6 +21795,11 @@ function renderAddEntries(newEntries, newSignals, bb) {
       lines.push(boxLine(`     src: ${truncate(src, BOX_W - 14)}`));
       if (e.source.evidence) {
         lines.push(boxLine(`     evidence: "${truncate(e.source.evidence, BOX_W - 20)}"`));
+      }
+      const check2 = checkEntry(bb, e);
+      if (check2) {
+        lines.push(boxLine(`     check: ${describeCheck(check2)}`));
+        if (check2.nearest) lines.push(boxLine(`     source says: "${truncate(check2.nearest, BOX_W - 24)}"`));
       }
     }
     const edges = edgeStr(e);
@@ -21735,6 +21975,12 @@ function renderConvergence(bb) {
   const unread = bb.documents.filter((d) => d.read_status === "unread");
   const partial2 = bb.documents.filter((d) => d.read_status === "partially_read");
   const converged = blockers.length === 0;
+  const evidence = auditEvidence(bb);
+  const failedLines = evidence.failed.flatMap(({ entry, check: check2 }) => [
+    boxLine(`\u2715 ${entry.id} ${describeCheck(check2).slice(2)}`),
+    boxLine(`   cited: "${truncate(entry.source?.evidence || entry.source?.document || "", BOX_W - 16)}"`),
+    ...check2.nearest ? [boxLine(`   source says: "${truncate(check2.nearest, BOX_W - 22)}"`)] : []
+  ]);
   const lines = [
     boxTop("Blackboard MCP", "bb_convergence"),
     boxLine(`${converged ? "\u2713 Converged" : "\u26A0 Not converged"}`),
@@ -21760,6 +22006,9 @@ function renderConvergence(bb) {
       lines.push(boxLine(`${bNum}. \u26A0 unread document ${d.id} ${truncate(d.name, BOX_W - 30)}`));
       bNum++;
     }
+    if (failedLines.length && evidenceBlocks()) {
+      lines.push(boxMid("Unverified Evidence (Blocking)"), ...failedLines);
+    }
     if (high.length || partial2.length) {
       lines.push(boxMid("Non-Blocking Warnings"));
       for (const s of high) {
@@ -21775,6 +22024,17 @@ function renderConvergence(bb) {
     lines.push(boxLine("\u2713 disputed entries 0 active"));
     lines.push(boxLine("\u2713 unread documents 0"));
     lines.push(boxLine("\u2713 partial documents 0"));
+    if (!failedLines.length) lines.push(boxLine("\u2713 unverified quotes 0"));
+  }
+  if (failedLines.length && !evidenceBlocks()) {
+    lines.push(boxMid("Unverified Evidence (Warning Only)"), ...failedLines);
+  }
+  if (evidence.warnings.length) {
+    lines.push(boxMid("Evidence Worth a Second Look"));
+    for (const { entry, check: check2 } of evidence.warnings) {
+      lines.push(boxLine(`\u26A0 ${entry.id} ${describeCheck(check2).slice(2)}`));
+      if (check2.nearest) lines.push(boxLine(`   source says: "${truncate(check2.nearest, BOX_W - 22)}"`));
+    }
   }
   const totalSections = bb.documents.reduce((s, d) => s + d.sections.length, 0);
   const readSections = bb.documents.reduce((s, d) => s + d.sections_read.length, 0);
@@ -21804,7 +22064,8 @@ function renderConvergence(bb) {
 }
 function renderSynthesis(bb) {
   const active = bb.entries.filter((e) => e.status === "active");
-  const highConf = active.filter((e) => e.confidence >= 0.6);
+  const unverified = active.filter((e) => isFailed(checkEntry(bb, e)));
+  const highConf = active.filter((e) => e.confidence >= 0.6 && !unverified.includes(e));
   const disputed = bb.entries.filter((e) => e.status === "disputed");
   const openSigs = bb.signals.filter((s) => s.status === "open");
   const addressedSigs = bb.signals.filter((s) => s.status === "addressed");
@@ -21818,6 +22079,12 @@ function renderSynthesis(bb) {
   lines.push(boxMid("Must-Include Evidence"));
   for (const e of highConf) {
     lines.push(boxLine(`${e.id.padEnd(4)} ${badge(e.type)} ${confidenceDots(e.confidence)} ${truncate(e.content, BOX_W - 24)}`));
+  }
+  if (unverified.length) {
+    lines.push(boxMid("Unverified Evidence (Do Not Cite)"));
+    for (const e of unverified) {
+      lines.push(boxLine(`${e.id.padEnd(4)} ${badge(e.type)} \u2715 ${truncate(e.content, BOX_W - 20)}`));
+    }
   }
   if (disputed.length) {
     lines.push(boxMid("Disputed (Resolve Before Citing)"));
@@ -22126,7 +22393,10 @@ function renderBlackboardExportHtml(bb) {
     id: bb.id,
     task: bb.task,
     iteration: bb.iteration,
-    entries: bb.entries,
+    entries: bb.entries.map((e) => {
+      const check2 = checkEntry(bb, e);
+      return check2 ? { ...e, evidence_check: { ...check2, label: describeCheck(check2), failed: isFailed(check2) } } : e;
+    }),
     signals: bb.signals,
     documents: bb.documents.map(({ text, ...d }) => d),
     created_at: bb.created_at,
@@ -23023,6 +23293,10 @@ function detail(){
     h+='<b>'+esc(docName?docName.name:s.document)+'</b>';
     if(s.section)h+='<br><span style="color:var(--muted)">Section:</span> '+esc(s.section);
     if(s.evidence)h+='<br><span style="color:var(--muted)">Quote:</span> "'+esc(s.evidence)+'"';
+    if(e.evidence_check){
+      h+='<br><b style="color:var(--'+(e.evidence_check.failed?'bad':e.evidence_check.status==='verified'?'good':'warn')+')">'+esc(e.evidence_check.label)+'</b>';
+      if(e.evidence_check.nearest)h+='<br><span style="color:var(--muted)">Source says:</span> "'+esc(e.evidence_check.nearest)+'"';
+    }
     h+='</div>';
   }
   var connected=[];
@@ -24481,7 +24755,7 @@ Workflow \u2014 new analysis:
 3. Read documents with your file tools, then call bb_add_document to register text.
 4. Call bb_add_entries to record findings (observation, analysis, calculation, strategy, gap).
 5. Connect entries: supports_entries, contradicts_entries, opens_questions, addresses_signals.
-6. Call bb_convergence before your final answer \u2014 resolve blockers first.
+6. Call bb_convergence before your final answer \u2014 resolve blockers first. If a quote was not found, re-read the source and add a corrected entry with supersedes_entries. Never invent a quote to clear the blocker.
 7. Call bb_synthesis to assemble the answer from blackboard state.
 
 Workflow \u2014 continuing from existing blackboard:
@@ -24532,7 +24806,6 @@ server.tool(
       created_at: (/* @__PURE__ */ new Date()).toISOString(),
       updated_at: (/* @__PURE__ */ new Date()).toISOString()
     };
-    blackboards.set(bbId, bb);
     saveState(bb);
     const summary = bbSummary(bb);
     const payload = {
@@ -24571,40 +24844,40 @@ server.tool(
     sections: external_exports.array(external_exports.string()).optional().describe("Section headings found in the document.")
   },
   async ({ blackboard_id, name, text, sections }) => {
-    const bb = loadState(blackboard_id);
-    if (!bb) return errorResult("Blackboard not found");
-    const docId = `doc_${bb.documents.length + 1}`;
-    let detectedSections = sections || [];
-    if (detectedSections.length === 0) {
-      const headerPattern = /^#{1,4}\s+(.+)$/gm;
-      let match;
-      while ((match = headerPattern.exec(text)) !== null) {
-        detectedSections.push(match[1].trim());
+    const result = await updateState(blackboard_id, (bb) => {
+      const docId = `doc_${bb.documents.length + 1}`;
+      let detectedSections = sections || [];
+      if (detectedSections.length === 0) {
+        const headerPattern = /^#{1,4}\s+(.+)$/gm;
+        let match;
+        while ((match = headerPattern.exec(text)) !== null) {
+          detectedSections.push(match[1].trim());
+        }
       }
-    }
-    const doc = {
-      id: docId,
-      name,
-      text,
-      sections: detectedSections,
-      sections_read: [],
-      read_status: "unread"
-    };
-    bb.documents.push(doc);
-    saveState(bb);
-    const payload = {
-      doc_id: docId,
-      name,
-      text_length: text.length,
-      sections: doc.sections,
-      summary: bbSummary(bb)
-    };
-    return toolResult(payload, renderAddDocument(docId, name, text.length, doc.sections, bb.documents, bbSummary(bb), bb));
+      const doc = {
+        id: docId,
+        name,
+        text,
+        sections: detectedSections,
+        sections_read: [],
+        read_status: "unread"
+      };
+      bb.documents.push(doc);
+      const payload = {
+        doc_id: docId,
+        name,
+        text_length: text.length,
+        sections: doc.sections,
+        summary: bbSummary(bb)
+      };
+      return toolResult(payload, renderAddDocument(docId, name, text.length, doc.sections, bb.documents, bbSummary(bb), bb));
+    });
+    return result ?? errorResult("Blackboard not found");
   }
 );
 server.tool(
   "bb_add_entries",
-  `Add structured findings to the blackboard. The blackboard automatically: creates signals from opens_questions, marks contradictions as disputed, resolves signals from addresses_signals, and propagates confidence.`,
+  `Add structured findings to the blackboard. The blackboard automatically: creates signals from opens_questions, marks contradictions as disputed, resolves signals from addresses_signals, and checks each evidence quote against the registered document. Confidence rises only when a supporting entry brings a verified quote from a new source.`,
   {
     blackboard_id: external_exports.string().describe("The blackboard ID."),
     entries: external_exports.union([
@@ -24615,7 +24888,7 @@ server.tool(
         source: external_exports.object({
           document: external_exports.string().describe("Document ID."),
           section: external_exports.string().optional().describe("Section heading."),
-          evidence: external_exports.string().optional().describe("Short quote or source locator.")
+          evidence: external_exports.string().optional().describe("Exact quote copied from the document. It is checked against the registered text.")
         }).optional().describe("Source provenance."),
         confidence: external_exports.number().min(0).max(1).optional().describe("Confidence 0.0-1.0 (default: 0.7)."),
         tags: external_exports.array(external_exports.string()).optional(),
@@ -24630,29 +24903,29 @@ server.tool(
     worker_id: external_exports.string().optional().describe("Who created these entries (default: agent).")
   },
   async ({ blackboard_id, entries, worker_id }) => {
-    const bb = loadState(blackboard_id);
-    if (!bb) return errorResult("Blackboard not found");
-    let rawEntries;
-    if (typeof entries === "string") {
-      try {
-        rawEntries = JSON.parse(entries);
-      } catch (e) {
-        return errorResult(`Invalid entries JSON: ${e}`);
+    const result = await updateState(blackboard_id, (bb) => {
+      let rawEntries;
+      if (typeof entries === "string") {
+        try {
+          rawEntries = JSON.parse(entries);
+        } catch (e) {
+          return errorResult(`Invalid entries JSON: ${e}`);
+        }
+        if (!Array.isArray(rawEntries)) {
+          return errorResult("entries must be a JSON array");
+        }
+      } else {
+        rawEntries = entries;
       }
-      if (!Array.isArray(rawEntries)) {
-        return errorResult("entries must be a JSON array");
-      }
-    } else {
-      rawEntries = entries;
-    }
-    const { newEntries, newSignals } = addEntriesToBb(bb, rawEntries, worker_id || "agent");
-    saveState(bb);
-    const payload = {
-      created_entries: newEntries.map(entryDict),
-      new_signals: newSignals.map(signalDict),
-      summary: bbSummary(bb)
-    };
-    return toolResult(payload, renderAddEntries(newEntries, newSignals, bb));
+      const { newEntries, newSignals } = addEntriesToBb(bb, rawEntries, worker_id || "agent");
+      const payload = {
+        created_entries: newEntries.map((e) => entryDict(bb, e)),
+        new_signals: newSignals.map(signalDict),
+        summary: bbSummary(bb)
+      };
+      return toolResult(payload, renderAddEntries(newEntries, newSignals, bb));
+    });
+    return result ?? errorResult("Blackboard not found");
   }
 );
 server.tool(
@@ -24666,34 +24939,34 @@ server.tool(
     origin_entry: external_exports.string().optional().describe("Entry ID that raised this signal.")
   },
   async ({ blackboard_id, signal_type, content, priority, origin_entry }) => {
-    const bb = loadState(blackboard_id);
-    if (!bb) return errorResult("Blackboard not found");
-    const exists = bb.signals.some(
-      (s) => s.status === "open" && s.content.toLowerCase() === content.toLowerCase()
-    );
-    if (exists) {
-      const payload2 = { deduped: true, summary: bbSummary(bb) };
-      const fakeSig = { id: "", type: signal_type, content, origin_entry: origin_entry || "", priority: priority || "medium", status: "open", addressed_by: null, iteration_created: bb.iteration };
-      return toolResult(payload2, renderAddSignal(fakeSig, true, bb));
-    }
-    const sig = {
-      id: genSignalId(),
-      type: signal_type,
-      content,
-      origin_entry: origin_entry || "",
-      priority: priority || "medium",
-      status: "open",
-      addressed_by: null,
-      iteration_created: bb.iteration
-    };
-    bb.signals.push(sig);
-    saveState(bb);
-    const payload = {
-      signal: signalDict(sig),
-      deduped: false,
-      summary: bbSummary(bb)
-    };
-    return toolResult(payload, renderAddSignal(sig, false, bb));
+    const result = await updateState(blackboard_id, (bb) => {
+      const exists = bb.signals.some(
+        (s) => s.status === "open" && s.content.toLowerCase() === content.toLowerCase()
+      );
+      if (exists) {
+        const payload2 = { deduped: true, summary: bbSummary(bb) };
+        const fakeSig = { id: "", type: signal_type, content, origin_entry: origin_entry || "", priority: priority || "medium", status: "open", addressed_by: null, iteration_created: bb.iteration };
+        return toolResult(payload2, renderAddSignal(fakeSig, true, bb));
+      }
+      const sig = {
+        id: genSignalId(bb),
+        type: signal_type,
+        content,
+        origin_entry: origin_entry || "",
+        priority: priority || "medium",
+        status: "open",
+        addressed_by: null,
+        iteration_created: bb.iteration
+      };
+      bb.signals.push(sig);
+      const payload = {
+        signal: signalDict(sig),
+        deduped: false,
+        summary: bbSummary(bb)
+      };
+      return toolResult(payload, renderAddSignal(sig, false, bb));
+    });
+    return result ?? errorResult("Blackboard not found");
   }
 );
 server.tool(
@@ -24714,7 +24987,7 @@ server.tool(
       blackboard_id: bb.id,
       task: bb.task,
       summary: bbSummary(bb),
-      entries: filtered.map(entryDict),
+      entries: filtered.map((e) => entryDict(bb, e)),
       signals: openSigs.map(signalDict),
       documents: bb.documents.map(docDict)
     };
@@ -24730,31 +25003,31 @@ server.tool(
     sections: external_exports.array(external_exports.string()).optional().describe("Section names to mark as read. If omitted, marks entire document as read.")
   },
   async ({ blackboard_id, doc_id, sections }) => {
-    const bb = loadState(blackboard_id);
-    if (!bb) return errorResult("Blackboard not found");
-    const doc = bb.documents.find((d) => d.id === doc_id);
-    if (!doc) return errorResult("Document not found");
-    if (sections) {
-      for (const s of sections) {
-        if (!doc.sections_read.includes(s)) doc.sections_read.push(s);
-      }
-      if (doc.sections.length > 0 && doc.sections.every((s) => doc.sections_read.includes(s))) {
+    const result = await updateState(blackboard_id, (bb) => {
+      const doc = bb.documents.find((d) => d.id === doc_id);
+      if (!doc) return errorResult("Document not found");
+      if (sections) {
+        for (const s of sections) {
+          if (!doc.sections_read.includes(s)) doc.sections_read.push(s);
+        }
+        if (doc.sections.length > 0 && doc.sections.every((s) => doc.sections_read.includes(s))) {
+          doc.read_status = "fully_read";
+        } else if (doc.sections_read.length > 0) {
+          doc.read_status = "partially_read";
+        }
+      } else {
+        doc.sections_read = [...doc.sections];
         doc.read_status = "fully_read";
-      } else if (doc.sections_read.length > 0) {
-        doc.read_status = "partially_read";
       }
-    } else {
-      doc.sections_read = [...doc.sections];
-      doc.read_status = "fully_read";
-    }
-    saveState(bb);
-    const payload = {
-      doc_id: doc.id,
-      read_status: doc.read_status,
-      sections_read: doc.sections_read,
-      summary: bbSummary(bb)
-    };
-    return toolResult(payload, renderMarkRead(doc, sections, bb));
+      const payload = {
+        doc_id: doc.id,
+        read_status: doc.read_status,
+        sections_read: doc.sections_read,
+        summary: bbSummary(bb)
+      };
+      return toolResult(payload, renderMarkRead(doc, sections, bb));
+    });
+    return result ?? errorResult("Blackboard not found");
   }
 );
 server.tool(
@@ -24771,16 +25044,16 @@ server.tool(
     if (!bb) return errorResult("Blackboard not found");
     const maxR = max_results || 20;
     const ctxChars = context_chars || 500;
-    const results = [];
+    const results2 = [];
     try {
       const pattern = new RegExp(query.replace(/[.*+?^${}()|[\]\\]/g, "\\$&"), "gi");
       for (const doc of bb.documents) {
-        if (results.length >= maxR) break;
+        if (results2.length >= maxR) break;
         let match;
-        while ((match = pattern.exec(doc.text)) !== null && results.length < maxR) {
+        while ((match = pattern.exec(doc.text)) !== null && results2.length < maxR) {
           const start = Math.max(0, match.index - Math.floor(ctxChars / 2));
           const end = Math.min(doc.text.length, match.index + match[0].length + Math.floor(ctxChars / 2));
-          results.push({
+          results2.push({
             doc_id: doc.id,
             name: doc.name,
             start,
@@ -24803,13 +25076,13 @@ server.tool(
       }
     } catch {
     }
-    const payload = { query, document_results: results, entry_results: entryMatches, total_documents: results.length, total_entries: entryMatches.length };
-    return toolResult(payload, renderSearch(query, results, entryMatches));
+    const payload = { query, document_results: results2, entry_results: entryMatches, total_documents: results2.length, total_entries: entryMatches.length };
+    return toolResult(payload, renderSearch(query, results2, entryMatches));
   }
 );
 server.tool(
   "bb_convergence",
-  "Check if the blackboard analysis is complete. Returns blockers: critical signals, disputed entries, unread documents. Do NOT present a final answer while blockers exist.",
+  "Check if the blackboard analysis is complete. Returns blockers: critical signals, disputed entries, unread documents, and quotes that are not in the cited document. Do NOT present a final answer while blockers exist.",
   {
     blackboard_id: external_exports.string().describe("The blackboard ID.")
   },
@@ -24826,12 +25099,18 @@ server.tool(
     if (critical.length) blockers.push(`${critical.length} critical signal(s) unresolved`);
     if (disputed.length) blockers.push(`${disputed.length} disputed entry/entries`);
     if (unread.length) blockers.push(`${unread.length} document(s) completely unread`);
+    const evidence = auditEvidence(bb);
+    if (evidence.failed.length && evidenceBlocks()) {
+      blockers.push(`${evidence.failed.length} entry/entries with evidence that could not be verified`);
+    }
     const payload = {
       converged: blockers.length === 0,
       blockers,
       critical_signals: critical.map(signalDict),
       high_signals: high.map(signalDict),
-      disputed_entries: disputed.map(entryDict),
+      disputed_entries: disputed.map((e) => entryDict(bb, e)),
+      unverified_entries: evidence.failed.map((f) => entryDict(bb, f.entry)),
+      evidence_warnings: evidence.warnings.map((w) => ({ entry_id: w.entry.id, ...w.check })),
       unread_documents: unread.map(docDict),
       partially_read_documents: partial2.map(docDict),
       summary: bbSummary(bb)
@@ -24841,7 +25120,7 @@ server.tool(
 );
 server.tool(
   "bb_synthesis",
-  "Get everything needed to synthesize a final answer. Returns must-include entries, disputed entries, and open signals. Base your answer on THIS, not on memory.",
+  "Get everything needed to synthesize a final answer. Returns must-include entries, entries whose evidence could not be verified (do not cite these), disputed entries, and open signals. Base your answer on THIS, not on memory.",
   {
     blackboard_id: external_exports.string().describe("The blackboard ID.")
   },
@@ -24849,13 +25128,15 @@ server.tool(
     const bb = loadState(blackboard_id);
     if (!bb) return errorResult("Blackboard not found");
     const active = bb.entries.filter((e) => e.status === "active");
-    const highConf = active.filter((e) => e.confidence >= 0.6);
+    const unverified = active.filter((e) => isFailed(checkEntry(bb, e)));
+    const highConf = active.filter((e) => e.confidence >= 0.6 && !unverified.includes(e));
     const disputed = bb.entries.filter((e) => e.status === "disputed");
     const openSigs = bb.signals.filter((s) => s.status === "open");
     const payload = {
       task: bb.task,
-      must_include_entries: highConf.map(entryDict),
-      disputed_entries: disputed.map(entryDict),
+      must_include_entries: highConf.map((e) => entryDict(bb, e)),
+      unverified_entries: unverified.map((e) => entryDict(bb, e)),
+      disputed_entries: disputed.map((e) => entryDict(bb, e)),
       open_signals: openSigs.map(signalDict),
       documents: bb.documents.map((d) => ({ name: d.name, read_status: d.read_status })),
       summary: bbSummary(bb)
@@ -24871,27 +25152,27 @@ server.tool(
     expire_stale: external_exports.boolean().optional().describe("Expire stale low/medium signals (default: true).")
   },
   async ({ blackboard_id, expire_stale }) => {
-    const bb = loadState(blackboard_id);
-    if (!bb) return errorResult("Blackboard not found");
-    const prevIteration = bb.iteration;
-    bb.iteration++;
-    const expired = [];
-    if (expire_stale !== false) {
-      const threshold = bb.iteration - 3;
-      for (const s of bb.signals) {
-        if (s.status === "open" && (s.priority === "low" || s.priority === "medium") && s.iteration_created < threshold) {
-          s.status = "expired";
-          expired.push(s);
+    const result = await updateState(blackboard_id, (bb) => {
+      const prevIteration = bb.iteration;
+      bb.iteration++;
+      const expired = [];
+      if (expire_stale !== false) {
+        const threshold = bb.iteration - 3;
+        for (const s of bb.signals) {
+          if (s.status === "open" && (s.priority === "low" || s.priority === "medium") && s.iteration_created < threshold) {
+            s.status = "expired";
+            expired.push(s);
+          }
         }
       }
-    }
-    saveState(bb);
-    const payload = {
-      iteration: bb.iteration,
-      expired_signals: expired.map(signalDict),
-      summary: bbSummary(bb)
-    };
-    return toolResult(payload, renderIterate(bb, prevIteration, expired));
+      const payload = {
+        iteration: bb.iteration,
+        expired_signals: expired.map(signalDict),
+        summary: bbSummary(bb)
+      };
+      return toolResult(payload, renderIterate(bb, prevIteration, expired));
+    });
+    return result ?? errorResult("Blackboard not found");
   }
 );
 server.tool(
@@ -24920,12 +25201,12 @@ server.tool(
   "List all blackboards in this project. Call this FIRST to check for existing analysis you can build on.",
   {},
   async () => {
-    const results = listAllBlackboards();
+    const results2 = listAllBlackboards();
     const payload = {
-      blackboards: results,
-      hint: results.length > 0 ? "Existing blackboards found. Call bb_get_state on a relevant one to see its entries and continue the analysis." : "No existing blackboards. Call bb_create to start a new analysis."
+      blackboards: results2,
+      hint: results2.length > 0 ? "Existing blackboards found. Call bb_get_state on a relevant one to see its entries and continue the analysis." : "No existing blackboards. Call bb_create to start a new analysis."
     };
-    return toolResult(payload, renderList(results));
+    return toolResult(payload, renderList(results2));
   }
 );
 server.tool(

@@ -75,7 +75,7 @@ Expects 33/33 passing.
 | `bb_get_state` | Get full blackboard state |
 | `bb_mark_read` | Mark document sections as read |
 | `bb_search` | Search entries by content |
-| `bb_convergence` | Check if analysis is complete (blockers: critical signals, disputed entries, unread docs) |
+| `bb_convergence` | Check if analysis is complete (blockers: critical signals, disputed entries, unread docs, quotes not in the source) |
 | `bb_synthesis` | Get structured evidence packet for final answer |
 | `bb_iterate` | Advance to next iteration |
 | `bb_snapshot` | Save a point-in-time snapshot |
@@ -106,7 +106,7 @@ The agent decides when to use the blackboard. Complex multi-source analysis trig
 
 **Persistence.** A blackboard created today is readable tomorrow. New sessions call `bb_list` first, find existing analysis, and build on it.
 
-**Provenance.** Every finding traces to a source document, section, and evidence quote.
+**Provenance.** Every finding traces to a source document, section, and evidence quote. The quote is checked against the registered text, and one that is not there blocks convergence.
 
 **Contradiction tracking.** When entries contradict each other, both become "disputed" and confidence decays. The agent must resolve contradictions before synthesizing.
 
