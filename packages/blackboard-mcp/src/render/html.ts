@@ -15,7 +15,7 @@ export function renderBlackboardExportHtml(bb: Blackboard): { html: string; coun
     id: bb.id, task: bb.task, iteration: bb.iteration,
     entries: bb.entries.map(e => {
       const check = checkEntry(bb, e);
-      return check ? { ...e, evidence_check: { ...check, label: describeCheck(check), failed: isFailed(check) } } : e;
+      return check ? { ...e, evidence_check: { ...check, label: describeCheck(check), failed: isFailed(bb, e, check) } } : e;
     }),
     signals: bb.signals,
     documents: bb.documents.map(({ text, ...d }) => d),
@@ -920,6 +920,8 @@ function detail(){
       if(e.evidence_check.nearest)h+='<br><span style="color:var(--muted)">Source says:</span> "'+esc(e.evidence_check.nearest)+'"';
     }
     h+='</div>';
+  }else if(e.evidence_check){
+    h+='<div class="evidence"><b style="color:var(--'+(e.evidence_check.failed?'bad':'warn')+')">'+esc(e.evidence_check.label)+'</b></div>';
   }
   var connected=[];
   edges.forEach(function(ed){

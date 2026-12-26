@@ -9,11 +9,14 @@ import type { Blackboard, Document, Entry } from "./types.js";
  */
 export type EvidenceStatus =
   | "verified"          // quote is in the document (ignoring case, spacing, typography)
-  | "close"             // near match: wording differs, but no number, negation or modal does
+  | "shortened"         // "A ... B": every part is in the document, in order
+  | "altered"           // nearly in the document, but the wording was changed
   | "not_found"         // quote is not in the document
   | "unknown_document"  // cited document was never registered on this board
   | "locator"           // a pointer such as "p. 12", not a quote, so it can't be checked
-  | "no_quote";         // document cited without any quote
+  | "too_short"         // in the document, but too little text to prove anything
+  | "no_quote"          // document cited without any quote
+  | "no_source";        // nothing cited at all
 
 export interface EvidenceCheck {
   status: EvidenceStatus;
@@ -22,16 +25,10 @@ export interface EvidenceCheck {
   nearest?: string;
 }
 
-const CLOSE_THRESHOLD = 0.85;
+const ALTERED_THRESHOLD = 0.85;
 const NEAREST_THRESHOLD = 0.5;
 /** Upper bound on fuzzy-alignment work (quote words x document words). */
 const MAX_ALIGN_CELLS = 40_000_000;
-
-/** Words that flip or change the meaning of a sentence: these must match for a "close" result. */
-const MEANING_WORDS = new Set([
-  "no", "not", "never", "none", "nor", "neither", "without", "cannot", "except", "unless", "only",
-  "shall", "must", "may", "might", "will", "would", "can", "could", "should",
-]);
 
 const LOCATOR = /^(?:(?:pp?|pages?|lines?|ll?|sections?|sec|§+|clauses?|cl|articles?|art|paras?|paragraphs?|tables?|figures?|fig|rows?|chapters?|ch|slides?|sheets?)\.?\s*#?[\divxlc]+(?:[.\-:–][\da-z]+)*(?:\([\da-z]+\))*[\s,;&]*)+$/i;
 
@@ -123,9 +120,17 @@ function align(q: Uint32Array, d: Uint32Array): { similarity: number; start: num
   return { similarity: 1 - prev[end] / q.length, start: prevStart[end], end };
 }
 
-/** Numbers, negations and modals, in order. */
-const meaning = (ws: string[]): string =>
-  ws.filter(w => /\p{N}/u.test(w) || MEANING_WORDS.has(w) || w.endsWith("n't")).join(" ");
+/**
+ * Enough text to identify a passage: three words with some substance, or a figure
+ * such as "$2.3M". "The" appears in every document and proves nothing.
+ */
+function isSubstantial(quote: string): boolean {
+  if ((quote.match(/\p{N}/gu) ?? []).length >= 2) return true;
+  // Scripts written without spaces: count characters instead of words.
+  if ((quote.match(/[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}\p{Script=Thai}]/gu) ?? []).length >= 4) return true;
+  const ws = words(quote);
+  return ws.length >= 3 && ws.some(w => w.length >= 4);
+}
 
 const results = new WeakMap<Document, Map<string, EvidenceCheck>>();
 
@@ -142,12 +147,14 @@ function compareQuote(doc: Document, rawQuote: string): EvidenceCheck {
   const quote = normalize(rawQuote).replace(/^["']+|["']+$/g, "").trim();
   // Punctuation alone proves nothing.
   if (!isWord(quote.match(/[\p{L}\p{N}]/u)?.[0])) return { status: "no_quote", document: doc.id };
-  if (findWhole(text, quote) >= 0) return { status: "verified", document: doc.id };
-  // Checked after the exact match, so a literal "Section 4" in the text still verifies.
+  // Before matching: finding the words "Section 4" says nothing about what it contains.
   if (LOCATOR.test(quote)) return { status: "locator", document: doc.id };
+  if (findWhole(text, quote) >= 0) {
+    return { status: isSubstantial(quote) ? "verified" : "too_short", document: doc.id };
+  }
 
-  // Shortened quote ("A ... B"): every part must be present, in order. Reported as
-  // "close" because the words left out can change the meaning.
+  // Shortened quote ("A ... B"): every part must be present, in order. Reported
+  // as "shortened" because the words left out can change the meaning.
   const parts = quote.split(/\s*(?:\[\s*)?\.{3,}(?:\s*\])?\s*/).filter(p => words(p).length > 0);
   if (parts.length > 1) {
     let pos = 0, first = -1;
@@ -158,7 +165,7 @@ function compareQuote(doc: Document, rawQuote: string): EvidenceCheck {
       pos = i + p.length;
       return true;
     });
-    if (inOrder) return { status: "close", document: doc.id, nearest: clip(text.slice(first, pos)) };
+    if (inOrder) return { status: isSubstantial(parts.join(" ")) ? "shortened" : "too_short", document: doc.id, nearest: clip(text.slice(first, pos)) };
   }
 
   const q = words(quote), d = docTokens(doc);
@@ -166,8 +173,7 @@ function compareQuote(doc: Document, rawQuote: string): EvidenceCheck {
   const best = align(Uint32Array.from(q, w => d.vocab.get(w) ?? 0), d.ids);
   const passage = d.list.slice(best.start, best.end);
   const nearest = best.similarity >= NEAREST_THRESHOLD ? clip(passage.join(" ")) : undefined;
-  const close = best.similarity >= CLOSE_THRESHOLD && meaning(q) === meaning(passage);
-  return { status: close ? "close" : "not_found", document: doc.id, ...(nearest ? { nearest } : {}) };
+  return { status: best.similarity >= ALTERED_THRESHOLD ? "altered" : "not_found", document: doc.id, ...(nearest ? { nearest } : {}) };
 }
 
 function clip(s: string, max = 300): string {
@@ -180,11 +186,19 @@ export function resolveDocuments(bb: Blackboard, ref: string): Document[] {
   return byId.length ? byId : bb.documents.filter(d => d.name === ref);
 }
 
-const RANK: EvidenceStatus[] = ["verified", "close", "locator", "no_quote", "not_found", "unknown_document"];
+const RANK: EvidenceStatus[] = ["verified", "shortened", "locator", "no_quote", "altered", "too_short", "not_found", "unknown_document"];
 
-/** Returns null for entries that cite no source: they make no claim to check. */
+/**
+ * Returns null when there is nothing to check: a gap, or reasoning that other active
+ * entries support. An observation is by definition a sourced fact, so it needs a source.
+ */
 export function checkEntry(bb: Blackboard, e: Entry): EvidenceCheck | null {
-  if (!e.source || (!e.source.document && !e.source.evidence)) return null;
+  if (!e.source || (!e.source.document && !e.source.evidence)) {
+    if (e.type === "gap") return null;
+    const supported = e.type !== "observation"
+      && bb.entries.some(o => o.id !== e.id && o.status === "active" && o.supports_entries.includes(e.id));
+    return supported ? null : { status: "no_source" };
+  }
   const docs = resolveDocuments(bb, e.source.document);
   if (docs.length === 0) return { status: "unknown_document" };
   // Two documents can share a name; take the best result.
@@ -193,8 +207,17 @@ export function checkEntry(bb: Blackboard, e: Entry): EvidenceCheck | null {
     .sort((a, b) => RANK.indexOf(a.status) - RANK.indexOf(b.status))[0];
 }
 
-export const isFailed = (c: EvidenceCheck | null): boolean =>
-  c?.status === "not_found" || c?.status === "unknown_document";
+const FAILED = new Set<EvidenceStatus>(["altered", "too_short", "not_found", "unknown_document"]);
+
+/**
+ * Whether the entry must be fixed before it can be used. A missing source fails for an
+ * observation. For reasoning, or a board with no documents to cite, it is a warning.
+ */
+export function isFailed(bb: Blackboard, e: Entry, c: EvidenceCheck | null = checkEntry(bb, e)): boolean {
+  if (!c) return false;
+  if (c.status === "no_source") return e.type === "observation" && bb.documents.length > 0;
+  return FAILED.has(c.status);
+}
 
 /** BLACKBOARD_EVIDENCE=warn reports failed quotes without blocking convergence. */
 export const evidenceBlocks = (): boolean => process.env.BLACKBOARD_EVIDENCE !== "warn";
@@ -208,7 +231,7 @@ export function auditEvidence(bb: Blackboard): { failed: EvidenceFinding[]; warn
     if (entry.status !== "active") continue;
     const check = checkEntry(bb, entry);
     if (!check || check.status === "verified") continue;
-    (isFailed(check) ? failed : warnings).push({ entry, check });
+    (isFailed(bb, entry, check) ? failed : warnings).push({ entry, check });
   }
   return { failed, warnings };
 }
@@ -216,7 +239,10 @@ export function auditEvidence(bb: Blackboard): { failed: EvidenceFinding[]; warn
 export function describeCheck(c: EvidenceCheck): string {
   switch (c.status) {
     case "verified": return "✓ quote found in document";
-    case "close": return "⚠ close match, wording differs";
+    case "shortened": return "⚠ shortened quote, all parts found";
+    case "altered": return "✕ quote was changed from the document's wording";
+    case "too_short": return "✕ quote too short to prove anything";
+    case "no_source": return "⚠ no source cited";
     case "not_found": return "✕ quote NOT found in document";
     case "unknown_document": return "✕ cited document is not registered";
     case "locator": return "⚠ location only, no quote to check";

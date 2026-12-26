@@ -277,11 +277,11 @@ export function renderAddEntries(
       if (e.source.evidence) {
         lines.push(boxLine(`     evidence: "${truncate(e.source.evidence, BOX_W - 20)}"`));
       }
-      const check = checkEntry(bb, e);
-      if (check) {
-        lines.push(boxLine(`     check: ${describeCheck(check)}`));
-        if (check.nearest) lines.push(boxLine(`     source says: "${truncate(check.nearest, BOX_W - 24)}"`));
-      }
+    }
+    const check = checkEntry(bb, e);
+    if (check) {
+      lines.push(boxLine(`     check: ${describeCheck(check)}`));
+      if (check.nearest) lines.push(boxLine(`     source says: "${truncate(check.nearest, BOX_W - 24)}"`));
     }
     const edges = edgeStr(e);
     if (edges) lines.push(boxLine(`     edges: ${edges}`));
@@ -496,7 +496,7 @@ export function renderConvergence(bb: Blackboard): string {
   const evidence = auditEvidence(bb);
   const failedLines = evidence.failed.flatMap(({ entry, check }) => [
     boxLine(`✕ ${entry.id} ${describeCheck(check).slice(2)}`),
-    boxLine(`   cited: "${truncate(entry.source?.evidence || entry.source?.document || "", BOX_W - 16)}"`),
+    boxLine(`   ${entry.source ? "cited" : "claim"}: "${truncate(entry.source?.evidence || entry.source?.document || entry.content, BOX_W - 16)}"`),
     ...(check.nearest ? [boxLine(`   source says: "${truncate(check.nearest, BOX_W - 22)}"`)] : []),
   ]);
 
@@ -591,7 +591,7 @@ export function renderConvergence(bb: Blackboard): string {
 
 export function renderSynthesis(bb: Blackboard): string {
   const active = bb.entries.filter(e => e.status === "active");
-  const unverified = active.filter(e => isFailed(checkEntry(bb, e)));
+  const unverified = active.filter(e => isFailed(bb, e));
   const highConf = active.filter(e => e.confidence >= 0.6 && !unverified.includes(e));
   const disputed = bb.entries.filter(e => e.status === "disputed");
   const openSigs = bb.signals.filter(s => s.status === "open");

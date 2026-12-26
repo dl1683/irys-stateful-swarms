@@ -45,9 +45,9 @@ const kinds = {
 };
 
 console.log(`${sentences.length} sentences from ${docs.length} documents\n`);
-console.log("case".padEnd(40), "tested", "verified", "warned", "blocked", " (rest: location only)");
+console.log("case".padEnd(40), "tested", "verified", "blocked", "warned");
 for (const [name, fn] of Object.entries(kinds)) {
-  const n = { verified: 0, close: 0, not_found: 0 }; let total = 0;
+  const n = { verified: 0, blocked: 0, other: 0 }; let total = 0;
   // Altered quotes need a full fuzzy search each, so those run on a random sample.
   const pool = name.startsWith("genuine") ? sentences : shuffled();
   for (const { doc, s } of pool) {
@@ -56,7 +56,8 @@ for (const [name, fn] of Object.entries(kinds)) {
     const q = fn ? fn(s) : s, target = fn ? doc : pick(other);
     if (!q || !target) continue;
     total++;
-    n[checkQuote(target, q).status]++;
+    const st = checkQuote(target, q).status;
+    n[st === "verified" ? "verified" : ["altered", "too_short", "not_found"].includes(st) ? "blocked" : "other"]++;
   }
-  console.log(name.padEnd(40), String(total).padStart(6), String(n.verified).padStart(8), String(n.close).padStart(6), String(n.not_found).padStart(7));
+  console.log(name.padEnd(40), String(total).padStart(6), String(n.verified).padStart(8), String(n.blocked).padStart(7), String(n.other).padStart(6));
 }
