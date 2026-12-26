@@ -59,24 +59,30 @@ function quotes() {
     ["exact quote", "give 130 days’ written notice", "verified"],
     ["case, straight quotes and line breaks", "GIVE 130 DAYS'\n  written notice", "verified"],
     ["soft hyphen in source", "assign this agreement without", "verified"],
+    ["single common word", "the", "too_short"],
+    ["three filler words", "as of the", "not_found"],
+    ["two words", "written notice", "too_short"],
+    ["trivial ellipsis", "the ... the", "too_short"],
+    ["short figure", "99.95%", "verified"],
+    ["opposite word", "The buyer may not assign this agreement with prior written consent of the supplier", "altered"],
     ["dash and quote styles", "\"Force majeure\" - as defined", "verified"],
     ["non-Latin script", "सूचना दी जाएगी", "verified"],
     ["non-Latin word cut short", "सूचना दी जाएग", "not_found"],
-    ["literal section reference in text", "Section 4", "verified"],
+    ["locator that also appears in the text", "Section 4", "locator"],
     ["number cut from a longer number", "30 days' written notice", "not_found"],
     ["decimal cut from a longer decimal", "2.3 million", "not_found"],
     ["fraction after a decimal point", "3 million", "not_found"],
     ["part of a thousands number", "500 per seat", "not_found"],
     ["number truncated at the end", "Uptime was 99", "not_found"],
     ["part of a word", "ermination", "not_found"],
-    ["changed number", "The supplier shall give 90 days written notice before termination", "not_found"],
-    ["dropped negation", "The buyer may assign this agreement without prior written consent of the supplier", "not_found"],
-    ["negation dropped near the start", "Buyer may assign this agreement without prior written consent of the supplier", "not_found"],
-    ["negation dropped as second word", "Do rely on the summary alone when citing this contract", "not_found"],
-    ["shall became may", "The supplier may give 130 days written notice before termination", "not_found"],
+    ["changed number", "The supplier shall give 90 days written notice before termination", "altered"],
+    ["dropped negation", "The buyer may assign this agreement without prior written consent of the supplier", "altered"],
+    ["negation dropped near the start", "Buyer may assign this agreement without prior written consent of the supplier", "altered"],
+    ["negation dropped as second word", "Do rely on the summary alone when citing this contract", "altered"],
+    ["shall became may", "The supplier may give 130 days written notice before termination", "altered"],
     ["invented quote", "may terminate immediately with no liability", "not_found"],
-    ["one ordinary word differs", "The buyer may not assign this contract without prior written consent of the supplier", "close"],
-    ["ellipsis, parts in order", "The supplier shall give ... before termination", "close"],
+    ["one ordinary word differs", "The buyer may not assign this contract without prior written consent of the supplier", "altered"],
+    ["ellipsis, parts in order", "The supplier shall give ... before termination", "shortened"],
     ["ellipsis, parts out of order", "before termination ... The supplier shall give", "not_found"],
     ["page locator", "p. 12", "locator"],
     ["clause locator", "Clause 7.2(a)", "locator"],
@@ -107,23 +113,33 @@ async function evidence() {
     { content: "fake", confidence: 0.9, source: { document: "doc_1", evidence: "no notice is needed" } },
     { content: "no doc", confidence: 0.9, source: { document: "doc_99", evidence: "x" } },
     { content: "by name", confidence: 0.9, source: { document: "contract", evidence: "Uptime was 99.95%" } },
-    { content: "own reasoning", confidence: 0.9 },
+    { type: "analysis", content: "own reasoning", confidence: 0.9 },
+    { content: "fact with no source", confidence: 0.9 },
+    { content: "trivial quote", confidence: 0.9, source: { document: "doc_1", evidence: "the" } },
   ]);
   const st = r.created_entries.map(e => e.evidence_check?.status);
-  check("each entry reports its result", JSON.stringify(st) === JSON.stringify(["verified", "not_found", "unknown_document", "verified", null].map(x => x ?? undefined)), st);
+  check("each entry reports its result", JSON.stringify(st) === JSON.stringify(["verified", "not_found", "unknown_document", "verified", "no_source", "no_source", "too_short"]), st);
   let c = await call("bb_convergence", { blackboard_id: id });
-  check("fake quotes block convergence", c.converged === false && c.unverified_entries.length === 2, c.blockers);
+  check("fake quotes block convergence", c.converged === false && c.unverified_entries.length === 4, c.blockers);
   const s = await call("bb_synthesis", { blackboard_id: id });
-  check("fake quotes are kept out of must-include", s.must_include_entries.every(e => !["fake", "no doc"].includes(e.content)) && s.must_include_entries.length === 3);
-  check("they are reported separately", s.unverified_entries.length === 2);
+  check("fake quotes are kept out of must-include", s.must_include_entries.every(e => !["fake", "no doc", "fact with no source", "trivial quote"].includes(e.content)) && s.must_include_entries.length === 3);
+  check("they are reported separately", s.unverified_entries.length === 4);
   const warn = await session({ BLACKBOARD_EVIDENCE: "warn" });
   c = await warn("bb_convergence", { blackboard_id: id });
-  check("warn mode reports without blocking", c.converged === true && c.unverified_entries.length === 2, c.blockers);
+  check("warn mode reports without blocking", c.converged === true && c.unverified_entries.length === 4, c.blockers);
+  check("reasoning with no source is a warning, not a block", c.evidence_warnings.some(w => w.entry_id === "e5" && w.status === "no_source"));
   await add([
-    { content: "corrected", supersedes_entries: ["e2", "e3"], source: { document: "doc_1", evidence: "shall give 130 days’ written notice" } },
+    { content: "corrected", supersedes_entries: ["e2", "e3", "e6", "e7"], source: { document: "doc_1", evidence: "shall give 130 days’ written notice" } },
   ]);
   c = await call("bb_convergence", { blackboard_id: id });
   check("a corrected entry clears the block", c.converged === true, c.blockers);
+  await add([{ content: "basis", supports_entries: ["e5"], source: { document: "doc_1", evidence: "Uptime was 99.95%" } }]);
+  c = await call("bb_convergence", { blackboard_id: id });
+  check("the warning clears once a finding supports it", !c.evidence_warnings.some(w => w.entry_id === "e5"));
+  const bare = (await call("bb_create", { task: "no documents" })).blackboard_id;
+  await call("bb_add_entries", { blackboard_id: bare, entries: [{ content: "noted from the codebase" }] });
+  c = await call("bb_convergence", { blackboard_id: bare });
+  check("a board with no documents still works, with a warning", c.converged === true && c.evidence_warnings.length === 1, c.blockers);
   const x = await call("bb_export", { blackboard_id: id });
   check("export shows the result", readFileSync(x.path, "utf-8").includes("quote NOT found in document"));
   const rich = await session({ BLACKBOARD_MCP_OUTPUT: "rich" });
@@ -136,16 +152,16 @@ async function support() {
   console.log("Independent support");
   const call = await session();
   const id = (await call("bb_create", { task: "support" })).blackboard_id;
-  for (const [name, text] of [["a", "Sales doubled."], ["b", "Sales doubled, auditors said."], ["copy of a", "Sales  doubled."]])
+  for (const [name, text] of [["a", "Sales doubled this year."], ["b", "Sales doubled this year, auditors said."], ["copy of a", "Sales  doubled this year."]])
     await call("bb_add_document", { blackboard_id: id, name, text });
-  const add = (document, supports = ["e1", "e1"], evidence = "sales doubled") =>
+  const add = (document, supports = ["e1", "e1"], evidence = "sales doubled this year") =>
     call("bb_add_entries", { blackboard_id: id, entries: [{ content: "x", confidence: 0.5, supports_entries: supports, ...(document ? { source: { document, evidence } } : {}) }] });
   const conf = async () => (await call("bb_get_state", { blackboard_id: id })).entries.find(e => e.id === "e1").confidence.toFixed(2);
   await add("doc_1", []);
   await add("doc_1"); check("same source adds nothing", await conf() === "0.50", await conf());
   await add("doc_3"); check("same text under another name adds nothing", await conf() === "0.50", await conf());
   await add(null); check("support with no source adds nothing", await conf() === "0.50", await conf());
-  await add("doc_2", ["e1"], "sales tripled"); check("fake quote adds nothing", await conf() === "0.50", await conf());
+  await add("doc_2", ["e1"], "sales tripled this year"); check("fake quote adds nothing", await conf() === "0.50", await conf());
   await add("doc_2"); check("a new, checked source adds confidence once", await conf() === "0.55", await conf());
   await add("doc_2"); check("repeating it adds nothing more", await conf() === "0.55", await conf());
 }

@@ -146,7 +146,7 @@ Blackboard MCP exposes 14 tools:
 
 | Tool | What it does |
 |------|-------------|
-| `bb_convergence` | Check if the analysis is ready: flags blockers, disputed entries, unread sources, and quotes that are not in the cited document |
+| `bb_convergence` | Check if the analysis is ready: flags blockers, disputed entries, unread sources, and facts without a valid quote |
 | `bb_synthesis` | Assemble the final answer from blackboard state: includes must-include entries, disputes, gaps |
 
 ### Persistence and visualization
@@ -188,14 +188,21 @@ When an entry cites a document, the server looks for the quoted `evidence` in th
 | Result | Meaning | Effect |
 |---|---|---|
 | `verified` | The quote is in the document (case, spacing and typography are ignored) | None |
-| `close` | Nearly the same, with matching numbers, negations and words like "shall" or "may" | Warning, with the real wording |
-| `locator`, `no_quote` | A pointer such as "p. 12", or no quote at all | Warning |
-| `not_found` | The quote is not in the document | Blocks convergence and is left out of must-include |
-| `unknown_document` | The cited document was never registered | Blocks convergence and is left out of must-include |
+| `shortened` | A quote with "..." whose parts are all there, in order | Warning |
+| `locator`, `no_quote` | A pointer such as "p. 12", or a document with no quote | Warning |
+| `altered` | Nearly in the document, but the wording was changed | Blocks, and shows the real wording |
+| `too_short` | In the document, but too little text to prove anything, such as "the" | Blocks |
+| `not_found` | Not in the document | Blocks |
+| `unknown_document` | The cited document was never registered | Blocks |
+| `no_source` | Nothing cited | Blocks an `observation`. Warns for other reasoning that no entry supports, and on boards with no documents |
 
-To clear a block, re-read the source and add a corrected entry with `supersedes_entries`. To get reports without blocking, set `BLACKBOARD_EVIDENCE=warn`.
+Blocked entries stop `bb_convergence` and are left out of must-include. To clear a block, re-read the source and add an entry with the exact quote and `supersedes_entries`. To get reports without blocking, set `BLACKBOARD_EVIDENCE=warn`.
 
-**What it can't tell you:** a verified quote exists in the document. It may still be out of context, or fail to support the conclusion drawn from it.
+**What it can't catch:**
+
+- A real quote used out of context, or one that doesn't support the conclusion drawn from it.
+- A document whose text was made up when it was registered. The server only sees what the agent passes in.
+- A fact labelled as `analysis` to avoid citing a source. It gets a warning, not a block.
 
 `supports_entries` raises confidence only when the supporting entry has a verified quote from a source the finding doesn't already rest on. Run `npm run bench:evidence` to measure the check on this repository's own documents.
 

@@ -10,7 +10,7 @@ import { join } from "path";
 import type { Blackboard, Document, Signal } from "./types.js";
 import { saveState, loadState, updateState, listAllBlackboards, stateDir, genSignalId } from "./store.js";
 import { bbSummary, addEntriesToBb, entryDict, signalDict, docDict } from "./logic.js";
-import { auditEvidence, evidenceBlocks, isFailed, checkEntry } from "./evidence.js";
+import { auditEvidence, evidenceBlocks, isFailed } from "./evidence.js";
 import {
   renderCreate, renderList, renderAddDocument, renderAddEntries,
   renderAddSignal, renderGetState, renderMarkRead, renderSearch,
@@ -54,7 +54,7 @@ Workflow — new analysis:
 3. Read documents with your file tools, then call bb_add_document to register text.
 4. Call bb_add_entries to record findings (observation, analysis, calculation, strategy, gap).
 5. Connect entries: supports_entries, contradicts_entries, opens_questions, addresses_signals.
-6. Call bb_convergence before your final answer — resolve blockers first. If a quote was not found, re-read the source and add a corrected entry with supersedes_entries. Never invent a quote to clear the blocker.
+6. Call bb_convergence before your final answer — resolve blockers first. If evidence is rejected, re-read the source and add an entry with the exact quote and supersedes_entries. Never invent a quote to clear the blocker.
 7. Call bb_synthesis to assemble the answer from blackboard state.
 
 Workflow — continuing from existing blackboard:
@@ -198,7 +198,7 @@ server.tool(
         source: z.object({
           document: z.string().describe("Document ID."),
           section: z.string().optional().describe("Section heading."),
-          evidence: z.string().optional().describe("Exact quote copied from the document. It is checked against the registered text."),
+          evidence: z.string().optional().describe("Exact quote copied from the document, at least three words or a figure. It is checked against the registered text."),
         }).optional().describe("Source provenance."),
         confidence: z.number().min(0).max(1).optional().describe("Confidence 0.0-1.0 (default: 0.7)."),
         tags: z.array(z.string()).optional(),
@@ -422,7 +422,7 @@ server.tool(
 
 server.tool(
   "bb_convergence",
-  "Check if the blackboard analysis is complete. Returns blockers: critical signals, disputed entries, unread documents, and quotes that are not in the cited document. Do NOT present a final answer while blockers exist.",
+  "Check if the blackboard analysis is complete. Returns blockers: critical signals, disputed entries, unread documents, and facts whose quote is missing, altered, or not in the cited document. Do NOT present a final answer while blockers exist.",
   {
     blackboard_id: z.string().describe("The blackboard ID."),
   },
@@ -476,7 +476,7 @@ server.tool(
     if (!bb) return errorResult("Blackboard not found");
 
     const active = bb.entries.filter(e => e.status === "active");
-    const unverified = active.filter(e => isFailed(checkEntry(bb, e)));
+    const unverified = active.filter(e => isFailed(bb, e));
     const highConf = active.filter(e => e.confidence >= 0.6 && !unverified.includes(e));
     const disputed = bb.entries.filter(e => e.status === "disputed");
     const openSigs = bb.signals.filter(s => s.status === "open");
