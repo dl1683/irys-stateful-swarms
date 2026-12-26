@@ -1,5 +1,6 @@
 import type { Blackboard, Entry, Signal, EntrySource, BbSummary } from "./types.js";
 import { genEntryId, genSignalId } from "./store.js";
+import { addsIndependentSource, checkEntry, whyPowerless } from "./evidence.js";
 
 export function bbSummary(bb: Blackboard): BbSummary {
   const active = bb.entries.filter(e => e.status === "active");
@@ -18,10 +19,19 @@ export function bbSummary(bb: Blackboard): BbSummary {
   };
 }
 
-export function addEntriesToBb(bb: Blackboard, rawEntries: unknown[], workerId: string): { newEntries: Entry[]; newSignals: Signal[] } {
+/** A change an entry asked for that was not applied, because its evidence didn't hold up. */
+export interface WithheldEffect {
+  entry_id: string;
+  effect: "contradicts" | "supersedes" | "addresses";
+  target: string;
+  reason: string;
+}
+
+export function addEntriesToBb(bb: Blackboard, rawEntries: unknown[], workerId: string): { newEntries: Entry[]; newSignals: Signal[]; withheld: WithheldEffect[] } {
   const validTypes = new Set(["observation", "analysis", "calculation", "strategy", "gap"]);
   const newEntries: Entry[] = [];
   const newSignals: Signal[] = [];
+  const withheld: WithheldEffect[] = [];
 
   for (const raw of rawEntries) {
     if (typeof raw !== "object" || raw === null) continue;
@@ -49,7 +59,7 @@ export function addEntriesToBb(bb: Blackboard, rawEntries: unknown[], workerId: 
     };
 
     const entry: Entry = {
-      id: genEntryId(),
+      id: genEntryId(bb),
       type: entryType as Entry["type"],
       label: String(ed.label || ""),
       content: String(ed.content || ""),
@@ -76,7 +86,7 @@ export function addEntriesToBb(bb: Blackboard, rawEntries: unknown[], workerId: 
       );
       if (!exists) {
         const sig: Signal = {
-          id: genSignalId(),
+          id: genSignalId(bb),
           type: "question",
           content: q,
           origin_entry: entry.id,
@@ -90,9 +100,15 @@ export function addEntriesToBb(bb: Blackboard, rawEntries: unknown[], workerId: 
       }
     }
 
+    const allowed = (effect: WithheldEffect["effect"], targetId: string, replaced?: Entry): boolean => {
+      const reason = whyPowerless(bb, entry, replaced);
+      if (reason) withheld.push({ entry_id: entry.id, effect, target: targetId, reason });
+      return reason === null;
+    };
+
     for (const cId of entry.contradicts_entries) {
       const target = bb.entries.find(e => e.id === cId);
-      if (target && target.status === "active") {
+      if (target && target.status === "active" && allowed("contradicts", cId)) {
         target.status = "disputed";
         target.confidence = Math.max(0, target.confidence - 0.15);
       }
@@ -100,7 +116,7 @@ export function addEntriesToBb(bb: Blackboard, rawEntries: unknown[], workerId: 
 
     for (const sId of entry.addresses_signals) {
       const sig = bb.signals.find(s => s.id === sId);
-      if (sig && sig.status === "open") {
+      if (sig && sig.status === "open" && allowed("addresses", sId)) {
         sig.status = "addressed";
         sig.addressed_by = entry.id;
       }
@@ -108,21 +124,22 @@ export function addEntriesToBb(bb: Blackboard, rawEntries: unknown[], workerId: 
 
     for (const sId of entry.supersedes_entries) {
       const target = bb.entries.find(e => e.id === sId);
-      if (target) target.status = "superseded";
+      if (target && target.id !== entry.id && allowed("supersedes", sId, target)) target.status = "superseded";
     }
 
-    for (const sId of entry.supports_entries) {
+    // Repeating one source is not corroboration: only a new, checked source adds confidence.
+    for (const sId of new Set(entry.supports_entries)) {
       const target = bb.entries.find(e => e.id === sId);
-      if (target && target.status === "active") {
+      if (target && target.status === "active" && addsIndependentSource(bb, target, entry)) {
         target.confidence = Math.min(1, target.confidence + 0.05);
       }
     }
   }
 
-  return { newEntries, newSignals };
+  return { newEntries, newSignals, withheld };
 }
 
-export function entryDict(e: Entry): Record<string, unknown> {
+export function entryDict(bb: Blackboard, e: Entry): Record<string, unknown> {
   const d: Record<string, unknown> = {
     id: e.id, type: e.type, content: e.content,
     confidence: e.confidence, status: e.status,
@@ -130,6 +147,8 @@ export function entryDict(e: Entry): Record<string, unknown> {
   };
   if (e.label) d.label = e.label;
   if (e.source) d.source = e.source;
+  const check = checkEntry(bb, e);
+  if (check) d.evidence_check = check;
   if (e.opens_questions.length) d.opens_questions = e.opens_questions;
   if (e.supports_entries.length) d.supports_entries = e.supports_entries;
   if (e.contradicts_entries.length) d.contradicts_entries = e.contradicts_entries;

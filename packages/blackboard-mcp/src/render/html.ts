@@ -1,4 +1,5 @@
 import type { Blackboard } from "../types.js";
+import { checkEntry, describeCheck, isFailed } from "../evidence.js";
 
 function esc(s: string): string {
   return String(s ?? "").replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;").replace(/'/g, "&#39;");
@@ -12,7 +13,10 @@ export interface HtmlExportCounts {
 export function renderBlackboardExportHtml(bb: Blackboard): { html: string; counts: HtmlExportCounts } {
   const viewModel = {
     id: bb.id, task: bb.task, iteration: bb.iteration,
-    entries: bb.entries,
+    entries: bb.entries.map(e => {
+      const check = checkEntry(bb, e);
+      return check ? { ...e, evidence_check: { ...check, label: describeCheck(check), failed: isFailed(bb, e, check) } } : e;
+    }),
     signals: bb.signals,
     documents: bb.documents.map(({ text, ...d }) => d),
     created_at: bb.created_at, updated_at: bb.updated_at,
@@ -911,7 +915,13 @@ function detail(){
     h+='<b>'+esc(docName?docName.name:s.document)+'</b>';
     if(s.section)h+='<br><span style="color:var(--muted)">Section:</span> '+esc(s.section);
     if(s.evidence)h+='<br><span style="color:var(--muted)">Quote:</span> "'+esc(s.evidence)+'"';
+    if(e.evidence_check){
+      h+='<br><b style="color:var(--'+(e.evidence_check.failed?'bad':e.evidence_check.status==='verified'?'good':'warn')+')">'+esc(e.evidence_check.label)+'</b>';
+      if(e.evidence_check.nearest)h+='<br><span style="color:var(--muted)">Source says:</span> "'+esc(e.evidence_check.nearest)+'"';
+    }
     h+='</div>';
+  }else if(e.evidence_check){
+    h+='<div class="evidence"><b style="color:var(--'+(e.evidence_check.failed?'bad':'warn')+')">'+esc(e.evidence_check.label)+'</b></div>';
   }
   var connected=[];
   edges.forEach(function(ed){

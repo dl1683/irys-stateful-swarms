@@ -12,7 +12,8 @@
     "build": "tsc",
     "prepublishOnly": "npm run build && npm test",
     "start": "node dist/index.js",
-    "test": "node test/test_workflow.mjs",
+    "test": "node test/test_workflow.mjs && node test/test_trust.mjs",
+    "bench:evidence": "node test/bench_evidence.mjs",
     "dev": "tsc --watch"
   },
   "dependencies": {
