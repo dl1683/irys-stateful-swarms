@@ -1,0 +1,193 @@
+// Tests for evidence checking, safe concurrent writes and independent support.
+// Runs against real server processes over stdio, in a temporary project directory.
+import { spawn } from "child_process";
+import { mkdtempSync, readFileSync, rmSync, writeFileSync, utimesSync, existsSync } from "fs";
+import { tmpdir } from "os";
+import { dirname, join } from "path";
+import { fileURLToPath } from "url";
+import { checkQuote } from "../dist/evidence.js";
+
+const SERVER = join(dirname(fileURLToPath(import.meta.url)), "..", "dist", "index.js");
+const dir = mkdtempSync(join(tmpdir(), "bb-trust-"));
+let pass = 0, fail = 0;
+function check(label, ok, detail) {
+  ok ? pass++ : fail++;
+  console.log(`  ${ok ? "PASS" : "FAIL"}: ${label}${ok || detail === undefined ? "" : ` (got ${JSON.stringify(detail)})`}`);
+}
+
+const open = [];
+async function session(env = {}) {
+  const p = spawn("node", [SERVER], {
+    stdio: ["pipe", "pipe", "ignore"],
+    env: { ...process.env, CLAUDE_PROJECT_DIR: dir, BLACKBOARD_MCP_OUTPUT: "json", ...env },
+  });
+  open.push(p);
+  let buf = "", n = 0;
+  const waiting = new Map();
+  p.stdout.on("data", d => {
+    buf += d;
+    for (let i; (i = buf.indexOf("\n")) >= 0; buf = buf.slice(i + 1)) {
+      const line = buf.slice(0, i);
+      if (!line.trim()) continue;
+      const m = JSON.parse(line);
+      waiting.get(m.id)?.(m);
+      waiting.delete(m.id);
+    }
+  });
+  const send = m => p.stdin.write(JSON.stringify({ jsonrpc: "2.0", ...m }) + "\n");
+  const request = (method, params) => new Promise(r => { waiting.set(++n, r); send({ id: n, method, params }); });
+  await request("initialize", { protocolVersion: "2025-03-26", capabilities: {}, clientInfo: { name: "test", version: "1" } });
+  send({ method: "notifications/initialized" });
+  return async (name, args) => {
+    const m = await request("tools/call", { name, arguments: args });
+    const t = m.result?.content?.[0]?.text ?? "";
+    try { return JSON.parse(t); } catch { return t; }
+  };
+}
+
+const TEXT = `# Terms
+The supplier shall give 130 days’ written notice before termination.
+The fee is $12.3 million, or 1,500 per seat. Uptime was 99.95% in Q1.
+The buyer may not assign this agree­ment without prior written consent of the supplier.
+See Section 4 for details. Do not rely on the summary alone when citing this contract. “Force majeure” – as defined below – applies.
+उपभोक्ता को सूचना दी जाएगी।`;
+
+function quotes() {
+  console.log("Quote checking");
+  const doc = { id: "doc_1", name: "contract", text: TEXT };
+  const cases = [
+    ["exact quote", "give 130 days’ written notice", "verified"],
+    ["case, straight quotes and line breaks", "GIVE 130 DAYS'\n  written notice", "verified"],
+    ["soft hyphen in source", "assign this agreement without", "verified"],
+    ["dash and quote styles", "\"Force majeure\" - as defined", "verified"],
+    ["non-Latin script", "सूचना दी जाएगी", "verified"],
+    ["non-Latin word cut short", "सूचना दी जाएग", "not_found"],
+    ["literal section reference in text", "Section 4", "verified"],
+    ["number cut from a longer number", "30 days' written notice", "not_found"],
+    ["decimal cut from a longer decimal", "2.3 million", "not_found"],
+    ["fraction after a decimal point", "3 million", "not_found"],
+    ["part of a thousands number", "500 per seat", "not_found"],
+    ["number truncated at the end", "Uptime was 99", "not_found"],
+    ["part of a word", "ermination", "not_found"],
+    ["changed number", "The supplier shall give 90 days written notice before termination", "not_found"],
+    ["dropped negation", "The buyer may assign this agreement without prior written consent of the supplier", "not_found"],
+    ["negation dropped near the start", "Buyer may assign this agreement without prior written consent of the supplier", "not_found"],
+    ["negation dropped as second word", "Do rely on the summary alone when citing this contract", "not_found"],
+    ["shall became may", "The supplier may give 130 days written notice before termination", "not_found"],
+    ["invented quote", "may terminate immediately with no liability", "not_found"],
+    ["one ordinary word differs", "The buyer may not assign this contract without prior written consent of the supplier", "close"],
+    ["ellipsis, parts in order", "The supplier shall give ... before termination", "close"],
+    ["ellipsis, parts out of order", "before termination ... The supplier shall give", "not_found"],
+    ["page locator", "p. 12", "locator"],
+    ["clause locator", "Clause 7.2(a)", "locator"],
+    ["empty", "", "no_quote"],
+    ["punctuation only", "...", "no_quote"],
+  ];
+  for (const [label, q, want] of cases) {
+    const got = checkQuote(doc, q);
+    check(`${label} -> ${want}`, got.status === want, got);
+  }
+  check("changed number shows what the source says",
+    checkQuote(doc, "The supplier shall give 90 days written notice before termination").nearest?.includes("130"));
+  const big = { id: "d", name: "big", text: "lorem ipsum dolor sit amet ".repeat(100_000) };
+  const t = Date.now();
+  checkQuote(big, "a missing quote about something else entirely");
+  check("missing quote in a 500,000-word document under 3s", Date.now() - t < 3000, Date.now() - t);
+}
+
+async function evidence() {
+  console.log("Evidence through the server");
+  const call = await session();
+  const id = (await call("bb_create", { task: "evidence" })).blackboard_id;
+  const add = entries => call("bb_add_entries", { blackboard_id: id, entries });
+  await call("bb_add_document", { blackboard_id: id, name: "contract", text: TEXT });
+  await call("bb_mark_read", { blackboard_id: id, doc_id: "doc_1" });
+  const r = await add([
+    { content: "real", confidence: 0.9, source: { document: "doc_1", evidence: "130 days’ written notice" } },
+    { content: "fake", confidence: 0.9, source: { document: "doc_1", evidence: "no notice is needed" } },
+    { content: "no doc", confidence: 0.9, source: { document: "doc_99", evidence: "x" } },
+    { content: "by name", confidence: 0.9, source: { document: "contract", evidence: "Uptime was 99.95%" } },
+    { content: "own reasoning", confidence: 0.9 },
+  ]);
+  const st = r.created_entries.map(e => e.evidence_check?.status);
+  check("each entry reports its result", JSON.stringify(st) === JSON.stringify(["verified", "not_found", "unknown_document", "verified", null].map(x => x ?? undefined)), st);
+  let c = await call("bb_convergence", { blackboard_id: id });
+  check("fake quotes block convergence", c.converged === false && c.unverified_entries.length === 2, c.blockers);
+  const s = await call("bb_synthesis", { blackboard_id: id });
+  check("fake quotes are kept out of must-include", s.must_include_entries.every(e => !["fake", "no doc"].includes(e.content)) && s.must_include_entries.length === 3);
+  check("they are reported separately", s.unverified_entries.length === 2);
+  const warn = await session({ BLACKBOARD_EVIDENCE: "warn" });
+  c = await warn("bb_convergence", { blackboard_id: id });
+  check("warn mode reports without blocking", c.converged === true && c.unverified_entries.length === 2, c.blockers);
+  await add([
+    { content: "corrected", supersedes_entries: ["e2", "e3"], source: { document: "doc_1", evidence: "shall give 130 days’ written notice" } },
+  ]);
+  c = await call("bb_convergence", { blackboard_id: id });
+  check("a corrected entry clears the block", c.converged === true, c.blockers);
+  const x = await call("bb_export", { blackboard_id: id });
+  check("export shows the result", readFileSync(x.path, "utf-8").includes("quote NOT found in document"));
+  const rich = await session({ BLACKBOARD_MCP_OUTPUT: "rich" });
+  await add([{ content: "bad", source: { document: "doc_1", evidence: "give 90 days’ written notice" } }]);
+  const text = await rich("bb_convergence", { blackboard_id: id });
+  check("text output names the entry and the real wording", text.includes("Unverified Evidence") && text.includes("130 days"), text);
+}
+
+async function support() {
+  console.log("Independent support");
+  const call = await session();
+  const id = (await call("bb_create", { task: "support" })).blackboard_id;
+  for (const [name, text] of [["a", "Sales doubled."], ["b", "Sales doubled, auditors said."], ["copy of a", "Sales  doubled."]])
+    await call("bb_add_document", { blackboard_id: id, name, text });
+  const add = (document, supports = ["e1", "e1"], evidence = "sales doubled") =>
+    call("bb_add_entries", { blackboard_id: id, entries: [{ content: "x", confidence: 0.5, supports_entries: supports, ...(document ? { source: { document, evidence } } : {}) }] });
+  const conf = async () => (await call("bb_get_state", { blackboard_id: id })).entries.find(e => e.id === "e1").confidence.toFixed(2);
+  await add("doc_1", []);
+  await add("doc_1"); check("same source adds nothing", await conf() === "0.50", await conf());
+  await add("doc_3"); check("same text under another name adds nothing", await conf() === "0.50", await conf());
+  await add(null); check("support with no source adds nothing", await conf() === "0.50", await conf());
+  await add("doc_2", ["e1"], "sales tripled"); check("fake quote adds nothing", await conf() === "0.50", await conf());
+  await add("doc_2"); check("a new, checked source adds confidence once", await conf() === "0.55", await conf());
+  await add("doc_2"); check("repeating it adds nothing more", await conf() === "0.55", await conf());
+}
+
+async function concurrency() {
+  console.log("Several sessions, one board");
+  const N = 6, EACH = 25;
+  const all = await Promise.all(Array.from({ length: N }, () => session()));
+  const id = (await all[0]("bb_create", { task: "race" })).blackboard_id;
+  const results = await Promise.all(all.flatMap((call, w) => Array.from({ length: EACH }, (_, i) =>
+    call("bb_add_entries", { blackboard_id: id, entries: [{ content: `w${w}-${i}`, opens_questions: [`q${w}-${i}`] }] }))));
+  const state = JSON.parse(readFileSync(join(dir, ".blackboard", id, "state.json"), "utf-8"));
+  check(`all ${N * EACH} saves reported success`, results.every(r => r.created_entries?.length === 1));
+  check("no finding was lost", new Set(state.entries.map(e => e.content)).size === N * EACH, state.entries.length);
+  check("every entry ID is unique", new Set(state.entries.map(e => e.id)).size === N * EACH);
+  check("every signal ID is unique", new Set(state.signals.map(s => s.id)).size === N * EACH);
+  check("no lock is left behind", !existsSync(join(dir, ".blackboard", id, ".lock")));
+
+  const lock = join(dir, ".blackboard", id, ".lock");
+  writeFileSync(lock, "999999");
+  const old = new Date(Date.now() - 60_000);
+  utimesSync(lock, old, old);
+  const after = await Promise.all(all.map(call => call("bb_add_entries", { blackboard_id: id, entries: [{ content: "after crash" }] })));
+  const n = JSON.parse(readFileSync(join(dir, ".blackboard", id, "state.json"), "utf-8")).entries.length;
+  check("a crashed session's lock is cleared safely", after.every(r => r.created_entries) && n === N * EACH + N, n);
+
+  writeFileSync(lock, "1");
+  const busy = await all[0]("bb_add_entries", { blackboard_id: id, entries: [{ content: "blocked" }] });
+  check("a live lock gives a clear error, not a false success", typeof busy === "string" && busy.includes("Nothing was saved"), busy);
+  rmSync(lock);
+  const bad = await all[0]("bb_get_state", { blackboard_id: "../../etc" });
+  check("board IDs can't leave the store", bad.error === "Blackboard not found", bad);
+}
+
+console.log("=== Blackboard MCP Server - Trust Tests ===\n");
+try {
+  quotes();
+  await Promise.all([evidence(), support()]);
+  await concurrency();
+} finally {
+  open.forEach(p => p.kill());
+  rmSync(dir, { recursive: true, force: true });
+}
+console.log(`\n=== Results: ${pass} passed, ${fail} failed ===`);
+process.exit(fail ? 1 : 0);
