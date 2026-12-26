@@ -49,7 +49,7 @@ const TEXT = `# Terms
 The supplier shall give 130 days’ written notice before termination.
 The fee is $12.3 million, or 1,500 per seat. Uptime was 99.95% in Q1.
 The buyer may not assign this agree­ment without prior written consent of the supplier.
-See Section 4 for details. Do not rely on the summary alone when citing this contract. “Force majeure” – as defined below – applies.
+See Section 4 for details. It is **materially** in line with the:Guidelines (as amended), at $5 million, a margin of -7.5% and a loss of (42). Do not rely on the summary alone when citing this contract. “Force majeure” – as defined below – applies.
 उपभोक्ता को सूचना दी जाएगी।`;
 
 function quotes() {
@@ -84,6 +84,10 @@ function quotes() {
     ["one ordinary word differs", "The buyer may not assign this contract without prior written consent of the supplier", "altered"],
     ["ellipsis, parts in order", "The supplier shall give ... before termination", "shortened"],
     ["ellipsis, parts out of order", "before termination ... The supplier shall give", "not_found"],
+    ["punctuation and Markdown differ", "It is materially in line with the Guidelines, as amended", "verified"],
+    ["currency changed", "as amended, at ₹5 million, a margin", "altered"],
+    ["minus sign dropped", "a margin of 7.5% and a loss", "altered"],
+    ["accounting negative dropped", "and a loss of 42", "altered"],
     ["page locator", "p. 12", "locator"],
     ["clause locator", "Clause 7.2(a)", "locator"],
     ["empty", "", "no_quote"],
@@ -122,7 +126,8 @@ async function evidence() {
   let c = await call("bb_convergence", { blackboard_id: id });
   check("fake quotes block convergence", c.converged === false && c.unverified_entries.length === 4, c.blockers);
   const s = await call("bb_synthesis", { blackboard_id: id });
-  check("fake quotes are kept out of must-include", s.must_include_entries.every(e => !["fake", "no doc", "fact with no source", "trivial quote"].includes(e.content)) && s.must_include_entries.length === 3);
+  check("fake quotes are kept out of must-include", s.must_include_entries.every(e => !["fake", "no doc", "fact with no source", "trivial quote"].includes(e.content)) && s.must_include_entries.length === 2);
+  check("reasoning with no source is listed under caution", s.caution_entries.length === 1 && s.caution_entries[0].id === "e5");
   check("they are reported separately", s.unverified_entries.length === 4);
   const warn = await session({ BLACKBOARD_EVIDENCE: "warn" });
   c = await warn("bb_convergence", { blackboard_id: id });
@@ -140,12 +145,56 @@ async function evidence() {
   await call("bb_add_entries", { blackboard_id: bare, entries: [{ content: "noted from the codebase" }] });
   c = await call("bb_convergence", { blackboard_id: bare });
   check("a board with no documents still works, with a warning", c.converged === true && c.evidence_warnings.length === 1, c.blockers);
+  check("and its findings stay in the answer", (await call("bb_synthesis", { blackboard_id: bare })).must_include_entries.length === 1);
   const x = await call("bb_export", { blackboard_id: id });
   check("export shows the result", readFileSync(x.path, "utf-8").includes("quote NOT found in document"));
   const rich = await session({ BLACKBOARD_MCP_OUTPUT: "rich" });
   await add([{ content: "bad", source: { document: "doc_1", evidence: "give 90 days’ written notice" } }]);
   const text = await rich("bb_convergence", { blackboard_id: id });
   check("text output names the entry and the real wording", text.includes("Unverified Evidence") && text.includes("130 days"), text);
+}
+
+async function influence() {
+  console.log("What unproven entries can do to others");
+  const call = await session(), warn = await session({ BLACKBOARD_EVIDENCE: "warn" });
+  const real = { content: "true", confidence: 0.9, source: { document: "doc_1", evidence: "shall give 130 days’ written notice" } };
+  const fake = { document: "doc_1", evidence: "no notice is needed" };
+  const board = async (entry, use = call) => {
+    const id = (await call("bb_create", { task: "influence" })).blackboard_id;
+    await call("bb_add_document", { blackboard_id: id, name: "contract", text: TEXT });
+    await call("bb_mark_read", { blackboard_id: id, doc_id: "doc_1" });
+    await call("bb_add_entries", { blackboard_id: id, entries: [real] });
+    await call("bb_add_signal", { blackboard_id: id, signal_type: "question", content: "q", priority: "critical" });
+    const r = await use("bb_add_entries", { blackboard_id: id, entries: [].concat(entry) });
+    const st = await call("bb_get_state", { blackboard_id: id, entry_status: "active,disputed,superseded" });
+    const conv = await call("bb_convergence", { blackboard_id: id });
+    return { r, e1: st.entries.find(e => e.id === "e1"), entries: st.entries, open: st.signals.length, conv };
+  };
+  let b = await board({ content: "x", contradicts_entries: ["e1"], source: fake });
+  check("a fake entry can't dispute a finding", b.e1.status === "active" && b.e1.confidence === 0.9, b.e1);
+  check("the caller is told what was not applied", b.r.withheld_effects?.[0]?.effect === "contradicts", b.r);
+  b = await board({ content: "x", supersedes_entries: ["e1"], source: fake });
+  check("a fake entry can't replace a finding", b.e1.status === "active");
+  b = await board({ content: "x", addresses_signals: ["s1"], source: fake });
+  check("a fake entry can't close a question", b.open === 1);
+  b = await board({ type: "analysis", content: "x", supersedes_entries: ["e1"] });
+  check("unsourced reasoning can't replace a sourced finding", b.e1.status === "active");
+  b = await board({ content: "x", supersedes_entries: ["e1"], source: { document: "doc_1", evidence: "p. 12" } });
+  check("a page number can't replace a sourced finding", b.e1.status === "active");
+  b = await board({ content: "x", supersedes_entries: ["e1"], contradicts_entries: [], addresses_signals: ["s1"], source: { document: "doc_1", evidence: "Uptime was 99.95%" } });
+  check("a verified entry can still replace and close", b.e1.status === "superseded" && b.open === 0 && !b.r.withheld_effects);
+  b = await board({ content: "x", contradicts_entries: ["e1"], source: { document: "doc_1", evidence: "Uptime was 99.95%" } });
+  check("a verified entry can still dispute", b.e1.status === "disputed");
+  b = await board({ type: "analysis", content: "x", addresses_signals: ["s1"] });
+  check("reasoning can still answer a question", b.open === 0);
+  b = await board({ content: "x", supersedes_entries: ["e2"], source: { document: "doc_1", evidence: "Uptime was 99.95%" } });
+  check("an entry can't replace itself", b.entries.find(e => e.id === "e2").status === "active");
+  b = await board({ content: "x", supersedes_entries: ["e1"], source: fake }, warn);
+  check("warn mode keeps the old behaviour", b.e1.status === "superseded");
+  b = await board([{ type: "analysis", content: "claim" }, { content: "x", supports_entries: ["e2"], source: fake }]);
+  check("fake support doesn't clear the no-source warning", b.conv.evidence_warnings.some(w => w.entry_id === "e2"));
+  b = await board([{ type: "analysis", content: "a", supports_entries: ["e3"] }, { type: "analysis", content: "b", supports_entries: ["e2"] }]);
+  check("circular support doesn't clear the warning", b.conv.evidence_warnings.length === 2, b.conv.evidence_warnings);
 }
 
 async function support() {
@@ -199,7 +248,7 @@ async function concurrency() {
 console.log("=== Blackboard MCP Server - Trust Tests ===\n");
 try {
   quotes();
-  await Promise.all([evidence(), support()]);
+  await Promise.all([evidence(), support(), influence()]);
   await concurrency();
 } finally {
   open.forEach(p => p.kill());

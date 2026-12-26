@@ -10,7 +10,7 @@ import { join } from "path";
 import type { Blackboard, Document, Signal } from "./types.js";
 import { saveState, loadState, updateState, listAllBlackboards, stateDir, genSignalId } from "./store.js";
 import { bbSummary, addEntriesToBb, entryDict, signalDict, docDict } from "./logic.js";
-import { auditEvidence, evidenceBlocks, isFailed } from "./evidence.js";
+import { auditEvidence, evidenceBlocks, isFailed, needsCaution } from "./evidence.js";
 import {
   renderCreate, renderList, renderAddDocument, renderAddEntries,
   renderAddSignal, renderGetState, renderMarkRead, renderSearch,
@@ -187,7 +187,7 @@ server.tool(
 
 server.tool(
   "bb_add_entries",
-  `Add structured findings to the blackboard. The blackboard automatically: creates signals from opens_questions, marks contradictions as disputed, resolves signals from addresses_signals, and checks each evidence quote against the registered document. Confidence rises only when a supporting entry brings a verified quote from a new source.`,
+  `Add structured findings to the blackboard. The blackboard automatically: creates signals from opens_questions, marks contradictions as disputed, resolves signals from addresses_signals, and checks each evidence quote against the registered document. Confidence rises only when a supporting entry brings a verified quote from a new source. An entry whose evidence fails cannot dispute or replace other entries, or resolve signals; anything not applied is listed as withheld.`,
   {
     blackboard_id: z.string().describe("The blackboard ID."),
     entries: z.union([
@@ -228,15 +228,16 @@ server.tool(
         rawEntries = entries;
       }
 
-      const { newEntries, newSignals } = addEntriesToBb(bb, rawEntries, worker_id || "agent");
+      const { newEntries, newSignals, withheld } = addEntriesToBb(bb, rawEntries, worker_id || "agent");
 
       const payload = {
         created_entries: newEntries.map(e => entryDict(bb, e)),
         new_signals: newSignals.map(signalDict),
+        ...(withheld.length ? { withheld_effects: withheld } : {}),
         summary: bbSummary(bb),
       };
 
-      return toolResult(payload, renderAddEntries(newEntries, newSignals, bb));
+      return toolResult(payload, renderAddEntries(newEntries, newSignals, bb, withheld));
     });
     return result ?? errorResult("Blackboard not found");
   }
@@ -467,7 +468,7 @@ server.tool(
 
 server.tool(
   "bb_synthesis",
-  "Get everything needed to synthesize a final answer. Returns must-include entries, entries whose evidence could not be verified (do not cite these), disputed entries, and open signals. Base your answer on THIS, not on memory.",
+  "Get everything needed to synthesize a final answer. Returns must-include entries, caution entries (no confirmed quote: say so if you use them), entries whose evidence could not be verified (do not cite these), disputed entries, and open signals. Base your answer on THIS, not on memory.",
   {
     blackboard_id: z.string().describe("The blackboard ID."),
   },
@@ -477,13 +478,15 @@ server.tool(
 
     const active = bb.entries.filter(e => e.status === "active");
     const unverified = active.filter(e => isFailed(bb, e));
-    const highConf = active.filter(e => e.confidence >= 0.6 && !unverified.includes(e));
+    const caution = active.filter(e => needsCaution(bb, e));
+    const highConf = active.filter(e => e.confidence >= 0.6 && !unverified.includes(e) && !caution.includes(e));
     const disputed = bb.entries.filter(e => e.status === "disputed");
     const openSigs = bb.signals.filter(s => s.status === "open");
 
     const payload = {
       task: bb.task,
       must_include_entries: highConf.map(e => entryDict(bb, e)),
+      caution_entries: caution.map(e => entryDict(bb, e)),
       unverified_entries: unverified.map(e => entryDict(bb, e)),
       disputed_entries: disputed.map(e => entryDict(bb, e)),
       open_signals: openSigs.map(signalDict),

@@ -21233,10 +21233,19 @@ var LOCATOR = /^(?:(?:pp?|pages?|lines?|ll?|sections?|sec|§+|clauses?|cl|articl
 function normalize(text) {
   return text.normalize("NFKC").replace(/[\u00AD\u200B-\u200D\u2060\uFEFF]/g, "").replace(/[\u2018\u2019\u201A\u201B\u2032]/g, "'").replace(/[\u201C\u201D\u201E\u201F\u2033\u00AB\u00BB]/g, '"').replace(/[\u2010-\u2015\u2212]/g, "-").replace(/\s+/g, " ").trim().toLowerCase();
 }
+function withoutPunctuation(text) {
+  return text.replace(/[*_`]+/g, " ").replace(new RegExp(`[.,;:!?"'](?!\\p{N})`, "gu"), " ").replace(new RegExp("(?<!\\p{N})[()[\\]](?!\\p{N})", "gu"), " ").replace(/\s+/g, " ").trim();
+}
 var cache = /* @__PURE__ */ new WeakMap();
 function docText(doc) {
   let t = cache.get(doc);
   if (t === void 0) cache.set(doc, t = normalize(doc.text));
+  return t;
+}
+var plainCache = /* @__PURE__ */ new WeakMap();
+function docPlainText(doc) {
+  let t = plainCache.get(doc);
+  if (t === void 0) plainCache.set(doc, t = withoutPunctuation(docText(doc)));
   return t;
 }
 var isWord = (c) => c !== void 0 && /[\p{L}\p{M}\p{N}]/u.test(c);
@@ -21320,7 +21329,7 @@ function compareQuote(doc, rawQuote) {
   const quote = normalize(rawQuote).replace(/^["']+|["']+$/g, "").trim();
   if (!isWord(quote.match(/[\p{L}\p{N}]/u)?.[0])) return { status: "no_quote", document: doc.id };
   if (LOCATOR.test(quote)) return { status: "locator", document: doc.id };
-  if (findWhole(text, quote) >= 0) {
+  if (findWhole(text, quote) >= 0 || findWhole(docPlainText(doc), withoutPunctuation(quote)) >= 0) {
     return { status: isSubstantial(quote) ? "verified" : "too_short", document: doc.id };
   }
   const parts = quote.split(/\s*(?:\[\s*)?\.{3,}(?:\s*\])?\s*/).filter((p) => words(p).length > 0);
@@ -21353,12 +21362,17 @@ var RANK = ["verified", "shortened", "locator", "no_quote", "altered", "too_shor
 function checkEntry(bb, e) {
   if (!e.source || !e.source.document && !e.source.evidence) {
     if (e.type === "gap") return null;
-    const supported = e.type !== "observation" && bb.entries.some((o) => o.id !== e.id && o.status === "active" && o.supports_entries.includes(e.id));
-    return supported ? null : { status: "no_source" };
+    return e.type !== "observation" && isGrounded(bb, e) ? null : { status: "no_source" };
   }
   const docs = resolveDocuments(bb, e.source.document);
   if (docs.length === 0) return { status: "unknown_document" };
   return docs.map((d) => checkQuote(d, e.source.evidence)).sort((a, b) => RANK.indexOf(a.status) - RANK.indexOf(b.status))[0];
+}
+var isFound = (c) => c?.status === "verified" || c?.status === "shortened";
+function isGrounded(bb, e, seen = /* @__PURE__ */ new Set()) {
+  if (seen.has(e.id)) return false;
+  seen.add(e.id);
+  return bb.entries.some((o) => o.status === "active" && o.supports_entries.includes(e.id) && (o.source ? isFound(checkEntry(bb, o)) : isGrounded(bb, o, seen)));
 }
 var FAILED = /* @__PURE__ */ new Set(["altered", "too_short", "not_found", "unknown_document"]);
 function isFailed(bb, e, c = checkEntry(bb, e)) {
@@ -21367,6 +21381,19 @@ function isFailed(bb, e, c = checkEntry(bb, e)) {
   return FAILED.has(c.status);
 }
 var evidenceBlocks = () => process.env.BLACKBOARD_EVIDENCE !== "warn";
+function needsCaution(bb, e) {
+  const check2 = checkEntry(bb, e);
+  return check2 !== null && !isFound(check2) && !isFailed(bb, e, check2) && bb.documents.length > 0;
+}
+function whyPowerless(bb, entry, target) {
+  if (!evidenceBlocks()) return null;
+  const check2 = checkEntry(bb, entry);
+  if (check2 && isFailed(bb, entry, check2)) return describeCheck(check2).slice(2);
+  if (target && isFound(checkEntry(bb, target)) && !isFound(check2)) {
+    return `${target.id} has a verified quote, so its replacement needs one too`;
+  }
+  return null;
+}
 function auditEvidence(bb) {
   const failed = [], warnings = [];
   for (const entry of bb.entries) {
@@ -21433,6 +21460,7 @@ function addEntriesToBb(bb, rawEntries, workerId) {
   const validTypes = /* @__PURE__ */ new Set(["observation", "analysis", "calculation", "strategy", "gap"]);
   const newEntries = [];
   const newSignals = [];
+  const withheld = [];
   for (const raw of rawEntries) {
     if (typeof raw !== "object" || raw === null) continue;
     const ed = raw;
@@ -21492,23 +21520,28 @@ function addEntriesToBb(bb, rawEntries, workerId) {
         newSignals.push(sig);
       }
     }
+    const allowed = (effect, targetId, replaced) => {
+      const reason = whyPowerless(bb, entry, replaced);
+      if (reason) withheld.push({ entry_id: entry.id, effect, target: targetId, reason });
+      return reason === null;
+    };
     for (const cId of entry.contradicts_entries) {
       const target = bb.entries.find((e) => e.id === cId);
-      if (target && target.status === "active") {
+      if (target && target.status === "active" && allowed("contradicts", cId)) {
         target.status = "disputed";
         target.confidence = Math.max(0, target.confidence - 0.15);
       }
     }
     for (const sId of entry.addresses_signals) {
       const sig = bb.signals.find((s) => s.id === sId);
-      if (sig && sig.status === "open") {
+      if (sig && sig.status === "open" && allowed("addresses", sId)) {
         sig.status = "addressed";
         sig.addressed_by = entry.id;
       }
     }
     for (const sId of entry.supersedes_entries) {
       const target = bb.entries.find((e) => e.id === sId);
-      if (target) target.status = "superseded";
+      if (target && target.id !== entry.id && allowed("supersedes", sId, target)) target.status = "superseded";
     }
     for (const sId of new Set(entry.supports_entries)) {
       const target = bb.entries.find((e) => e.id === sId);
@@ -21517,7 +21550,7 @@ function addEntriesToBb(bb, rawEntries, workerId) {
       }
     }
   }
-  return { newEntries, newSignals };
+  return { newEntries, newSignals, withheld };
 }
 function entryDict(bb, e) {
   const d = {
@@ -21772,7 +21805,7 @@ function renderAddDocument(docId, name, textLength, sections, allDocs, summary, 
   lines.push(boxBot());
   return lines.join("\n");
 }
-function renderAddEntries(newEntries, newSignals, bb) {
+function renderAddEntries(newEntries, newSignals, bb, withheld = []) {
   const disputedByNew = bb.entries.filter((e) => e.status === "disputed" && newEntries.some((ne) => ne.contradicts_entries.includes(e.id)));
   const supersededByNew = bb.entries.filter((e) => e.status === "superseded" && newEntries.some((ne) => ne.supersedes_entries.includes(e.id)));
   const lines = [
@@ -21786,6 +21819,13 @@ function renderAddEntries(newEntries, newSignals, bb) {
   const addressedSigs = newEntries.flatMap((e) => e.addresses_signals);
   if (addressedSigs.length) effects.push(`${addressedSigs.length} signal${addressedSigs.length > 1 ? "s" : ""} addressed`);
   if (effects.length) lines.push(boxLine(`Auto-effects: ${effects.join(", ")}`));
+  if (withheld.length) {
+    lines.push(boxMid("Not Applied (Evidence Failed)"));
+    for (const w of withheld) {
+      lines.push(boxLine(`\u2715 ${w.entry_id} ${w.effect} ${w.target}`));
+      lines.push(boxLine(`   ${truncate(w.reason, BOX_W - 8)}`));
+    }
+  }
   lines.push(boxMid("New Entries"));
   for (const e of newEntries) {
     lines.push(boxLine(`${e.id} ${badge(e.type)} ${confidenceDots(e.confidence)} ${sIcon(e.status)} ${truncate(e.content, BOX_W - 28)}`));
@@ -22064,7 +22104,8 @@ function renderConvergence(bb) {
 function renderSynthesis(bb) {
   const active = bb.entries.filter((e) => e.status === "active");
   const unverified = active.filter((e) => isFailed(bb, e));
-  const highConf = active.filter((e) => e.confidence >= 0.6 && !unverified.includes(e));
+  const caution = active.filter((e) => needsCaution(bb, e));
+  const highConf = active.filter((e) => e.confidence >= 0.6 && !unverified.includes(e) && !caution.includes(e));
   const disputed = bb.entries.filter((e) => e.status === "disputed");
   const openSigs = bb.signals.filter((s) => s.status === "open");
   const addressedSigs = bb.signals.filter((s) => s.status === "addressed");
@@ -22078,6 +22119,12 @@ function renderSynthesis(bb) {
   lines.push(boxMid("Must-Include Evidence"));
   for (const e of highConf) {
     lines.push(boxLine(`${e.id.padEnd(4)} ${badge(e.type)} ${confidenceDots(e.confidence)} ${truncate(e.content, BOX_W - 24)}`));
+  }
+  if (caution.length) {
+    lines.push(boxMid("Use With Caution (No Confirmed Quote)"));
+    for (const e of caution) {
+      lines.push(boxLine(`${e.id.padEnd(4)} ${badge(e.type)} \u26A0 ${truncate(e.content, BOX_W - 20)}`));
+    }
   }
   if (unverified.length) {
     lines.push(boxMid("Unverified Evidence (Do Not Cite)"));
@@ -24878,7 +24925,7 @@ server.tool(
 );
 server.tool(
   "bb_add_entries",
-  `Add structured findings to the blackboard. The blackboard automatically: creates signals from opens_questions, marks contradictions as disputed, resolves signals from addresses_signals, and checks each evidence quote against the registered document. Confidence rises only when a supporting entry brings a verified quote from a new source.`,
+  `Add structured findings to the blackboard. The blackboard automatically: creates signals from opens_questions, marks contradictions as disputed, resolves signals from addresses_signals, and checks each evidence quote against the registered document. Confidence rises only when a supporting entry brings a verified quote from a new source. An entry whose evidence fails cannot dispute or replace other entries, or resolve signals; anything not applied is listed as withheld.`,
   {
     blackboard_id: external_exports.string().describe("The blackboard ID."),
     entries: external_exports.union([
@@ -24918,13 +24965,14 @@ server.tool(
       } else {
         rawEntries = entries;
       }
-      const { newEntries, newSignals } = addEntriesToBb(bb, rawEntries, worker_id || "agent");
+      const { newEntries, newSignals, withheld } = addEntriesToBb(bb, rawEntries, worker_id || "agent");
       const payload = {
         created_entries: newEntries.map((e) => entryDict(bb, e)),
         new_signals: newSignals.map(signalDict),
+        ...withheld.length ? { withheld_effects: withheld } : {},
         summary: bbSummary(bb)
       };
-      return toolResult(payload, renderAddEntries(newEntries, newSignals, bb));
+      return toolResult(payload, renderAddEntries(newEntries, newSignals, bb, withheld));
     });
     return result ?? errorResult("Blackboard not found");
   }
@@ -25121,7 +25169,7 @@ server.tool(
 );
 server.tool(
   "bb_synthesis",
-  "Get everything needed to synthesize a final answer. Returns must-include entries, entries whose evidence could not be verified (do not cite these), disputed entries, and open signals. Base your answer on THIS, not on memory.",
+  "Get everything needed to synthesize a final answer. Returns must-include entries, caution entries (no confirmed quote: say so if you use them), entries whose evidence could not be verified (do not cite these), disputed entries, and open signals. Base your answer on THIS, not on memory.",
   {
     blackboard_id: external_exports.string().describe("The blackboard ID.")
   },
@@ -25130,12 +25178,14 @@ server.tool(
     if (!bb) return errorResult("Blackboard not found");
     const active = bb.entries.filter((e) => e.status === "active");
     const unverified = active.filter((e) => isFailed(bb, e));
-    const highConf = active.filter((e) => e.confidence >= 0.6 && !unverified.includes(e));
+    const caution = active.filter((e) => needsCaution(bb, e));
+    const highConf = active.filter((e) => e.confidence >= 0.6 && !unverified.includes(e) && !caution.includes(e));
     const disputed = bb.entries.filter((e) => e.status === "disputed");
     const openSigs = bb.signals.filter((s) => s.status === "open");
     const payload = {
       task: bb.task,
       must_include_entries: highConf.map((e) => entryDict(bb, e)),
+      caution_entries: caution.map((e) => entryDict(bb, e)),
       unverified_entries: unverified.map((e) => entryDict(bb, e)),
       disputed_entries: disputed.map((e) => entryDict(bb, e)),
       open_signals: openSigs.map(signalDict),

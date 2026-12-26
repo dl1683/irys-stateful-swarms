@@ -1,5 +1,6 @@
 import type { Blackboard, Entry, Signal, Document, BbSummary } from "../types.js";
-import { auditEvidence, checkEntry, describeCheck, evidenceBlocks, isFailed } from "../evidence.js";
+import { auditEvidence, checkEntry, describeCheck, evidenceBlocks, isFailed, needsCaution } from "../evidence.js";
+import type { WithheldEffect } from "../logic.js";
 
 // ── Theme Constants ───────────────────────────────────────────────────
 
@@ -246,7 +247,7 @@ export function renderAddDocument(
 
 export function renderAddEntries(
   newEntries: Entry[], newSignals: Signal[],
-  bb: Blackboard,
+  bb: Blackboard, withheld: WithheldEffect[] = [],
 ): string {
   const disputedByNew = bb.entries.filter(e => e.status === "disputed" && newEntries.some(ne =>
     ne.contradicts_entries.includes(e.id)));
@@ -266,6 +267,13 @@ export function renderAddEntries(
   if (addressedSigs.length) effects.push(`${addressedSigs.length} signal${addressedSigs.length > 1 ? "s" : ""} addressed`);
   if (effects.length) lines.push(boxLine(`Auto-effects: ${effects.join(", ")}`));
 
+  if (withheld.length) {
+    lines.push(boxMid("Not Applied (Evidence Failed)"));
+    for (const w of withheld) {
+      lines.push(boxLine(`✕ ${w.entry_id} ${w.effect} ${w.target}`));
+      lines.push(boxLine(`   ${truncate(w.reason, BOX_W - 8)}`));
+    }
+  }
   lines.push(boxMid("New Entries"));
   for (const e of newEntries) {
     lines.push(boxLine(`${e.id} ${badge(e.type)} ${confidenceDots(e.confidence)} ${sIcon(e.status)} ${truncate(e.content, BOX_W - 28)}`));
@@ -592,7 +600,8 @@ export function renderConvergence(bb: Blackboard): string {
 export function renderSynthesis(bb: Blackboard): string {
   const active = bb.entries.filter(e => e.status === "active");
   const unverified = active.filter(e => isFailed(bb, e));
-  const highConf = active.filter(e => e.confidence >= 0.6 && !unverified.includes(e));
+  const caution = active.filter(e => needsCaution(bb, e));
+  const highConf = active.filter(e => e.confidence >= 0.6 && !unverified.includes(e) && !caution.includes(e));
   const disputed = bb.entries.filter(e => e.status === "disputed");
   const openSigs = bb.signals.filter(s => s.status === "open");
   const addressedSigs = bb.signals.filter(s => s.status === "addressed");
@@ -608,6 +617,13 @@ export function renderSynthesis(bb: Blackboard): string {
   lines.push(boxMid("Must-Include Evidence"));
   for (const e of highConf) {
     lines.push(boxLine(`${e.id.padEnd(4)} ${badge(e.type)} ${confidenceDots(e.confidence)} ${truncate(e.content, BOX_W - 24)}`));
+  }
+
+  if (caution.length) {
+    lines.push(boxMid("Use With Caution (No Confirmed Quote)"));
+    for (const e of caution) {
+      lines.push(boxLine(`${e.id.padEnd(4)} ${badge(e.type)} ⚠ ${truncate(e.content, BOX_W - 20)}`));
+    }
   }
 
   if (unverified.length) {
