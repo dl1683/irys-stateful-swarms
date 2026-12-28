@@ -192,6 +192,8 @@ async function influence() {
   check("a gap with a verified quote can still close a question", b.open === 0);
   b = await board({ type: "analysis", content: "x", contradicts_entries: ["e1"] });
   check("reasoning can still dispute a finding, which blocks convergence", b.e1.status === "disputed" && !b.conv.converged, b.e1);
+  b = await board({ content: "no notice", supersedes_entries: ["e1"], source: { document: "doc_1", evidence: "The supplier shall ... notice" } });
+  check("a shortened quote can't replace a finding with a full one", b.e1.status === "active", b.entries);
   b = await board({ type: "analysis", content: "x", addresses_signals: ["s1"] });
   check("reasoning can still answer a question", b.open === 0);
   b = await board({ content: "x", supersedes_entries: ["e2"], source: { document: "doc_1", evidence: "Uptime was 99.95%" } });
@@ -202,6 +204,17 @@ async function influence() {
   check("fake support doesn't clear the no-source warning", b.conv.evidence_warnings.some(w => w.entry_id === "e2"));
   b = await board([{ type: "analysis", content: "a", supports_entries: ["e3"] }, { type: "analysis", content: "b", supports_entries: ["e2"] }]);
   check("circular support doesn't clear the warning", b.conv.evidence_warnings.length === 2, b.conv.evidence_warnings);
+}
+
+async function omission() {
+  console.log("Words hidden by an ellipsis");
+  const call = await session();
+  const id = (await call("bb_create", { task: "omission" })).blackboard_id;
+  await call("bb_add_document", { blackboard_id: id, name: "licence", text: "The licence is not transferable to any third party." });
+  await call("bb_add_entries", { blackboard_id: id, entries: [{ content: "The licence is transferable", confidence: 0.9, source: { document: "doc_1", evidence: "The licence is ... transferable to any third party" } }] });
+  const s = await call("bb_synthesis", { blackboard_id: id });
+  check("it needs caution, and is not must-include", s.must_include_entries.length === 0 && s.caution_entries.length === 1, s);
+  check("the full wording is shown", s.caution_entries[0]?.evidence_check?.nearest?.includes("not transferable"), s.caution_entries);
 }
 
 async function support() {
@@ -288,7 +301,7 @@ async function concurrency() {
 console.log("=== Blackboard MCP Server - Trust Tests ===\n");
 try {
   quotes();
-  await Promise.all([evidence(), support(), influence()]);
+  await Promise.all([evidence(), omission(), support(), influence()]);
   await concurrency();
 } finally {
   open.forEach(p => p.kill());

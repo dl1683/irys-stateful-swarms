@@ -21394,7 +21394,7 @@ function checkEntry(bb, e) {
   if (docs.length === 0) return { status: "unknown_document" };
   return docs.map((d) => checkQuote(d, e.source.evidence)).sort((a, b) => RANK.indexOf(a.status) - RANK.indexOf(b.status))[0];
 }
-var isFound = (c) => c?.status === "verified" || c?.status === "shortened";
+var isFound = (c) => c?.status === "verified";
 function isGrounded(bb, e, seen = /* @__PURE__ */ new Set()) {
   if (seen.has(e.id)) return false;
   seen.add(e.id);
@@ -21438,7 +21438,7 @@ function describeCheck(c) {
     case "verified":
       return "\u2713 quote found in document";
     case "shortened":
-      return "\u26A0 shortened quote, all parts found";
+      return "\u26A0 shortened quote: check that the words left out don't change the meaning";
     case "altered":
       return "\u2715 quote was changed from the document's wording";
     case "too_short":

@@ -225,7 +225,8 @@ export function checkEntry(bb: Blackboard, e: Entry): EvidenceCheck | null {
     .sort((a, b) => RANK.indexOf(a.status) - RANK.indexOf(b.status))[0];
 }
 
-const isFound = (c: EvidenceCheck | null): boolean => c?.status === "verified" || c?.status === "shortened";
+/** A shortened quote doesn't count: "is ... transferable" can hide the word "not". */
+const isFound = (c: EvidenceCheck | null): boolean => c?.status === "verified";
 
 /** Follows support links back to a quote that was found. `seen` stops circular support. */
 function isGrounded(bb: Blackboard, e: Entry, seen = new Set<string>()): boolean {
@@ -294,7 +295,7 @@ export function auditEvidence(bb: Blackboard): { failed: EvidenceFinding[]; warn
 export function describeCheck(c: EvidenceCheck): string {
   switch (c.status) {
     case "verified": return "✓ quote found in document";
-    case "shortened": return "⚠ shortened quote, all parts found";
+    case "shortened": return "⚠ shortened quote: check that the words left out don't change the meaning";
     case "altered": return "✕ quote was changed from the document's wording";
     case "too_short": return "✕ quote too short to prove anything";
     case "no_source": return "⚠ no source cited";
