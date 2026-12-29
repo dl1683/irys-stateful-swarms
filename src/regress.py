@@ -144,7 +144,8 @@ def compare(base_path: str, new_path: str, again_paths=(), undo_paths=(), base_a
             result.update(broke_compared=sum(k in in_all for k in broke),
                           luck=decide(keys, base, new, again, {})[1])
         result["verdict"] = ("damage is bigger than luck. To find the cause, use --again and --undo"
-                             if damage else "nothing beyond luck")
+                             if damage else "too few tasks changed to rule out luck, 6 or more are needed"
+                             if sum(map(bool, nets)) < 6 and sum(nets) < 0 else "nothing beyond luck")
         return result
 
     # the verdict compares the same checks in every run: a check that a run lacks would look like less luck, or less harm

@@ -55,6 +55,13 @@ def test_one_weak_answer_is_not_damage(tmp_path, monkeypatch, capsys):
     assert code == 0 and r["broke"] == 6 and r["p"] == 1.0
 
 
+def test_few_tasks_are_never_called_clean(tmp_path, monkeypatch, capsys):
+    base = _write(tmp_path / "base.jsonl", tasks=5)
+    new = _write(tmp_path / "new.jsonl", tasks=5, fails={(t, c) for t in range(5) for c in range(5)})
+    code, r = _run(monkeypatch, capsys, base, new)
+    assert code == 0 and r["verdict"].startswith("too few tasks changed")
+
+
 def test_repeats_of_both_versions_count(tmp_path, monkeypatch, capsys):
     base = _write(tmp_path / "base.jsonl")
     lucky = _write(tmp_path / "lucky.jsonl", fails={(t, 0) for t in range(4)})
