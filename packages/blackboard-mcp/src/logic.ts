@@ -1,3 +1,4 @@
+import { reopen } from "./decisions.js";
 import type { Blackboard, Entry, Signal, EntrySource, BbSummary } from "./types.js";
 import { genEntryId, genSignalId } from "./store.js";
 
@@ -69,6 +70,20 @@ export function addEntriesToBb(bb: Blackboard, rawEntries: unknown[], workerId: 
     bb.entries.push(entry);
     newEntries.push(entry);
 
+    // Invalidate old answers first so an explicit replacement can answer in this same write.
+    if (entry.supersedes_entries.length) {
+      const withdrawn = new Set(entry.supersedes_entries);
+      withdrawn.delete(entry.id);
+      for (const prior of bb.entries) {
+        if (withdrawn.has(prior.id)) prior.status = "superseded";
+      }
+      for (const signal of bb.signals) {
+        if (signal.status === "addressed" && signal.addressed_by && withdrawn.has(signal.addressed_by)) {
+          reopen(signal, bb.iteration);
+        }
+      }
+    }
+
     for (const q of entry.opens_questions) {
       if (!q.trim()) continue;
       const exists = bb.signals.some(
@@ -104,11 +119,6 @@ export function addEntriesToBb(bb: Blackboard, rawEntries: unknown[], workerId: 
         sig.status = "addressed";
         sig.addressed_by = entry.id;
       }
-    }
-
-    for (const sId of entry.supersedes_entries) {
-      const target = bb.entries.find(e => e.id === sId);
-      if (target) target.status = "superseded";
     }
 
     for (const sId of entry.supports_entries) {

@@ -6889,6 +6889,43 @@ var require_dist = __commonJS({
   }
 });
 
+// src/decisions.ts
+var priorities = ["low", "medium", "high", "critical"];
+function raisePriority(signal, requested) {
+  if (!requested || priorities.indexOf(requested) <= priorities.indexOf(signal.priority)) return false;
+  signal.priority = requested;
+  return true;
+}
+function reopen(signal, iteration) {
+  signal.status = "open";
+  signal.addressed_by = null;
+  signal.iteration_created = iteration;
+}
+function reconcileAnswers(bb) {
+  const byId = new Map(bb.entries.map((e) => [e.id, e]));
+  const replacements = /* @__PURE__ */ new Map();
+  for (const entry of bb.entries) {
+    for (const previous of entry.supersedes_entries ?? []) {
+      replacements.set(previous, entry);
+    }
+  }
+  for (const signal of bb.signals) {
+    if (signal.status !== "addressed" || !signal.addressed_by) continue;
+    let answer = byId.get(signal.addressed_by);
+    if (answer && answer.status !== "superseded" && answer.status !== "retracted") continue;
+    const visited = /* @__PURE__ */ new Set();
+    while (answer?.status === "superseded" && !visited.has(answer.id)) {
+      visited.add(answer.id);
+      answer = replacements.get(answer.id);
+    }
+    if (answer?.status === "active" && answer.addresses_signals.includes(signal.id)) {
+      signal.addressed_by = answer.id;
+    } else {
+      reopen(signal, bb.iteration);
+    }
+  }
+}
+
 // node_modules/zod/v3/external.js
 var external_exports = {};
 __export(external_exports, {
@@ -21138,6 +21175,7 @@ function loadState(bbId) {
   const f = join(stateDir(bbId), "state.json");
   if (!existsSync(f)) return null;
   const bb = JSON.parse(readFileSync(f, "utf-8"));
+  reconcileAnswers(bb);
   blackboards.set(bbId, bb);
   for (const e of bb.entries) {
     const n = parseInt(e.id.slice(1));
@@ -21159,6 +21197,7 @@ function listAllBlackboards() {
           const data = JSON.parse(readFileSync(f, "utf-8"));
           const entries = data.entries || [];
           const signals = data.signals || [];
+          reconcileAnswers({ ...data, entries, signals });
           const docs = data.documents || [];
           const typeCounts = {};
           for (const e of entries) {
@@ -21242,6 +21281,18 @@ function addEntriesToBb(bb, rawEntries, workerId) {
     };
     bb.entries.push(entry);
     newEntries.push(entry);
+    if (entry.supersedes_entries.length) {
+      const withdrawn = new Set(entry.supersedes_entries);
+      withdrawn.delete(entry.id);
+      for (const prior of bb.entries) {
+        if (withdrawn.has(prior.id)) prior.status = "superseded";
+      }
+      for (const signal of bb.signals) {
+        if (signal.status === "addressed" && signal.addressed_by && withdrawn.has(signal.addressed_by)) {
+          reopen(signal, bb.iteration);
+        }
+      }
+    }
     for (const q of entry.opens_questions) {
       if (!q.trim()) continue;
       const exists = bb.signals.some(
@@ -21275,10 +21326,6 @@ function addEntriesToBb(bb, rawEntries, workerId) {
         sig.status = "addressed";
         sig.addressed_by = entry.id;
       }
-    }
-    for (const sId of entry.supersedes_entries) {
-      const target = bb.entries.find((e) => e.id === sId);
-      if (target) target.status = "superseded";
     }
     for (const sId of entry.supports_entries) {
       const target = bb.entries.find((e) => e.id === sId);
@@ -24668,13 +24715,13 @@ server.tool(
   async ({ blackboard_id, signal_type, content, priority, origin_entry }) => {
     const bb = loadState(blackboard_id);
     if (!bb) return errorResult("Blackboard not found");
-    const exists = bb.signals.some(
+    const existing = bb.signals.find(
       (s) => s.status === "open" && s.content.toLowerCase() === content.toLowerCase()
     );
-    if (exists) {
-      const payload2 = { deduped: true, summary: bbSummary(bb) };
-      const fakeSig = { id: "", type: signal_type, content, origin_entry: origin_entry || "", priority: priority || "medium", status: "open", addressed_by: null, iteration_created: bb.iteration };
-      return toolResult(payload2, renderAddSignal(fakeSig, true, bb));
+    if (existing) {
+      if (raisePriority(existing, priority)) saveState(bb);
+      const payload2 = { deduped: true, signal: signalDict(existing), summary: bbSummary(bb) };
+      return toolResult(payload2, renderAddSignal(existing, true, bb));
     }
     const sig = {
       id: genSignalId(),

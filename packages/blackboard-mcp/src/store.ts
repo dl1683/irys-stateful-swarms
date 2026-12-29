@@ -1,3 +1,4 @@
+import { reconcileAnswers } from "./decisions.js";
 import { mkdirSync, writeFileSync, readFileSync, existsSync, readdirSync, renameSync } from "fs";
 import { join } from "path";
 import type { Blackboard } from "./types.js";
@@ -37,6 +38,7 @@ export function loadState(bbId: string): Blackboard | null {
   const f = join(stateDir(bbId), "state.json");
   if (!existsSync(f)) return null;
   const bb: Blackboard = JSON.parse(readFileSync(f, "utf-8"));
+  reconcileAnswers(bb);
   blackboards.set(bbId, bb);
   for (const e of bb.entries) {
     const n = parseInt(e.id.slice(1));
@@ -59,6 +61,7 @@ export function listAllBlackboards(): Array<Record<string, unknown>> {
           const data = JSON.parse(readFileSync(f, "utf-8"));
           const entries = data.entries || [];
           const signals = data.signals || [];
+          reconcileAnswers({ ...data, entries, signals });
           const docs = data.documents || [];
           const typeCounts: Record<string, number> = {};
           for (const e of entries) {

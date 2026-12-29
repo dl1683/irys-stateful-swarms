@@ -1,5 +1,6 @@
 #!/usr/bin/env node
 
+import { raisePriority } from "./decisions.js";
 import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { StdioServerTransport } from "@modelcontextprotocol/sdk/server/stdio.js";
 import { z } from "zod";
@@ -260,13 +261,13 @@ server.tool(
     const bb = loadState(blackboard_id);
     if (!bb) return errorResult("Blackboard not found");
 
-    const exists = bb.signals.some(
+    const existing = bb.signals.find(
       s => s.status === "open" && s.content.toLowerCase() === content.toLowerCase()
     );
-    if (exists) {
-      const payload = { deduped: true, summary: bbSummary(bb) };
-      const fakeSig: Signal = { id: "", type: signal_type, content, origin_entry: origin_entry || "", priority: priority || "medium", status: "open", addressed_by: null, iteration_created: bb.iteration };
-      return toolResult(payload, renderAddSignal(fakeSig, true, bb));
+    if (existing) {
+      if (raisePriority(existing, priority)) saveState(bb);
+      const payload = { deduped: true, signal: signalDict(existing), summary: bbSummary(bb) };
+      return toolResult(payload, renderAddSignal(existing, true, bb));
     }
 
     const sig: Signal = {
