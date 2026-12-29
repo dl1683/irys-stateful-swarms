@@ -56,3 +56,4 @@ docs/internal/
 # Experiment logs are internal-only
 experiments/EXPERIMENTS.md
 experiments/ledger.jsonl
+.pr-review/
