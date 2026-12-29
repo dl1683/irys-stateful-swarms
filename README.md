@@ -501,6 +501,19 @@ A production stateful swarm combines coordination (irys-stateful-swarms) with im
 
 ---
 
+## Check a change for regressions
+
+After `run`, `score`, `analyze` and `funnel`, compare the scored run with an earlier one:
+
+```bash
+python -m src.cli regress results_old results_new
+python -m src.cli regress results_old results_new --again results_rerun --undo "cheaper model=results_undo"
+```
+
+A run is a results folder with `scores.json` files, or a DELTA scores `.jsonl`; all runs need the same judge. It lists the checks that broke and tests whether the damage is bigger than luck. Single runs are noisy, so add repeats with `--base-again` and `--again`. With `--again` (the new setup run again unchanged) and `--undo` (one change taken back) it says which change to take back. Exit code 1 means damage bigger than luck, 2 means unusable input. Add `--json` for machines.
+
+---
+
 ## Other evaluations
 
 The stateful swarm paradigm is not legal-specific. Task decomposition, persistent blackboard state-building, and multi-agent coordination with typed provenance apply to any domain where professionals build understanding through analysis of complex documents.

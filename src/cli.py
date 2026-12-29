@@ -128,6 +128,20 @@ def main():
     )
     lifecycle_p.add_argument("results_dir", type=Path, help="Results directory")
 
+    # Compare two scored runs: what broke, is it more than luck, which change did it
+    regress_p = sub.add_parser(
+        "regress", help="Compare two scored runs and test if damage is bigger than luck",
+    )
+    regress_p.add_argument("base", help="Results folder with scores.json, or scores .jsonl")
+    regress_p.add_argument("new", help="The run to check against base")
+    regress_p.add_argument("--base-again", action="append", default=[], metavar="RUN",
+                           help="BASE run again with nothing changed (repeatable)")
+    regress_p.add_argument("--again", action="append", default=[], metavar="RUN",
+                           help="NEW run again with nothing changed (repeatable)")
+    regress_p.add_argument("--undo", action="append", default=[], metavar="NAME=RUN",
+                           help="NEW with one change taken back (repeatable)")
+    regress_p.add_argument("--json", action="store_true", help="Print JSON")
+
     # Benchmark suite
     from .bench import add_bench_subparser
     add_bench_subparser(sub)
@@ -152,6 +166,9 @@ def main():
     elif args.command == "funnel":
         from .loop.funnel import analyze_batch
         analyze_batch(str(args.results_dir), judge_model=args.judge_model)
+    elif args.command == "regress":
+        from .regress import main as regress
+        regress(args)
     elif args.command == "summarize-derived-work":
         _cmd_summarize_derived_work(args)
     elif args.command == "summarize-lifecycle":
