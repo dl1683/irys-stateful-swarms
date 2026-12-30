@@ -898,7 +898,8 @@ function detail(){
   h+='<div>ID</div><div style="font-family:var(--mono);font-size:10px;color:var(--muted)">'+esc(e.id)+'</div>';
   h+='<div>Status</div><div>'+(statusLabels[e.status]||e.status)+'</div>';
   h+='<div>Iteration</div><div>'+esc(e.iteration)+'</div>';
-  h+='<div>Created by</div><div>'+esc(e.created_by)+'</div>';
+  h+='<div>Created by</div><div>'+esc(e.created_by)+(e.model_family?' <span class="chip" style="font-size:10px">'+esc(e.model_family)+'</span>':'')+'</div>';
+  if((e.verified_by||[]).length)h+='<div>Verified by</div><div>'+e.verified_by.map(function(v){return'<span class="chip" style="font-size:10px;color:#3ddc97;border-color:#3ddc97" title="'+esc(v.evidence)+'">✓ '+esc(v.model_family)+' · '+esc(v.worker_id)+'</span>'}).join(" ")+'</div>';
   if((e.supports_entries||[]).length)h+='<div>Supports</div><div>'+xrefList(e.supports_entries)+'</div>';
   if((e.contradicts_entries||[]).length)h+='<div>Contradicts</div><div>'+xrefList(e.contradicts_entries)+'</div>';
   if((e.supersedes_entries||[]).length)h+='<div>Replaces</div><div>'+xrefList(e.supersedes_entries)+'</div>';
