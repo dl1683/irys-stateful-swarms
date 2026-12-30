@@ -375,6 +375,12 @@ def _sectioned_synthesis(blackboard: Blackboard, must_include: list[dict],
                 chunk_items, active, max_chars=SECTION_EVIDENCE_CHARS,
                 include_remaining=False,
             )
+            if not evidence:
+                # No item names a known entry. An empty block would leave the
+                # writer without the blackboard's facts, so send the blackboard.
+                evidence = _selected_evidence_text(
+                    chunk_items, active, max_chars=SECTION_EVIDENCE_CHARS,
+                )
             prompt = _section_prompt(
                 blackboard, chunk_name, chunk_items, chunk_text, evidence,
             )

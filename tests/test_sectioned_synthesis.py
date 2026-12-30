@@ -65,6 +65,27 @@ def test_sectioned_synthesis_preserves_section_drafts_without_final_rewrite():
     assert "## Beta\n\nBeta section SENTINEL_BETA" in draft
 
 
+def test_sectioned_synthesis_sends_blackboard_when_no_item_names_an_entry():
+    blackboard = Blackboard(task_instruction="Prepare an investment memo.")
+    active = [
+        Entry(id="e1", type="calculation", content="Net income for 2025 was $107.7 million."),
+        Entry(id="e2", type="calculation", content="Revenue for 2025 was $3,427.2 million."),
+    ]
+    must_include = [
+        {"section": "Profit", "summary": "State net income for 2025."},
+        {"section": "Revenue", "summary": "State revenue for 2025.", "entry_id": "e2"},
+    ]
+    caller = FakeCaller(["Profit text", "Revenue text"])
+
+    _sectioned_synthesis(blackboard, must_include, active, caller)
+
+    profit = next(p for p in caller.prompts if 'Write the "Profit" section' in p)
+    revenue = next(p for p in caller.prompts if 'Write the "Revenue" section' in p)
+    assert "Net income for 2025 was $107.7 million." in profit
+    assert "Revenue for 2025 was $3,427.2 million." in revenue
+    assert "Net income for 2025" not in revenue
+
+
 def test_sectioned_synthesis_strips_redundant_model_section_headings():
     blackboard = Blackboard(task_instruction="Prepare a memo.")
     must_include = [{"section": "Required Findings", "summary": "Include finding."}]
