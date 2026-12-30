@@ -1,0 +1,59 @@
+{
+ "_about": "Hand labels for bb_audit unbacked flags on examples/. 'real' = absent from all blackboard snapshots and judged unsupported in context; 'benign' = statutory/boilerplate or multi-step derivation. Source texts are not shipped in examples/, so this is board-absence plus judgement, not source verification.",
+ "compare-merger-remedies": {
+  "55%": "real",
+  "54%": "real",
+  "52%": "real",
+  "61%": "real",
+  "58%": "real",
+  "74%": "real",
+  "35%": "real",
+  "M.10264": "real",
+  "M.9853": "real",
+  "M.10412": "real"
+ },
+ "draft-safe-agreement": {
+  "$25,000,000": "benign",
+  "$0.0001": "benign"
+ },
+ "extract-lien-and-debt-information": {
+  "$45,210.88": "real",
+  "$342,500.00": "real",
+  "$157,500.00": "real",
+  "$84,215.50": "real",
+  "$150,000.00": "real",
+  "$65,784.50": "real",
+  "$142,500": "real",
+  "68.5%": "real",
+  "56.1%": "real",
+  "2020-1102345": "real",
+  "2023-0512344": "real",
+  "2018-0412987": "real",
+  "2021-0815678": "real",
+  "2022-0304111": "real",
+  "2019-0922888": "real",
+  "2023-1101999": "real",
+  "2023-8472910-8": "real"
+ },
+ "extract-transaction-entity-details": {
+  "$5,250,000.00": "real",
+  "$4,000,000.00": "real",
+  "31.25%": "real",
+  "LC-99281-TXF": "real",
+  "CA-2022-089": "real"
+ },
+ "datadog-strategic-analysis": {
+  "$1.89 billion": "benign",
+  "$351.4 million": "real",
+  "$485.2 million": "real",
+  "$783.2 million": "real",
+  "$3.12 billion": "real",
+  "$135.5 million": "real",
+  "$892.4 million": "real",
+  "45.2%": "benign",
+  "63.7%": "benign",
+  "38.6%": "real",
+  "33.5%": "real",
+  "38%": "real"
+ }
+}
