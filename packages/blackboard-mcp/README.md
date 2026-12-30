@@ -120,7 +120,7 @@ When a new agent session starts in the same project directory, it calls `bb_list
 
 ## Tools
 
-Blackboard MCP exposes 14 tools:
+Blackboard MCP exposes 17 tools:
 
 ### Core workflow
 
@@ -147,6 +147,16 @@ Blackboard MCP exposes 14 tools:
 |------|-------------|
 | `bb_convergence` | Check if the analysis is ready: flags blockers, disputed entries, unread sources |
 | `bb_synthesis` | Assemble the final answer from blackboard state: includes must-include entries, disputes, gaps |
+
+### Multi-agent coordination and audit
+
+| Tool | What it does |
+|------|-------------|
+| `bb_claim_signal` | Lease an open signal so parallel agents don't duplicate work; expires or releases when addressed |
+| `bb_verify_entry` | Record that an agent from a different model family checked a finding's quote against its registered source |
+| `bb_audit` | Zero-LLM check of a draft answer: top omitted facts, unbacked figures and citations, unflagged entity-name variants, and verification verdicts |
+
+Multiple MCP server processes can share one `.blackboard/` directory concurrently: every tool call serializes on `.blackboard/.lock` and reloads state from disk before mutating.
 
 ### Persistence and visualization
 
