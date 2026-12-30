@@ -1,0 +1,52 @@
+{
+  "sources": [
+    {
+      "name": "dpdp",
+      "type": "local",
+      "root": "benchmarks/dpdp",
+      "default_scorer": "llm_judge"
+    }
+  ],
+  "tasks": [
+    {
+      "task_id": "dpdp-notices/N01-quickkart",
+      "source": "dpdp"
+    },
+    {
+      "task_id": "dpdp-notices/N02-padhaipal",
+      "source": "dpdp"
+    },
+    {
+      "task_id": "dpdp-notices/N03-chaicraft",
+      "source": "dpdp"
+    },
+    {
+      "task_id": "dpdp-notices/N04-ghumo",
+      "source": "dpdp"
+    },
+    {
+      "task_id": "dpdp-notices/N05-ludokhel",
+      "source": "dpdp"
+    },
+    {
+      "task_id": "dpdp-notices/N06-fitnest",
+      "source": "dpdp"
+    },
+    {
+      "task_id": "dpdp-notices/N07-padhaiplus",
+      "source": "dpdp"
+    },
+    {
+      "task_id": "dpdp-notices/N08-kiranadost",
+      "source": "dpdp"
+    },
+    {
+      "task_id": "dpdp-notices/N09-paisasaathi",
+      "source": "dpdp"
+    },
+    {
+      "task_id": "dpdp-notices/N10-boltcab",
+      "source": "dpdp"
+    }
+  ]
+}

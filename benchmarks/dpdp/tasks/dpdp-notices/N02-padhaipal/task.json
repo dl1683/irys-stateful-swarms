@@ -1,0 +1,89 @@
+{
+  "title": "DPDP readiness review: padhaipal (synthetic notice)",
+  "instructions": "Review the attached privacy notice of an Indian consumer business against the Digital Personal Data Protection Act, 2023 and the DPDP Rules, 2025 (G.S.R. 846(E), 13 Nov 2025). Write a readiness memo that answers each question below with Yes or No, quotes the line from the notice that supports the answer (or says the notice has no such line), and cites the section or rule. Base every answer on the notice text only; most duties apply from 13 May 2027.\n\n1. Quote the line that lists the personal data collected, item by item. (Rule 3; Act s5(1)(i))\n2. Quote the line that ties each data item to a specific purpose. (Rule 3; Act s5(1)(i); Act s6(1))\n3. Quote any line that treats visiting or using the service as consent. (Act s6(1))\n4. Quote the line that lets a user withdraw consent inside the product. (Act s6(4); Rule 3)\n5. Quote the lines that explain the rights to access, correct and erase data. (Act s11; Act s12; Rule 14)\n6. Quote the line that mentions the right to nominate someone. (Act s14)\n7. Quote the line that says how to complain to the Data Protection Board of India. (Act s5(1)(iii); Rule 3)\n8. Quote the contact (email or named officer) for privacy questions. (Act s8(9); Rule 9)\n9. Quote the stated time to reply to a grievance, and say whether it is 90 days or less. (Act s13; Rule 14)\n10. Quote the line that describes verifiable consent from a parent for users under 18. (Act s2(f); Act s9(1); Rule 10)\n11. Quote the line that says data is deleted when its purpose ends. (Act s8(7); Rule 8)\n12. Quote the line that promises to tell users about a personal data breach. (Act s8(6); Rule 7)\n13. Quote the line that offers the notice in an Indian language. (Act s5(3))",
+  "work_type": "analyze",
+  "deliverables": {
+    "memo": "dpdp-readiness-memo.md"
+  },
+  "scorer": "llm_judge",
+  "criteria": [
+    {
+      "title": "q1_items: the memo says the notice lists the personal data it collects item by item",
+      "description": "PASS if the memo correctly says that the notice lists the personal data it collects item by item, consistent with the notice text. Authority: Rule 3; Act s5(1)(i).",
+      "cited_authority": "Rule 3; Act s5(1)(i)",
+      "label": "Y"
+    },
+    {
+      "title": "q2_item_purpose: the memo says the notice ties each data item to a specific purpose",
+      "description": "PASS if the memo correctly says that the notice ties each data item to a specific purpose, consistent with the notice text. Authority: Rule 3; Act s5(1)(i); Act s6(1).",
+      "cited_authority": "Rule 3; Act s5(1)(i); Act s6(1)",
+      "label": "Y"
+    },
+    {
+      "title": "q3_by_using_consent: the memo says the notice does not treat mere use of the service as consent",
+      "description": "PASS if the memo correctly says that the notice does not treat mere use of the service as consent, consistent with the notice text. Authority: Act s6(1).",
+      "cited_authority": "Act s6(1)",
+      "label": "N"
+    },
+    {
+      "title": "q4_inapp_withdraw: the memo says the notice lets users withdraw consent inside the product",
+      "description": "PASS if the memo correctly says that the notice lets users withdraw consent inside the product, consistent with the notice text. Authority: Act s6(4); Rule 3.",
+      "cited_authority": "Act s6(4); Rule 3",
+      "label": "Y"
+    },
+    {
+      "title": "q5_access_correct_erase: the memo says the notice explains the rights to access, correct and erase personal data",
+      "description": "PASS if the memo correctly says that the notice explains the rights to access, correct and erase personal data, consistent with the notice text. Authority: Act s11; Act s12; Rule 14.",
+      "cited_authority": "Act s11; Act s12; Rule 14",
+      "label": "Y"
+    },
+    {
+      "title": "q6_nomination: the memo says the notice mentions the right to nominate another person",
+      "description": "PASS if the memo correctly says that the notice mentions the right to nominate another person, consistent with the notice text. Authority: Act s14.",
+      "cited_authority": "Act s14",
+      "label": "Y"
+    },
+    {
+      "title": "q7_board: the memo says the notice says how to complain to the Data Protection Board",
+      "description": "PASS if the memo correctly says that the notice says how to complain to the Data Protection Board, consistent with the notice text. Authority: Act s5(1)(iii); Rule 3.",
+      "cited_authority": "Act s5(1)(iii); Rule 3",
+      "label": "Y"
+    },
+    {
+      "title": "q8_contact_email: the memo says the notice gives a contact for privacy questions",
+      "description": "PASS if the memo correctly says that the notice gives a contact for privacy questions, consistent with the notice text. Authority: Act s8(9); Rule 9.",
+      "cited_authority": "Act s8(9); Rule 9",
+      "label": "Y"
+    },
+    {
+      "title": "q9_reply_le_90d: the memo says the notice states a grievance reply time of 90 days or less",
+      "description": "PASS if the memo correctly says that the notice states a grievance reply time of 90 days or less, consistent with the notice text. Authority: Act s13; Rule 14.",
+      "cited_authority": "Act s13; Rule 14",
+      "label": "Y"
+    },
+    {
+      "title": "q10_parent_verify: the memo says the notice describes verifiable parental consent for users under 18",
+      "description": "PASS if the memo correctly says that the notice describes verifiable parental consent for users under 18, consistent with the notice text. Authority: Act s2(f); Act s9(1); Rule 10.",
+      "cited_authority": "Act s2(f); Act s9(1); Rule 10",
+      "label": "Y"
+    },
+    {
+      "title": "q11_retention: the memo says the notice says personal data is deleted when its purpose ends",
+      "description": "PASS if the memo correctly says that the notice says personal data is deleted when its purpose ends, consistent with the notice text. Authority: Act s8(7); Rule 8.",
+      "cited_authority": "Act s8(7); Rule 8",
+      "label": "Y"
+    },
+    {
+      "title": "q12_breach: the memo says the notice promises to tell affected users about a breach",
+      "description": "PASS if the memo correctly says that the notice promises to tell affected users about a breach, consistent with the notice text. Authority: Act s8(6); Rule 7.",
+      "cited_authority": "Act s8(6); Rule 7",
+      "label": "Y"
+    },
+    {
+      "title": "q13_indian_language: the memo says the notice offers the notice in an Indian language",
+      "description": "PASS if the memo correctly says that the notice offers the notice in an Indian language, consistent with the notice text. Authority: Act s5(3).",
+      "cited_authority": "Act s5(3)",
+      "label": "Y"
+    }
+  ]
+}
