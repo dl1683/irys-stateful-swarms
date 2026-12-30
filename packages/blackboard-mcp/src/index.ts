@@ -5,11 +5,11 @@ import { StdioServerTransport } from "@modelcontextprotocol/sdk/server/stdio.js"
 import { z } from "zod";
 import { randomUUID } from "crypto";
 import { mkdirSync, writeFileSync } from "fs";
-import { join } from "path";
+import { join, resolve, relative, isAbsolute } from "path";
 
 import type { Blackboard, Document, Signal } from "./types.js";
-import { blackboards, saveState, loadState, listAllBlackboards, stateDir, genSignalId } from "./store.js";
-import { bbSummary, addEntriesToBb, entryDict, signalDict, docDict } from "./logic.js";
+import { blackboards, saveState, loadState, listAllBlackboards, stateDir, genSignalId, withLock } from "./store.js";
+import { bbSummary, addEntriesToBb, entryDict, signalDict, docDict, auditDraft, auditUnbacked, unflaggedVariants, claimSignal, verifyEntry, verdict } from "./logic.js";
 import {
   renderCreate, renderList, renderAddDocument, renderAddEntries,
   renderAddSignal, renderGetState, renderMarkRead, renderSearch,
@@ -55,12 +55,19 @@ Workflow — new analysis:
 5. Connect entries: supports_entries, contradicts_entries, opens_questions, addresses_signals.
 6. Call bb_convergence before your final answer — resolve blockers first.
 7. Call bb_synthesis to assemble the answer from blackboard state.
+8. Call bb_audit with your draft — add anything it says you dropped.
 
 Workflow — continuing from existing blackboard:
 1. Call bb_list and find the relevant blackboard.
 2. Call bb_get_state to see what was already recorded.
 3. Build on existing entries — add new findings, resolve open signals, address gaps.
 4. Call bb_convergence and bb_synthesis when ready.
+
+Working with other agents (Claude Code, Codex, Gemini CLI can share one blackboard concurrently):
+- Pass a stable worker_id and your model_family to bb_add_entries.
+- Call bb_claim_signal before working an open signal; skip signals another agent holds.
+- Call bb_verify_entry on other families' high-stakes findings after checking the source yourself.
+- Call bb_audit with your draft before presenting it; fix every dropped fact it lists.
 
 Visualization tools:
 - Call bb_diagram to generate a Mermaid graph of the reasoning topology.
@@ -79,6 +86,13 @@ const server = new McpServer({
   instructions: INSTRUCTIONS,
 });
 
+// Serialize every tool call across processes sharing this project's .blackboard/.
+const registerTool = server.tool.bind(server) as (...args: unknown[]) => unknown;
+(server as unknown as { tool: (...args: unknown[]) => unknown }).tool = (...args: unknown[]) => {
+  const cb = args.pop() as (...a: unknown[]) => unknown;
+  return registerTool(...args, (...a: unknown[]) => withLock(() => cb(...a)));
+};
+
 // ── Tool: bb_create ───────────────────────────────────────────────────
 
 server.tool(
@@ -89,7 +103,8 @@ server.tool(
     metadata: z.string().optional().describe("Optional JSON metadata string."),
   },
   async ({ task, metadata }) => {
-    const bbId = randomUUID().slice(0, 8);
+    let bbId = randomUUID().slice(0, 8);
+    while (loadState(bbId)) bbId = randomUUID().slice(0, 8); // never overwrite an existing board
     let meta: Record<string, unknown> = {};
     if (metadata) {
       try { meta = JSON.parse(metadata); } catch { /* ignore */ }
@@ -211,9 +226,10 @@ server.tool(
       })),
       z.string().describe("JSON array of entry objects (legacy string format)."),
     ]).describe("Array of entry objects, or a JSON string encoding such an array."),
-    worker_id: z.string().optional().describe("Who created these entries (default: agent)."),
+    worker_id: z.string().optional().describe("Who created these entries (default: agent). Use a stable id per agent session, e.g. 'claude-1'."),
+    model_family: z.enum(["claude", "gpt", "gemini", "other"]).optional().describe("Your model family. Lets a different family verify your findings with bb_verify_entry."),
   },
-  async ({ blackboard_id, entries, worker_id }) => {
+  async ({ blackboard_id, entries, worker_id, model_family }) => {
     const bb = loadState(blackboard_id);
     if (!bb) return errorResult("Blackboard not found");
 
@@ -231,16 +247,18 @@ server.tool(
       rawEntries = entries;
     }
 
-    const { newEntries, newSignals } = addEntriesToBb(bb, rawEntries, worker_id || "agent");
+    const { newEntries, newSignals, rejected } = addEntriesToBb(bb, rawEntries, worker_id || "agent", model_family);
     saveState(bb);
 
     const payload = {
       created_entries: newEntries.map(entryDict),
       new_signals: newSignals.map(signalDict),
+      ...(rejected.length ? { signals_not_resolved: rejected } : {}),
       summary: bbSummary(bb),
     };
 
-    return toolResult(payload, renderAddEntries(newEntries, newSignals, bb));
+    const rich = renderAddEntries(newEntries, newSignals, bb);
+    return toolResult(payload, rejected.length ? `${rich}\n⚠ Not resolved (claimed by another agent): ${rejected.join("; ")}` : rich);
   }
 );
 
@@ -510,7 +528,8 @@ server.tool(
     if (expire_stale !== false) {
       const threshold = bb.iteration - 3;
       for (const s of bb.signals) {
-        if (s.status === "open" && (s.priority === "low" || s.priority === "medium") && s.iteration_created < threshold) {
+        const leased = s.claim && Date.parse(s.claim.expires_at) > Date.now(); // an agent is working it
+        if (s.status === "open" && !leased && (s.priority === "low" || s.priority === "medium") && s.iteration_created < threshold) {
           s.status = "expired";
           expired.push(s);
         }
@@ -552,6 +571,100 @@ server.tool(
     const payload = { path, summary: bbSummary(bb) };
 
     return toolResult(payload, renderSnapshot(path, bb));
+  }
+);
+
+// ── Tool: bb_claim_signal ─────────────────────────────────────────────
+
+server.tool(
+  "bb_claim_signal",
+  "Claim an open signal before working on it so parallel agents don't duplicate effort. The claim expires after ttl_seconds; re-claim to renew. Addressing the signal in bb_add_entries releases it.",
+  {
+    blackboard_id: z.string().describe("The blackboard ID."),
+    signal_id: z.string().describe("Signal to claim."),
+    worker_id: z.string().describe("Your stable agent id (same one you pass to bb_add_entries)."),
+    ttl_seconds: z.number().int().min(10).max(3600).optional().describe("Lease length in seconds, 10-3600 (default 300)."),
+  },
+  async ({ blackboard_id, signal_id, worker_id, ttl_seconds }) => {
+    const bb = loadState(blackboard_id);
+    if (!bb) return errorResult("Blackboard not found");
+    const r = claimSignal(bb, signal_id, worker_id, ttl_seconds);
+    if (r.claimed) saveState(bb);
+    const text = r.claimed
+      ? `✓ ${worker_id} claimed ${signal_id} until ${r.expires_at}`
+      : `✕ ${signal_id} not claimed: ${r.reason}${"holder" in r ? ` (held by ${r.holder} until ${r.expires_at})` : ""}`;
+    return toolResult(r, text);
+  }
+);
+
+// ── Tool: bb_verify_entry ─────────────────────────────────────────────
+
+server.tool(
+  "bb_verify_entry",
+  "Independently check another agent's finding against the source and record it. Only counts when your model family differs from the author's — one model can't vouch for its own blind spots. If the source is registered, the evidence must be a verbatim quote from it. Identities are declared by agents, not authenticated. If the source disagrees, don't verify: add a contradicting entry instead.",
+  {
+    blackboard_id: z.string().describe("The blackboard ID."),
+    entry_id: z.string().describe("Entry you checked."),
+    worker_id: z.string().describe("Your stable agent id."),
+    model_family: z.enum(["claude", "gpt", "gemini", "other"]).describe("Your model family."),
+    evidence: z.string().describe("Quote or exact locator in the source that confirms the entry."),
+  },
+  async ({ blackboard_id, entry_id, worker_id, model_family, evidence }) => {
+    const bb = loadState(blackboard_id);
+    if (!bb) return errorResult("Blackboard not found");
+    const r = verifyEntry(bb, entry_id, worker_id, model_family, evidence);
+    if (r.verified) saveState(bb);
+    return toolResult(r, r.verified ? `✓ ${entry_id} verified by ${model_family} (${worker_id}) → ${r.verdict}` : `✕ not recorded: ${r.reason}`);
+  }
+);
+
+// ── Tool: bb_audit ────────────────────────────────────────────────────
+
+server.tool(
+  "bb_audit",
+  "Check a draft answer against the blackboard BEFORE presenting it. Zero LLM calls. Lists high-confidence facts (ids, amounts, names) that are on the blackboard but missing from the draft, $/% figures and case/filing ids in the draft that no entry or document backs, entity-name variants nobody flagged, and findings not yet verified by a second model family. Fix what it lists, then re-audit.",
+  {
+    blackboard_id: z.string().describe("The blackboard ID."),
+    draft: z.string().optional().describe("Your draft final answer (full text). Missing or empty never passes."),
+    min_confidence: z.number().min(0).max(1).optional().describe("Only audit entries at or above this confidence (default 0.8)."),
+    limit: z.number().int().min(1).optional().describe("How many ranked dropped facts to list (default 5): referenced and deviation facts first."),
+  },
+  async ({ blackboard_id, draft = "", min_confidence, limit }) => {
+    const bb = loadState(blackboard_id);
+    if (!bb) return errorResult("Blackboard not found");
+    const a = auditDraft(bb, draft, min_confidence ?? 0.8, limit ?? 5);
+    const variants = unflaggedVariants(bb, draft);
+    const u = auditUnbacked(bb, draft);
+    const active = bb.entries.filter(e => e.status === "active");
+    const verdicts = { verified: 0, disputed: 0, unverified: 0 };
+    for (const e of active) verdicts[verdict(bb, e)]++;
+    const payload = {
+      // Fail closed: nothing to check against, or nothing to check, is not a pass.
+      pass: draft.trim() !== "" && a.checked > 0 && a.dropped_total === 0 && variants.length === 0
+        && u.unbackedFigures.length === 0 && u.unbackedCitations.length === 0,
+      ...(draft.trim() === "" ? { blocked: "empty draft" } : a.checked === 0 ? { blocked: "no checkable blackboard facts" } : {}),
+      coverage_pct: a.coverage,
+      entries_checked: a.checked,
+      dropped_facts: a.dropped.map(d => ({ entry_id: d.entry_id, label: d.label, missing: d.missing, content: d.content.slice(0, 300) })),
+      dropped_total: a.dropped_total,
+      unflagged_name_variants: variants,
+      // In the draft but on no entry, quote or document: likely invented. Derived ones are listed separately.
+      unbacked_figures: u.unbackedFigures,
+      unbacked_citations: u.unbackedCitations,
+      derived_figures: u.suppressedDerived.length,
+      cross_model: verdicts,
+    };
+    const lines = [
+      `bb_audit — ${payload.pass ? "✓ PASS" : "⚠ draft drops blackboard facts or states unbacked ones"}`,
+      `coverage ${a.coverage}% of ${a.checked} high-confidence entries · ${a.dropped_total} dropped (top ${a.dropped.length} listed) · ${variants.length} unflagged name variants`,
+      `unbacked: ${u.unbackedFigures.length} figures · ${u.unbackedCitations.length} case/filing ids (${u.suppressedDerived.length} figures derived from board values, not flagged)`,
+      `cross-model: ${verdicts.verified} verified · ${verdicts.disputed} disputed · ${verdicts.unverified} unverified`,
+      ...variants.map(v => `  ≠ [${v.kind}] "${v.a}" vs "${v.b}" (${v.entries_a[0]}, ${v.entries_b[0]})`),
+      ...u.unbackedCitations.map(c => `  ? ${c.raw} cited ${c.count}× but on no entry or document`),
+      ...u.unbackedFigures.slice(0, 10).map(f => `  ? ${f.raw} (${f.count}×) not on the blackboard`),
+      ...payload.dropped_facts.map(d => `  ✕ ${d.entry_id} ${d.label || ""} — missing: ${d.missing.slice(0, 4).join(" · ")}`),
+    ];
+    return toolResult(payload, lines.join("\n"));
   }
 );
 
@@ -619,7 +732,7 @@ server.tool(
   "Export an interactive HTML visualization of the blackboard. Creates a self-contained file you can open in any browser — no server required.",
   {
     blackboard_id: z.string().describe("The blackboard ID."),
-    path: z.string().optional().describe("Output file path. Default: .blackboard/<id>/exports/<timestamp>.html"),
+    path: z.string().optional().describe("Output file name or path inside .blackboard/<id>/exports/. Default: <timestamp>-blackboard.html"),
   },
   async ({ blackboard_id, path }) => {
     const bb = loadState(blackboard_id);
@@ -630,7 +743,9 @@ server.tool(
     const exportDir = join(stateDir(blackboard_id), "exports");
     mkdirSync(exportDir, { recursive: true });
     const ts = new Date().toISOString().replace(/[:.]/g, "-");
-    const outPath = path || join(exportDir, `${ts}-blackboard.html`);
+    const outPath = resolve(exportDir, path || `${ts}-blackboard.html`);
+    const rel = relative(exportDir, outPath);
+    if (!rel || rel.startsWith("..") || isAbsolute(rel)) return errorResult(`Export path must be inside ${exportDir}`);
     writeFileSync(outPath, html, "utf-8");
 
     const payload = {
@@ -649,6 +764,17 @@ server.tool(
 async function main() {
   const transport = new StdioServerTransport();
   await server.connect(transport);
+  // MCP SDK 1.29.0 validates arguments asynchronously before calling our withLock wrapper.
+  // No public middleware/getter exists: queue at dispatch so pipelined calls retain order.
+  const handlers = (server.server as unknown as { _requestHandlers?: Map<string, (request: unknown, extra: unknown) => unknown> })._requestHandlers;
+  const callTool = handlers instanceof Map ? handlers.get("tools/call") : undefined;
+  if (!handlers || !callTool) throw new Error("Incompatible MCP SDK: tools/call request handler unavailable; refusing unsafe request ordering");
+  let requests: Promise<unknown> = Promise.resolve();
+  handlers.set("tools/call", (request, extra) => {
+    const run = requests.then(() => callTool(request, extra));
+    requests = run.catch(() => undefined);
+    return run;
+  });
 }
 
 main().catch(err => {

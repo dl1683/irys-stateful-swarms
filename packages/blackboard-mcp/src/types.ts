@@ -20,6 +20,18 @@ export interface Entry {
   contradicts_entries: string[];
   supersedes_entries: string[];
   addresses_signals: string[];
+  model_family?: ModelFamily;
+  verified_by?: Verification[];
+}
+
+/** Declared by the calling agent; not authenticated. */
+export type ModelFamily = "claude" | "gpt" | "gemini" | "other";
+
+export interface Verification {
+  worker_id: string;
+  model_family: ModelFamily;
+  evidence: string;
+  at: string;
 }
 
 export interface Signal {
@@ -31,6 +43,7 @@ export interface Signal {
   status: "open" | "addressed" | "expired";
   addressed_by: string | null;
   iteration_created: number;
+  claim?: { worker_id: string; expires_at: string } | null;
 }
 
 export interface Document {
