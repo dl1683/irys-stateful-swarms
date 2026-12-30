@@ -38,6 +38,9 @@ def main():
     )
     sub = parser.add_subparsers(dest="command")
 
+    replay_p = sub.add_parser("replay", help="Inspect saved blackboard snapshots offline")
+    replay_p.add_argument("snapshot", type=Path, help="Snapshot JSON or directory")
+
     # Ask — simple query interface
     ask_p = sub.add_parser(
         "ask",
@@ -137,7 +140,13 @@ def main():
         parser.print_help()
         sys.exit(1)
 
-    if args.command == "ask":
+    if args.command == "replay":
+        from .swarm.replay import inspect_snapshots, render
+        try:
+            print(render(inspect_snapshots(args.snapshot)))
+        except ValueError as exc:
+            parser.error(str(exc))
+    elif args.command == "ask":
         _cmd_ask(args)
     elif args.command == "run":
         _cmd_run(args)

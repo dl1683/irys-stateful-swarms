@@ -1,9 +1,11 @@
 from __future__ import annotations
 
 import json
+import logging
 import os
 import re
 import threading
+import time
 import uuid
 from concurrent.futures import ThreadPoolExecutor
 from typing import Any
@@ -426,7 +428,9 @@ def execute_workers_parallel(worker_tasks: list[dict], blackboard: Blackboard,
         use_caller = caller
         if analytical_caller and expected_type in ANALYTICAL_TYPES:
             use_caller = analytical_caller
+        started = time.perf_counter()
         result = use_caller.complete(prompt, max_tokens=8192, json_mode=True)
+        latency_ms = round((time.perf_counter() - started) * 1000, 3)
         t_in = result.tokens_input
         t_out = result.tokens_output
         tokens = result.tokens_total
@@ -439,7 +443,9 @@ def execute_workers_parallel(worker_tasks: list[dict], blackboard: Blackboard,
             valid_doc_names=_valid_docs,
         )
         _attach_assigned_signal_ids(entries, assigned_ids)
-        return WorkerOutput(entries, tokens, t_in, t_out, result.model, wid, task, sections_read)
+        output = WorkerOutput(entries, tokens, t_in, t_out, result.model, wid, task, sections_read)
+        output.latency_ms = latency_ms
+        return output
 
     if not worker_tasks:
         return []
@@ -453,6 +459,7 @@ def execute_workers_parallel(worker_tasks: list[dict], blackboard: Blackboard,
                 results.append(f.result())
             except Exception as exc:
                 errors.append(exc)
+                logging.getLogger(__name__).warning('Worker failed: %s', exc)
         if errors and not results:
             raise RuntimeError(
                 f"All {len(errors)} workers failed. "

@@ -183,7 +183,7 @@ Only include gaps you have high confidence will improve the deliverable. Quality
 
     payload, tokens = call_model(reviewer, prompt, max_tokens=4096)
 
-    verdict = payload.get("verdict", "approve")
+    verdict = payload.get("verdict", "review")
     gaps = payload.get("gaps", [])
     if not isinstance(gaps, list):
         gaps = []

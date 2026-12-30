@@ -344,6 +344,8 @@ def run_swarm(task: Task, caller: ModelCaller, *,
             _entries_per_iter.append(0)
             continue
 
+        before_entries = {e.id for e in blackboard.entries}
+        before_signals = {s.id: s.status for s in blackboard.signals}
         outputs = execute_workers_parallel(tasks_list, blackboard, iter_caller)
 
         new_entries = []
@@ -358,6 +360,13 @@ def run_swarm(task: Task, caller: ModelCaller, *,
                         ds.mark_section_read(sec_name)
         blackboard.add_entries_batch(new_entries)
         _entries_per_iter.append(len(new_entries))
+        trace_path = os.getenv("SWARM_TRACE_JSONL")
+        if trace_path:
+            from .tracing import append_trace, iteration_event, worker_metrics
+            append_trace(trace_path, iteration_event(iteration, before_entries,
+                {e.id for e in blackboard.entries}, before_signals,
+                {s.id: s.status for s in blackboard.signals},
+                [worker_metrics(w) for w in outputs]))
 
         new_sigs = [
             s for s in blackboard.signals

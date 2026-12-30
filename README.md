@@ -516,3 +516,25 @@ With zero code changes, we pointed irys at seven Datadog 10-K annual filings (FY
 ---
 
 We're actively running the system across multiple benchmarks spanning different fields of knowledge work. If you're working on benchmarks for knowledge-intensive tasks and would be interested in partnering or having irys evaluated on your benchmark, reach out at [devansh@iqidis.ai](mailto:devansh@iqidis.ai).
+
+### Offline replay and iteration tracing
+
+Inspect saved swarm snapshots without credentials or model calls.
+
+```powershell
+python -m pip install -e .
+irys replay examples/compare-credit-agreement-to-commitment-letter/swarm
+```
+
+`src/swarm/replay.py` compares snapshots, checks source names against the document registry,
+and reports basic deterministic convergence gates. Legacy snapshots omit some runtime state.
+Replay does not reproduce LLM reviewer decisions or verify quoted claims.
+
+Set `SWARM_TRACE_JSONL` to a file path to record live swarm iteration events.
+Optional `SWARM_INPUT_USD_PER_MILLION` and `SWARM_OUTPUT_USD_PER_MILLION` supply
+estimated rates. Without rates, worker cost is unknown. Tracing observes live worker
+calls when enabled. Offline replay uses existing JSON only.
+
+```powershell
+python -m pytest -q
+```
