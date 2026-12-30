@@ -61,7 +61,7 @@ async function main() {
   ]);
 
   const toolsList = findById(phase1, 2);
-  check("tools/list returns 14 tools", toolsList?.result?.tools?.length === 14);
+  check("tools/list returns 17 tools", toolsList?.result?.tools?.length === 17);
 
   const toolNames = (toolsList?.result?.tools || []).map(t => t.name);
   check("has bb_create", toolNames.includes("bb_create"));
@@ -145,6 +145,8 @@ async function main() {
   const stateForDisputed = parseToolResult(findById(phase3, 26));
   const disputedInState = stateForDisputed?.entries?.some((e) => e.status === "disputed");
   check("Disputed entries exist in state", disputedInState === true);
+  check("Pipelined tool responses follow request order", [20, 21, 22, 23, 24, 25, 26].every((id, i, ids) =>
+    i === 0 || phase3.findIndex(r => r.id === ids[i - 1]) < phase3.findIndex(r => r.id === id)));
 
   const markRead = parseToolResult(findById(phase3, 22));
   check("Mark read works", markRead?.read_status === "fully_read");
@@ -253,6 +255,29 @@ async function main() {
     check("Mermaid starts with graph", diagramResult.mermaid.startsWith("graph"));
     check("Mermaid contains entry nodes", diagramResult.mermaid.includes("e1"));
   }
+
+  // Phase 6: bb_audit through the server — unbacked figure/citation block the pass; a faithful draft passes.
+  console.log("\nPhase 6: bb_audit (JSON-RPC)");
+  const init = [
+    { jsonrpc: "2.0", id: 1, method: "initialize", params: { protocolVersion: "2025-03-26", capabilities: {}, clientInfo: { name: "test", version: "0.1" } } },
+    { jsonrpc: "2.0", method: "notifications/initialized" },
+  ];
+  const p6a = await runServer([...init, { jsonrpc: "2.0", id: 60, method: "tools/call", params: { name: "bb_create", arguments: { task: "audit" } } }]);
+  const auditBb = parseToolResult(findById(p6a, 60))?.blackboard_id;
+  const p6 = await runServer([...init,
+    { jsonrpc: "2.0", id: 61, method: "tools/call", params: { name: "bb_add_entries", arguments: { blackboard_id: auditBb, entries: [
+      { type: "observation", content: "Agency fee is $50,000 per annum, whereas the Commitment Letter requires $150,000.", confidence: 0.95, source: { document: "ca.pdf", section: "2.06", evidence: "agency fee of $50,000" } },
+      { type: "observation", content: "Precedent M.10891 set a 12-month divestiture period.", confidence: 0.95 },
+    ] } } },
+    { jsonrpc: "2.0", id: 62, method: "tools/call", params: { name: "bb_audit", arguments: { blackboard_id: auditBb, draft: "Fees match the Commitment Letter. As in M.10264, buyers hold 55% share." } } },
+    { jsonrpc: "2.0", id: 63, method: "tools/call", params: { name: "bb_audit", arguments: { blackboard_id: auditBb, draft: "The agency fee is $50,000, whereas the Commitment Letter requires $150,000. Precedent M.10891 set a 12-month divestiture period." } } },
+  ]);
+  const bad = parseToolResult(findById(p6, 62)), good = parseToolResult(findById(p6, 63));
+  check("bb_audit fails a draft with invented figure + case", bad?.pass === false);
+  check("bb_audit lists the fabricated case id", bad?.unbacked_citations?.some(c => c.raw === "M.10264"));
+  check("bb_audit lists the invented 55%", bad?.unbacked_figures?.some(f => f.raw === "55%"));
+  check("bb_audit ranks the dropped fee deviation", bad?.dropped_facts?.[0]?.missing?.includes("$50,000"));
+  check("bb_audit passes a faithful draft", good?.pass === true && good?.unbacked_citations?.length === 0);
 
   // Summary
   console.log(`\n=== Results: ${pass} passed, ${fail} failed ===`);
