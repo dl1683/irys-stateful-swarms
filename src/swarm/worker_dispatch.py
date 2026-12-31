@@ -154,6 +154,11 @@ def compose_worker_prompt(task_description: str, context_entries: list[Entry],
     if web_search_results:
         parts.append("\nWEB SEARCH RESULTS:")
         parts.append(web_search_results)
+        parts.append(
+            "For findings drawn from a web page, set source_document to the "
+            "exact URL from that page's PAGE line and source_section to the "
+            "page title."
+        )
 
     if context_entries:
         parts.append("\nRELEVANT PRIOR FINDINGS:")
@@ -414,7 +419,8 @@ def execute_workers_parallel(worker_tasks: list[dict], blackboard: Blackboard,
             if web_search_enabled():
                 if isinstance(raw_queries, str):
                     raw_queries = [raw_queries]
-                web_results = run_web_searches(raw_queries)
+                web_results = run_web_searches(
+                    raw_queries, exclusions=blackboard.source_exclusions)
 
         prompt = compose_worker_prompt(
             task["description"], context_entries,
@@ -434,6 +440,9 @@ def execute_workers_parallel(worker_tasks: list[dict], blackboard: Blackboard,
         payload = parse_json_object(text)
         if payload is None:
             payload = {"findings": [], "parse_error": True}
+        if web_results and isinstance(payload.get("findings"), list):
+            from .web_search import canonicalize_web_sources
+            canonicalize_web_sources(payload["findings"], web_results)
         entries = parse_worker_output(
             payload, blackboard.iteration, wid, task["description"],
             valid_doc_names=_valid_docs,

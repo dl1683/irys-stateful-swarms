@@ -42,6 +42,16 @@ def check_convergence(blackboard: Blackboard, convergence_output: dict,
     if any(s.status == "open" and s.priority == "critical" for s in blackboard.signals):
         return False, 0
 
+    # 2b. Research without a corpus: every high-priority question must be
+    # answered before stopping (no document-coverage gate exists to lean on).
+    # Bounded by max_iterations / budget in the caller.
+    if total_docs == 0 and any(
+        s.status == "open" and s.priority == "high"
+        and s.type in ("question", "convergence_gap")
+        for s in blackboard.signals
+    ):
+        return False, 0
+
     # 3. Adversarial model check with full blackboard visibility
     summary = blackboard.get_summary()
     active = [e for e in blackboard.entries if e.status == "active"]

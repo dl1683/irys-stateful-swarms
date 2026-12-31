@@ -126,6 +126,15 @@ def run_swarm(task: Task, caller: ModelCaller, *,
         output_dir=task.output_dir,
     )
 
+    # Phase 1b: sources the user forbids (only matters when searching the web)
+    from .web_search import web_search_enabled as _web_on
+    if _web_on():
+        from .web_search import extract_source_exclusions
+        blackboard.source_exclusions, excl_tokens = extract_source_exclusions(
+            task.instruction, synth_caller,
+        )
+        blackboard.add_tokens_from_last_call(excl_tokens)
+
     # Phase 2: Structural profiling (skip unloaded docs in large corpora)
     for doc in blackboard.documents:
         if not doc.text:
@@ -631,6 +640,14 @@ def run_swarm(task: Task, caller: ModelCaller, *,
             deliverable, blackboard, synth_caller,
         )
         blackboard.add_tokens_from_last_call(claim_tokens)
+
+    if blackboard.source_exclusions:
+        from .web_search import redact_excluded
+        if isinstance(deliverable, dict):
+            deliverable = {k: redact_excluded(v, blackboard.source_exclusions)
+                           for k, v in deliverable.items()}
+        else:
+            deliverable = redact_excluded(deliverable, blackboard.source_exclusions)
 
     blackboard.save_snapshot("final")
 

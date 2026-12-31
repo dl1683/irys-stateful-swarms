@@ -45,6 +45,8 @@ class Blackboard:
     token_budget: int = 3_000_000
     started_at: str = ""
     output_dir: str = ""
+    # Sources the user's instruction forbids (urls / domains / titles).
+    source_exclusions: dict = field(default_factory=dict)
 
     def add_tokens_from_last_call(self, tokens: int) -> None:
         """Add tokens and grab model info from the last call_model invocation."""
@@ -234,7 +236,9 @@ class Blackboard:
                     other.confidence = max(0.1, other.confidence - 0.05)
 
         for staged in staged_entries:
+            self._ensure_unique_id(staged)
             self.entries.append(staged)
+            self._index_entry(staged)
 
         for sid in entry.supersedes_entries:
             target = self.find_entry(sid)

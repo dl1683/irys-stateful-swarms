@@ -1,5 +1,5 @@
 import { mkdirSync, writeFileSync, readFileSync, existsSync, readdirSync, renameSync } from "fs";
-import { join } from "path";
+import { join, resolve, sep } from "path";
 import type { Blackboard } from "./types.js";
 
 const PROJECT_DIR = process.env.CLAUDE_PROJECT_DIR || process.cwd();
@@ -18,7 +18,14 @@ export function genSignalId(): string {
 }
 
 export function stateDir(bbId: string): string {
-  const d = join(STORE_ROOT, bbId);
+  if (!bbId || bbId.includes("/") || bbId.includes("\\") || bbId === "." || bbId === "..") {
+    throw new Error(`Invalid blackboard_id: ${bbId}`);
+  }
+  const root = resolve(STORE_ROOT);
+  const d = resolve(root, bbId);
+  if (!d.startsWith(root + sep)) {
+    throw new Error(`Invalid blackboard_id: ${bbId}`);
+  }
   mkdirSync(d, { recursive: true });
   return d;
 }

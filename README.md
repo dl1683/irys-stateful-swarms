@@ -1,6 +1,11 @@
 # irys — stateful swarms
 
-**The #1 all-pass rate on [Harvey LAB](https://github.com/harveyai/harvey-labs). No fine-tuning — just Gemini 3.7 Flash (no thinking) and a coordination architecture that makes cheap models outperform expensive ones.**
+**Multi-agent coordination, verification, and deliverable synthesis — the #1 all-pass rate on [Harvey LAB](https://github.com/harveyai/harvey-labs) (`32.5%`) and [DELTA](https://github.com/legalbenchmarks/delta) (`78.8%`) with zero fine-tuning.**
+
+> **Clear Scope — Two Complementary Repositories:**
+> - **This repository (`irys-stateful-swarms`)** focuses strictly on **multi-agent execution, target-closing verification, convergence gating, interactive audit briefings, and deliverable synthesis** — turning cheap models into systems that outperform frontier models.
+> - **All corpus-level work and latent reasoning lives in our sister project: [Latent-Space Reasoning (`Latent Atlas`)](https://github.com/dl1683/Latent-Space-Reasoning)** — consumer-hardware multimodal indexing (PDFs, Word Track Changes, multi-sheet Excel, images, audio, video), live file watching, change invalidation, unlabeled cross-document discovery, corpus-scale simulation, and model-level latent reasoning.
+> - **Together:** [Latent-Space Reasoning](https://github.com/dl1683/Latent-Space-Reasoning) gives agents and swarms a continuously updated **global view** of entire multimodal corpora; **Stateful Swarms** orchestrates parallel workers on top to verify findings, converge, and synthesize auditable deliverables.
 
 ## At a glance
 
@@ -401,11 +406,15 @@ This is the economic case for stateful swarms: the cost of AI-assisted analysis 
 
 ---
 
-## Blackboard MCP: use stateful reasoning in Claude Code and Codex
+## Blackboard MCP: investigation ledgers, convergence gating & interactive briefings
 
-The blackboard reasoning system that powers irys is available as a standalone MCP server at [`packages/blackboard-mcp/`](packages/blackboard-mcp/). It gives any AI agent persistent structured reasoning — zero API calls, zero cost.
+The reasoning-state and briefing engine that powers irys is available as a standalone MCP server at [`packages/blackboard-mcp/`](packages/blackboard-mcp/) — zero API calls, zero cost.
 
-**What it does:** 14 tools for creating and managing blackboards — typed entries (observation, analysis, calculation, strategy, gap), automatic contradiction detection with confidence decay, signal tracking, convergence gating, cross-session persistence, and document provenance.
+> **Which MCP should you install?**
+> - **For corpus navigation, multimodal perception (PDFs, Excel, Word redlines, images, audio, video), live file watching, and change tracking:** install **[Latent Atlas MCP (`Latent-Space-Reasoning`)](https://github.com/dl1683/Latent-Space-Reasoning)**. All corpus-level indexing and global latent reasoning lives there.
+> - **For structured investigation ledgers, multi-agent convergence gating, contradiction cascades, and interactive HTML audit/fragility briefings (`bb_export`):** use **Blackboard MCP** (or pair it directly on top of Latent Atlas pointers).
+
+**What it does:** Typed investigation entries (observation, analysis, calculation, strategy, gap), automatic contradiction detection with confidence decay, signal tracking, convergence gating, and interactive visual exports.
 
 **Why it matters:** When you install this in Claude Code or Codex, your agent gains persistent analytical state. A blackboard created during one session is discoverable in the next — the agent calls `bb_list`, finds prior work, and extends it instead of starting from scratch.
 
@@ -469,11 +478,11 @@ The stateful swarm paradigm is not legal-specific. We've open-sourced several sy
 
 ---
 
-**[Latent Space Reasoning](https://github.com/dl1683/Latent-Space-Reasoning)** — Can a frozen language model reason better without any training? Yes, by controlling the model's latent trajectories at inference time through diffusion denoise repair.
+**[Latent-Space Reasoning (`Latent Atlas`)](https://github.com/dl1683/Latent-Space-Reasoning)** — **Our dedicated corpus-reasoning and global latent-representation layer.** Instead of forcing agents or models to stumble through local text windows one file at a time, Latent-Space Reasoning embeds entire changing multimodal worlds on everyday consumer CPUs (`$0` indexing API cost, zero GPU, zero PyTorch) — shipping today as the 4-tool **Latent Atlas MCP** (Word Track Changes, multi-sheet Excel, PDFs, images, local CPU audio transcription, temporal video search, and live change invalidation) and pushing toward unlabeled longitudinal discovery, corpus-scale simulation, and model-level latent reasoning.
 
-Results: **+19.6pp arithmetic improvement** on Qwen3-4B (32% to 51.6%) using just 2-token random prefix perturbation with zero training. Frontier diffusion repair mode achieves score 0.531 vs 0.413 greedy baseline (+28.8%) on planning tasks. Oracle coverage reaches 100% across 25 diverse reasoning tasks from just 10 two-token directions. Validated across Qwen3 (0.6B, 1.7B, 4B, 8B), DeepSeek-1.5B, phi-2, and LLaDA-MoE (7B).
+Headline unguided paired results: **43/50 → 49/50 (98%)** accuracy on a 50-task Enron + multi-format suite (`-16%` median cost, `-32%` cold-start spend, `-60%` Grep/Glob calls), **`-30.4%` tokens / `-14.2%` cost** on 745 RBI regulatory PDFs (`439 MiB`), and **`~76 MiB`** warm returning-session RAM with `0` stale claims.
 
-For stateful swarms, this suggests a research path for improving worker reasoning without changing the coordination architecture.
+**How it pairs with Stateful Swarms:** All corpus-level perception, multimodal indexing, live change tracking, and global latent views live in `Latent-Space-Reasoning`; `irys-stateful-swarms` focuses on multi-agent orchestration, verification, convergence, and deliverable synthesis directly on top of it.
 
 ---
 

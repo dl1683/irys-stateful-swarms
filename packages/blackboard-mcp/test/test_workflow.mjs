@@ -254,6 +254,61 @@ async function main() {
     check("Mermaid contains entry nodes", diagramResult.mermaid.includes("e1"));
   }
 
+  // Phase 6: bb_export path containment
+  console.log("\nPhase 6: Export path containment");
+  const fs6 = await import("fs");
+  const { tmpdir } = await import("os");
+  const victimDir = fs6.mkdtempSync(join(tmpdir(), "bb-export-victim-"));
+  const victimTxt = join(victimDir, "victim.txt");
+  const victimHtml = join(victimDir, "victim.html");
+  fs6.writeFileSync(victimTxt, "do not overwrite", "utf8");
+  fs6.writeFileSync(victimHtml, "do not overwrite html", "utf8");
+  const exportDir2 = exportResult?.path ? dirname(exportResult.path) : "";
+  const insideTxt = join(exportDir2, "inside-victim.txt");
+  if (exportDir2) fs6.writeFileSync(insideTxt, "inside do not overwrite", "utf8");
+  const traversalTarget = join(exportDir2, "..", "..", "..", "evil-traversal.html");
+  fs6.rmSync(traversalTarget, { force: true });
+
+  const phase6 = await runServer([
+    { jsonrpc: "2.0", id: 1, method: "initialize", params: { protocolVersion: "2025-03-26", capabilities: {}, clientInfo: { name: "test", version: "0.1" } } },
+    { jsonrpc: "2.0", method: "notifications/initialized" },
+    { jsonrpc: "2.0", id: 50, method: "tools/call", params: { name: "bb_export", arguments: { blackboard_id: bbId, path: "../../../evil-traversal.html" } } },
+    { jsonrpc: "2.0", id: 51, method: "tools/call", params: { name: "bb_export", arguments: { blackboard_id: bbId, path: victimHtml } } },
+    { jsonrpc: "2.0", id: 52, method: "tools/call", params: { name: "bb_export", arguments: { blackboard_id: bbId, path: victimTxt } } },
+    { jsonrpc: "2.0", id: 53, method: "tools/call", params: { name: "bb_export", arguments: { blackboard_id: bbId, path: "inside-victim.txt" } } },
+    { jsonrpc: "2.0", id: 54, method: "tools/call", params: { name: "bb_export", arguments: { blackboard_id: bbId, path: "phase6-normal.html" } } },
+    { jsonrpc: "2.0", id: 55, method: "tools/call", params: { name: "bb_export", arguments: { blackboard_id: bbId, path: "sub/phase6-sub.html" } } },
+    { jsonrpc: "2.0", id: 56, method: "tools/call", params: { name: "bb_export", arguments: { blackboard_id: bbId, path: join(exportDir2, "absolute-inside.html") } } },
+  ]);
+
+  const traversal = parseToolResult(findById(phase6, 50));
+  check("bb_export rejects ../ traversal outside exports", !!traversal?.error);
+  check("Traversal target file was not created", !fs6.existsSync(traversalTarget));
+
+  const absOutside = parseToolResult(findById(phase6, 51));
+  check("bb_export rejects absolute path outside exports", !!absOutside?.error);
+  check("Absolute victim .html not overwritten", fs6.readFileSync(victimHtml, "utf8") === "do not overwrite html");
+
+  const absTxt = parseToolResult(findById(phase6, 52));
+  check("bb_export rejects non-.html victim path", !!absTxt?.error);
+  check("Victim .txt not overwritten", fs6.readFileSync(victimTxt, "utf8") === "do not overwrite");
+
+  const inside = parseToolResult(findById(phase6, 53));
+  check("bb_export rejects non-.html file inside exports", !!inside?.error);
+  check("Inside .txt not overwritten", fs6.readFileSync(insideTxt, "utf8") === "inside do not overwrite");
+
+  const normal = parseToolResult(findById(phase6, 54));
+  check("bb_export normal relative export inside exports succeeds", !!normal?.path && fs6.existsSync(normal.path) && normal.path.startsWith(exportDir2));
+
+  const sub = parseToolResult(findById(phase6, 55));
+  check("bb_export subdir export inside exports succeeds", !!sub?.path && fs6.existsSync(sub.path) && sub.path.startsWith(exportDir2));
+
+  const absInside = parseToolResult(findById(phase6, 56));
+  check("bb_export absolute path inside exports succeeds", !!absInside?.path && fs6.existsSync(absInside.path));
+
+  fs6.rmSync(victimDir, { recursive: true, force: true });
+  fs6.rmSync(traversalTarget, { force: true });
+
   // Summary
   console.log(`\n=== Results: ${pass} passed, ${fail} failed ===`);
   process.exit(fail > 0 ? 1 : 0);
