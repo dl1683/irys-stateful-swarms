@@ -1,6 +1,8 @@
 """Tests for deterministic source-evidence admission."""
 from dataclasses import dataclass
 
+import pytest
+
 from src.loop.state import Board, Source, Target
 from src.loop.actions import (_ingest_claims, _usable_source_text,
                               _evidence_supported, _digits_conserved,
@@ -404,3 +406,37 @@ def test_digits_conserved_strictness():
     # no arithmetic equivalence: 0.15M != 150,000
     assert not _digits_conserved("fee 0.15M", "fee is $150,000",
                                  "the fee is $150,000 per annum")
+
+
+FIGURES = ("The Borrower pays an agency fee of $1,250,000 per annum. The margin is 2.5% per annum. "
+           "The leverage ratio is 4.00 to 1. The buyer pays Rs 48,50,000 in 3 parts: 1,2,3. "
+           "The lease ends on 31.12.2025.")
+
+
+@pytest.mark.parametrize("content, evidence", [
+    ("The agency fee is $250,000", "agency fee of $1,250,000 per annum"),  # the end of the figure
+    ("The agency fee is $1,250", "agency fee of $1,250,000 per annum"),    # its beginning
+    ("The margin is 5%", "The margin is 2.5% per annum"),
+    ("The buyer pays Rs 50,000", "The buyer pays Rs 48,50,000"),
+    ("The agency fee is 250,000", "250,000 per annum"),                    # quotes that cut a figure
+    ("The agency fee is $1", "an agency fee of $1"),
+])
+def test_part_of_a_figure_is_not_the_figure(content, evidence):
+    board = _board_with_doc(FIGURES)
+    out = _ingest(board, [_claim(content, evidence)], FIGURES)
+    assert (out["claims"], out["rejected_unsupported_digits"]) == (0, 1)
+
+
+@pytest.mark.parametrize("content, evidence", [
+    ("The agency fee is $1,250,000", "agency fee of $1,250,000 per annum"),
+    ("The agency fee is $1,250,000.00", "agency fee of $1,250,000 per annum"),
+    ("The margin is 2.5%.", "The margin is 2.5% per annum"),
+    ("The leverage ratio is 4 to 1", "The leverage ratio is 4.00 to 1"),
+    ("The buyer pays Rs 48,50,000", "The buyer pays Rs 48,50,000"),
+    ("There are parts 1, 2 and 3", "in 3 parts: 1,2,3."),
+    ("The lease ends on 31 December 2025", "The lease ends on 31.12.2025"),
+    ("The lease ends in 12/2025", "The lease ends on 31.12.2025"),
+])
+def test_whole_figure_is_admitted(content, evidence):
+    board = _board_with_doc(FIGURES)
+    assert _ingest(board, [_claim(content, evidence)], FIGURES)["claims"] == 1

@@ -898,7 +898,10 @@ def _narrow_fallback_span(
 # source slice. No model calls, no benchmark knowledge, no repair.
 
 _MATCH_TOKEN_RE = re.compile(r"[^\W_]+", re.UNICODE)
-_DIGIT_RUN_RE = re.compile(r"\d+")
+# A whole figure: 1,250,000 or 48,50,000 or 2.5, never a part of one. More than
+# one point is a date or a clause number, and its parts stand by themselves.
+_WHOLE = r"(?:\d{1,3}(?:,\d{2,3})*,\d{3}(?!\d)|\d+)"
+_FIGURE_RE = re.compile(rf"(?<!\d\.){_WHOLE}\.\d+(?!\d|\.\d)|{_WHOLE}")
 _EVIDENCE_TOKEN_COVERAGE = 0.8
 
 
@@ -973,16 +976,18 @@ def _evidence_supported(evidence: str, slice_text: str,
     return True, "ordered"
 
 
-def _digit_runs(s: str) -> set[str]:
-    return set(_DIGIT_RUN_RE.findall(unicodedata.normalize("NFKC", s)))
+def _figures(s: str) -> set[str]:
+    """The figures in a text, as written, except that 5.00 is 5."""
+    return {re.sub(r"\.0+$", "", f) for f in _FIGURE_RE.findall(unicodedata.normalize("NFKC", s))}
 
 
 def _digits_conserved(content: str, evidence: str, slice_text: str) -> bool:
-    """Every digit run asserted in content must occur in the evidence; every
-    digit run in the evidence must occur in the cited slice. No arithmetic
-    equivalence, unit conversion, or inference."""
-    return (_digit_runs(content) <= _digit_runs(evidence)
-            and _digit_runs(evidence) <= _digit_runs(slice_text))
+    """Every figure asserted in content must occur in the evidence; every
+    figure in the evidence must occur in the cited slice. Figures are compared
+    whole: 250,000 does not occur in 1,250,000. No arithmetic equivalence,
+    unit conversion, or inference."""
+    return (_figures(content) <= _figures(evidence)
+            and _figures(evidence) <= _figures(slice_text))
 
 
 def _ingest_claims(parsed, board: Board, *, source: Source | None,
@@ -1030,7 +1035,7 @@ def _ingest_claims(parsed, board: Board, *, source: Source | None,
             # the board only when its evidence is supportable by the cited
             # slice and its digits are conserved. No repair, no re-prompt.
             offered += 1
-            if _digit_runs(content):
+            if _figures(content):
                 numeric_checked += 1
             if not evidence_raw:
                 rejected["empty_evidence"] += 1
@@ -1056,6 +1061,11 @@ def _ingest_claims(parsed, board: Board, *, source: Source | None,
             if source_span is not None:
                 lo = max(0, source_span[0] - span_start)
                 hi = max(0, source_span[1] - span_start)
+                # A quote may begin or end inside a figure: show the whole one.
+                while lo > 0 and haystack[lo - 1] in "0123456789.,":
+                    lo -= 1
+                while hi < len(haystack) and haystack[hi] in "0123456789.,":
+                    hi += 1
                 slice_text = haystack[lo:hi]
             else:
                 slice_text = ""
