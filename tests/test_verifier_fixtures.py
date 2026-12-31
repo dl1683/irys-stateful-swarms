@@ -220,3 +220,142 @@ def test_shadow_judge_audit_handles_dict_deliverable():
     result, tokens = shadow_judge_audit(deliverable, bb, {}, FakeCaller())
     assert isinstance(result, dict), "Dict deliverable should return dict"
     assert set(result.keys()) == {"memo.docx", "analysis.xlsx"}
+
+
+# ---------------------------------------------------------------------------
+# Fixture 6: Numeric extraction, signs, ranges, and token boundaries
+# ---------------------------------------------------------------------------
+
+def test_verify_deterministic_dollar_suffix_word_boundaries_and_formats():
+    from src.swarm.verification import extract_verification_targets
+
+    targets = extract_verification_targets("Base rent is $500 monthly, and $500 bonus.")
+    assert [t["canonical"] for t in targets] == [500, 500]
+    assert [t["raw"] for t in targets] == ["$500", "$500"]
+
+    verified, unresolved = verify_deterministic(
+        "The fee is $500 per month and $500,000 total and $1.5 billion cap and $100,000 deposit.",
+        [
+            {"summary": "Monthly fee is $500 monthly"},
+            {"summary": "Total commitment is $500 thousand"},
+            {"summary": "Cap is $1,500M"},
+            {"summary": "Deposit is 100,000 USD"},
+        ],
+    )
+    assert verified == [0, 1, 2, 3]
+    assert unresolved == []
+
+    # Cent differences must not match
+    verified_cents, unresolved_cents = verify_deterministic(
+        "The filing fee is $12.99 per unit.",
+        [{"summary": "The filing fee is $12.50 per unit"}],
+    )
+    assert verified_cents == []
+    assert unresolved_cents == [0]
+
+
+def test_verify_deterministic_sign_preservation_and_ranges():
+    # Sign flips rejected in both directions
+    verified, unresolved = verify_deterministic(
+        "Net gain is $50,000 and revenue grew 15%.",
+        [
+            {"summary": "Net loss is -$50,000"},
+            {"summary": "Net loss is ($50,000)"},
+            {"summary": "Revenue declined -15%"},
+        ],
+    )
+    assert verified == []
+    assert unresolved == [0, 1, 2]
+
+    verified_rev, unresolved_rev = verify_deterministic(
+        "Net loss is -$50,000 and revenue declined -15%.",
+        [
+            {"summary": "Net gain is $50,000"},
+            {"summary": "Revenue grew 15%"},
+            {"summary": "Net loss is ($50,000)"},
+        ],
+    )
+    assert verified_rev == [2]
+    assert unresolved_rev == [0, 1]
+
+    # Numeric ranges must not treat the upper bound as negative
+    from src.swarm.verification import extract_verification_targets
+
+    range_targets = extract_verification_targets("Damages range from $50,000-$75,000 or $50,000 - $75,000 and 5%-10%.")
+    dollar_canonicals = [t["canonical"] for t in range_targets if t["type"] == "dollar"]
+    percent_raws = [t["raw"] for t in range_targets if t["type"] == "percent"]
+    assert dollar_canonicals == [50000, 75000, 50000, 75000]
+    assert percent_raws == ["5%", "10%"]
+
+
+def test_verify_deterministic_token_boundaries_and_trailing_period():
+    verified, unresolved = verify_deterministic(
+        "Market share is 15%. Governed by Section 8.31. Payment due within 130 days.",
+        [
+            {"summary": "Market share is 5%"},
+            {"summary": "Governed by Section 8.3"},
+            {"summary": "Payment due within 30 days"},
+        ],
+    )
+    assert verified == []
+    assert unresolved == [0, 1, 2]
+
+    # Trailing period in summary must still match draft punctuation
+    verified_sec, unresolved_sec = verify_deterministic(
+        "Under Section 8.3, the parties agree to arbitrate.",
+        [{"summary": "Arbitration is governed by Section 8.3."}],
+    )
+    assert verified_sec == [0]
+    assert unresolved_sec == []
+
+
+def test_verify_deterministic_rejects_attached_invalid_alpha_suffixes():
+    from src.swarm.verification import extract_verification_targets
+
+    for bad in (
+        "$500Mfoo",
+        "$500abc",
+        "$500.50abc",
+        "($500)abc",
+        "($500M)abc",
+        "500 USDabc",
+        "500 dollarsxyz",
+        "15%ish",
+        "15 percentish",
+        "Section 8.3abc",
+        "Section 8.3(a)foo",
+    ):
+        assert extract_verification_targets(bad) == [], f"Unexpected target for {bad!r}"
+
+    # Valid scale suffixes and legitimate prose after whitespace still work
+    valid_targets = extract_verification_targets(
+        "Cap is $500M, reserve $500K, limit $500 billion, loss ($500), ($1.5M), "
+        "($500 million), 500 USD, 500 dollars, 1.5 million USD, "
+        "rent $500 monthly, $500 bonus, 15% fee, Section 8.3(a)."
+    )
+    assert [t["canonical"] for t in valid_targets if t["type"] == "dollar"] == [
+        500_000_000,
+        500_000,
+        500_000_000_000,
+        -500,
+        -1_500_000,
+        -500_000_000,
+        500,
+        500,
+        1_500_000,
+        500,
+        500,
+    ]
+    assert [t["raw"] for t in valid_targets if t["type"] == "percent"] == ["15%"]
+    assert [t["raw"] for t in valid_targets if t["type"] == "section_ref"] == ["Section 8.3(a)"]
+
+    verified, unresolved = verify_deterministic(
+        "The fee is $500Mfoo and $500abc and 15%ish and 15 percentish under Section 8.3abc.",
+        [
+            {"summary": "The fee is $500"},
+            {"summary": "Rate is 15%"},
+            {"summary": "Governed by Section 8.3"},
+        ],
+    )
+    assert verified == []
+    assert unresolved == [0, 1, 2]
