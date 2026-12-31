@@ -1,0 +1,8 @@
+{"task_id": "sci-01-thermo", "expected": [{"value": 78.6, "unit": "%", "tol": 0.1}, {"value": 59.4, "unit": "%", "tol": 0.1}], "key_facts": ["Carnot = 1 - 300/1400 = 78.6%", "Combined = 0.42 + (1 - 0.42)*0.30 = 59.4%"]}
+{"task_id": "sci-02-chem", "expected": [{"value": 4.76, "unit": "", "tol": 0.02}], "key_facts": ["After NaOH: HA = 0.25 mol, A- = 0.25 mol", "pH = 4.76 + log10(0.25/0.25) = 4.76"]}
+{"task_id": "sci-03-bio", "expected": [{"value": 60.0, "unit": "umol/min", "tol": 0.1}], "key_facts": ["alpha = 1 + 6.0/2.0 = 4.0, Km_app = 16.0 mM", "v0 = 120 * 16 / (16 + 16) = 60 umol/min"]}
+{"task_id": "sci-04-astro", "expected": [{"value": 337.0, "unit": "ppm", "tol": 1.0}], "key_facts": ["(2/109)^2 = 4/11881 = 0.00033667", "337 ppm"]}
+{"task_id": "sci-05-cs", "expected": [{"value": 4.57, "unit": "x", "tol": 0.02}], "key_facts": ["New time = 0.25*0.5 + 0.75/8 = 0.125 + 0.09375 = 0.21875", "Speedup = 1 / 0.21875 = 4.57x"]}
+{"task_id": "sci-06-earth", "expected": [{"value": 2.97, "unit": "K", "tol": 0.02}], "key_facts": ["delta_F = 5.35 * ln(2) = 3.708 W/m^2", "delta_T = 3.708 / 1.25 = 2.97 K"]}
+{"task_id": "sci-07-optics", "expected": [{"value": 99.6, "unit": "nm", "tol": 0.1}], "key_facts": ["t = 550 / (4 * 1.38) = 99.6 nm"]}
+{"task_id": "sci-08-genetics", "expected": [{"value": 1.98, "unit": "%", "tol": 0.02}], "key_facts": ["q = 0.01, p = 0.99", "2pq = 2 * 0.99 * 0.01 = 0.0198 = 1.98%"]}

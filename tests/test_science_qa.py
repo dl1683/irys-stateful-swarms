@@ -10,8 +10,9 @@ ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT))
 
 from benchmarks.science_qa.run_science_qa import (
+    GOLD_PATH,
     TASKS_PATH,
-    compute_cost_usd,
+    load_tasks_and_gold,
     make_caller,
     run_baseline,
     run_irys_swarm,
@@ -20,26 +21,37 @@ from benchmarks.science_qa.run_science_qa import (
 )
 
 
-def test_tasks_jsonl_valid():
-    rows = [json.loads(line) for line in TASKS_PATH.read_text(encoding="utf-8").splitlines() if line.strip()]
-    assert len(rows) >= 8
-    for r in rows:
-        assert "task_id" in r and "question" in r and "docs" in r and "expected_patterns" in r
+def test_tasks_and_gold_custody():
+    tasks, gold_by_id = load_tasks_and_gold(TASKS_PATH, GOLD_PATH)
+    assert len(tasks) >= 8
+    for r in tasks:
+        assert "task_id" in r and "question" in r and "docs" in r
+        assert "expected" not in r and "expected_patterns" not in r and "key_facts" not in r
         assert len(r["docs"]) >= 2
+        assert r["task_id"] in gold_by_id
+        assert len(gold_by_id[r["task_id"]]["expected"]) >= 1
 
 
-def test_score_answer_and_cost():
-    assert score_answer("Carnot = 78.6%, Combined = 59.4%", ["78.6", "59.4"])
-    assert not score_answer("Carnot = 78.6%", ["78.6", "59.4"])
-    assert compute_cost_usd("gemini-3.1-flash-lite", 1_000_000, 1_000_000) == 1.75
+def test_unit_aware_numeric_scoring():
+    target = [{"value": 60.0, "unit": "umol/min", "tol": 0.1}]
+    assert score_answer("The initial velocity is 60 umol/min.", target)
+    assert score_answer("v0 = 60.0", target)
+    assert not score_answer("The initial velocity is 160 umol/min.", target)
+    assert not score_answer("60 nm", target)
+
+    multi = [{"value": 78.6, "unit": "%", "tol": 0.1}, {"value": 59.4, "unit": "%", "tol": 0.1}]
+    assert score_answer("Carnot = 78.6%, Combined = 59.4%", multi)
+    assert not score_answer("Carnot = 78.6%", multi)
 
 
 def test_mock_baseline_and_swarm(tmp_path):
-    row = json.loads(TASKS_PATH.read_text(encoding="utf-8").splitlines()[0])
-    caller = make_caller("gemini-3.1-flash-lite", mock=True)
-    b = run_baseline(row, caller, "gemini-3.1-flash-lite")
-    s = run_irys_swarm(row, caller, "gemini-3.1-flash-lite", tmp_path)
+    tasks, gold_by_id = load_tasks_and_gold(TASKS_PATH, GOLD_PATH)
+    row = tasks[0]
+    gold = gold_by_id[row["task_id"]]
+    caller = make_caller(mock=True)
+    b = run_baseline(row, gold, caller)
+    s = run_irys_swarm(row, gold, caller, tmp_path)
     assert b["mode"] == "baseline" and s["mode"] == "swarm"
-    assert s["tokens_in"] > 0 and s["cost_usd"] > 0
+    assert s["tokens_in"] > 0 and s["tokens_total"] > 0
     summary = summarize([b, s])
     assert summary["n_tasks"] == 2
