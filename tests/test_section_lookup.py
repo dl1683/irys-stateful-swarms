@@ -217,6 +217,59 @@ def test_right_heading_is_chosen(wanted, text, expected):
     assert _get(wanted, text).startswith(expected)
 
 
+# A Word contract as pandoc writes it: a contents table, then bold and underlined headings.
+WORD_CONTRACT = """  **ARTICLE II**          **THE LOANS**
+
+  Section 2.05            Fees
+
+  Section 2.06            Interest
+
+  **ARTICLE III**         **\\[RESERVED\\]**
+
+**[ARTICLE II --- THE LOANS]{.underline}**
+
+**[Section 2.05 --- Fees]{.underline}**
+
+The Borrower pays an agency fee as set forth in the Fee Letter.
+
+**[Section 2.06 --- Interest]{.underline}**
+
+Each loan bears interest at a floating rate.
+
+**[ARTICLE III --- \\[RESERVED\\]]{.underline}**
+
+**9.1 Standing.** The Borrower is validly existing.
+
+***9.2 Notices***
+
+Notices are sent by post.
+"""
+
+
+@pytest.mark.parametrize("wanted, heading, text", [
+    ("Section 2.05", "**[Section 2.05", "Fee Letter"),
+    ("Section 2.06 - Interest", "**[Section 2.06", "floating rate"),
+    ("**[Section 2.06 --- Interest]{.underline}**", "**[Section 2.06", "floating rate"),
+    ("Article II", "**[ARTICLE II ", "Fee Letter"),
+    ("9.1", "**9.1 Standing.**", "validly existing"),
+    ("Notices", "[Closest heading: '9.2 Notices'.]\n***9.2 Notices***", "by post"),
+])
+def test_bold_and_underlined_headings_are_found(wanted, heading, text):
+    got = _get(wanted, WORD_CONTRACT)
+    assert got.startswith(heading) and text in got
+    assert "Section 2.05            Fees" not in got  # the contents table
+
+
+def test_bold_and_underlined_heading_ends_the_section_before_it():
+    assert "Interest" not in _get("Section 2.05", WORD_CONTRACT)
+    assert "RESERVED" not in _get("Article II", WORD_CONTRACT)
+
+
+@pytest.mark.parametrize("line", ["* Section 5 applies.", "[Section 5 is omitted.]", "\\*\\*Section 5 is new."])
+def test_other_markup_does_not_make_a_heading(line):
+    assert [s.name for s in build_section_index(f"# Terms\n{line}\n").sections] == ["Terms"]
+
+
 def test_verifier_is_told_when_the_source_text_is_cut():
     text = "2.1 Fees\n" + "x" * 11_000
     board = Board(instruction="check the fees")

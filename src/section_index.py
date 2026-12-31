@@ -6,6 +6,10 @@ from os.path import commonprefix
 from .models import SectionIndex, SectionRange
 
 
+# Bold, and pandoc's [underlined text]{.underline}, which can hold escaped brackets
+_MARKUP = re.compile(r"\*{2,3}|\[(?=(?:\\.|[^\[\]\\])*\]\{)|\]\{[^{}]*\}")
+
+
 def build_section_index(text: str) -> SectionIndex:
     sections: list[SectionRange] = []
     lines = text.split("\n")
@@ -21,7 +25,7 @@ def build_section_index(text: str) -> SectionIndex:
         (1, r"^#\s*Page\s+\d+"),
     ]
     for line in lines:
-        stripped = line.strip()
+        stripped = _MARKUP.sub("", line).strip()  # a Word heading is often bold and underlined text
         for level, pattern in patterns:
             if re.match(pattern, stripped):
                 if sections:
@@ -181,7 +185,7 @@ def resolve_section_text(text: str, index: SectionIndex, section_name: str,
     """
     if not text or not text.strip():
         return ""
-    wanted = section_name.strip()
+    wanted = _MARKUP.sub("", section_name).strip()
     is_heading = any(s.name.lower() == wanted.lower() for s in index.sections)
     notes: list[str] = []
     if wanted in ("", "*") or (not is_heading and " ".join(_words(wanted)) in _WHOLE_DOCUMENT):
