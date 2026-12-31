@@ -2984,7 +2984,7 @@ var require_compile = __commonJS({
       const schOrFunc = root.refs[ref];
       if (schOrFunc)
         return schOrFunc;
-      let _sch = resolve.call(this, root, ref);
+      let _sch = resolve3.call(this, root, ref);
       if (_sch === void 0) {
         const schema = (_a = root.localRefs) === null || _a === void 0 ? void 0 : _a[ref];
         const { schemaId } = this.opts;
@@ -3011,7 +3011,7 @@ var require_compile = __commonJS({
     function sameSchemaEnv(s1, s2) {
       return s1.schema === s2.schema && s1.root === s2.root && s1.baseId === s2.baseId;
     }
-    function resolve(root, ref) {
+    function resolve3(root, ref) {
       let sch;
       while (typeof (sch = this.refs[ref]) == "string")
         ref = sch;
@@ -3642,7 +3642,7 @@ var require_fast_uri = __commonJS({
       }
       return uri;
     }
-    function resolve(baseURI, relativeURI, options) {
+    function resolve3(baseURI, relativeURI, options) {
       const schemelessOptions = options ? Object.assign({ scheme: "null" }, options) : { scheme: "null" };
       const resolved = resolveComponent(parse3(baseURI, schemelessOptions), parse3(relativeURI, schemelessOptions), schemelessOptions, true);
       schemelessOptions.skipEscape = true;
@@ -3900,7 +3900,7 @@ var require_fast_uri = __commonJS({
     var fastUri = {
       SCHEMES,
       normalize: normalize2,
-      resolve,
+      resolve: resolve3,
       resolveComponent,
       equal,
       serialize,
@@ -18980,7 +18980,7 @@ var Protocol = class {
           return;
         }
         const pollInterval = task2.pollInterval ?? this._options?.defaultTaskPollInterval ?? 1e3;
-        await new Promise((resolve) => setTimeout(resolve, pollInterval));
+        await new Promise((resolve3) => setTimeout(resolve3, pollInterval));
         options?.signal?.throwIfAborted();
       }
     } catch (error2) {
@@ -18997,7 +18997,7 @@ var Protocol = class {
    */
   request(request, resultSchema, options) {
     const { relatedRequestId, resumptionToken, onresumptiontoken, task, relatedTask } = options ?? {};
-    return new Promise((resolve, reject) => {
+    return new Promise((resolve3, reject) => {
       const earlyReject = (error2) => {
         reject(error2);
       };
@@ -19075,7 +19075,7 @@ var Protocol = class {
           if (!parseResult.success) {
             reject(parseResult.error);
           } else {
-            resolve(parseResult.data);
+            resolve3(parseResult.data);
           }
         } catch (error2) {
           reject(error2);
@@ -19336,12 +19336,12 @@ var Protocol = class {
       }
     } catch {
     }
-    return new Promise((resolve, reject) => {
+    return new Promise((resolve3, reject) => {
       if (signal.aborted) {
         reject(new McpError(ErrorCode.InvalidRequest, "Request cancelled"));
         return;
       }
-      const timeoutId = setTimeout(resolve, interval);
+      const timeoutId = setTimeout(resolve3, interval);
       signal.addEventListener("abort", () => {
         clearTimeout(timeoutId);
         reject(new McpError(ErrorCode.InvalidRequest, "Request cancelled"));
@@ -20441,7 +20441,7 @@ var McpServer = class {
     let task = createTaskResult.task;
     const pollInterval = task.pollInterval ?? 5e3;
     while (task.status !== "completed" && task.status !== "failed" && task.status !== "cancelled") {
-      await new Promise((resolve) => setTimeout(resolve, pollInterval));
+      await new Promise((resolve3) => setTimeout(resolve3, pollInterval));
       const updatedTask = await extra.taskStore.getTask(taskId);
       if (!updatedTask) {
         throw new McpError(ErrorCode.InternalError, `Task ${taskId} not found during polling`);
@@ -21090,12 +21090,12 @@ var StdioServerTransport = class {
     this.onclose?.();
   }
   send(message) {
-    return new Promise((resolve) => {
+    return new Promise((resolve3) => {
       const json = serializeMessage(message);
       if (this._stdout.write(json)) {
-        resolve();
+        resolve3();
       } else {
-        this._stdout.once("drain", resolve);
+        this._stdout.once("drain", resolve3);
       }
     });
   }
@@ -21104,18 +21104,38 @@ var StdioServerTransport = class {
 // src/index.ts
 import { randomUUID as randomUUID2 } from "crypto";
 import { mkdirSync as mkdirSync2, writeFileSync as writeFileSync2 } from "fs";
-import { join as join2 } from "path";
+import { dirname, join as join2, resolve as resolve2, sep as sep2 } from "path";
 
 // src/store.ts
 import { mkdirSync, writeFileSync, readFileSync, existsSync, readdirSync, renameSync, rmSync, statSync } from "fs";
 import { randomUUID } from "crypto";
 import { hostname as hostname2 } from "os";
-import { join } from "path";
+import { join, resolve, sep } from "path";
 var PROJECT_DIR = process.env.CLAUDE_PROJECT_DIR || process.cwd();
 var STORE_ROOT = join(PROJECT_DIR, ".blackboard");
 var LOCK_TIMEOUT_MS = 1e4;
 var LOCK_STALE_MS = 3e4;
 var LOCK_LIVE_MS = 10 * 6e4;
+var queues = /* @__PURE__ */ new Map();
+var BUSY = /* @__PURE__ */ new Set(["EPERM", "EACCES", "EBUSY"]);
+var isBusy = (e) => process.platform === "win32" && BUSY.has(errorCode(e));
+var errorCode = (e) => e?.code ?? "";
+function retryBusy(run) {
+  for (let wait = 5, left = 2e3; ; left -= wait, wait = Math.min(wait * 2, 100)) {
+    try {
+      return run();
+    } catch (e) {
+      if (!isBusy(e) || left <= 0) throw e;
+      Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, wait);
+    }
+  }
+}
+function tryRemove(path) {
+  try {
+    retryBusy(() => rmSync(path, { force: true }));
+  } catch {
+  }
+}
 function nextId(prefix, items) {
   let max = 0;
   for (const { id } of items) {
@@ -21127,7 +21147,14 @@ function nextId(prefix, items) {
 var genEntryId = (bb) => nextId("e", bb.entries);
 var genSignalId = (bb) => nextId("s", bb.signals);
 function stateDir(bbId) {
-  const d = join(STORE_ROOT, bbId);
+  if (!bbId || bbId.includes("/") || bbId.includes("\\") || bbId === "." || bbId === "..") {
+    throw new Error(`Invalid blackboard_id: ${bbId}`);
+  }
+  const root = resolve(STORE_ROOT);
+  const d = resolve(root, bbId);
+  if (!d.startsWith(root + sep)) {
+    throw new Error(`Invalid blackboard_id: ${bbId}`);
+  }
   mkdirSync(d, { recursive: true });
   return d;
 }
@@ -21136,27 +21163,36 @@ function saveState(bb) {
   bb.updated_at = (/* @__PURE__ */ new Date()).toISOString();
   const tmp = join(d, `state.${randomUUID()}.tmp`);
   const target = join(d, "state.json");
-  writeFileSync(tmp, JSON.stringify(bb, null, 2), "utf-8");
-  renameSync(tmp, target);
+  try {
+    writeFileSync(tmp, JSON.stringify(bb, null, 2), "utf-8");
+    retryBusy(() => renameSync(tmp, target));
+  } catch (e) {
+    tryRemove(tmp);
+    throw e;
+  }
 }
+var isValidId = (bbId) => /^[\w-]+$/.test(bbId);
 function loadState(bbId) {
-  if (!/^[\w-]+$/.test(bbId)) return null;
-  const f = join(STORE_ROOT, bbId, "state.json");
-  if (!existsSync(f)) return null;
-  return JSON.parse(readFileSync(f, "utf-8"));
+  if (!isValidId(bbId)) return null;
+  try {
+    return JSON.parse(retryBusy(() => readFileSync(join(STORE_ROOT, bbId, "state.json"), "utf-8")));
+  } catch (e) {
+    if (errorCode(e) === "ENOENT") return null;
+    throw e;
+  }
 }
 function tryCreate(path, token = "") {
   try {
     writeFileSync(path, JSON.stringify({ pid: process.pid, host: hostname2(), token }), { flag: "wx" });
     return true;
   } catch (e) {
-    if (e.code === "EEXIST") return false;
+    if (errorCode(e) === "EEXIST" || isBusy(e)) return false;
     throw e;
   }
 }
 function readLock(path) {
   try {
-    return JSON.parse(readFileSync(path, "utf-8")) ?? {};
+    return JSON.parse(retryBusy(() => readFileSync(path, "utf-8"))) ?? {};
   } catch {
     return {};
   }
@@ -21167,7 +21203,7 @@ function isRunning(pid) {
     process.kill(pid, 0);
     return true;
   } catch (e) {
-    return e.code === "EPERM";
+    return errorCode(e) === "EPERM";
   }
 }
 function isStale(path) {
@@ -21185,37 +21221,62 @@ function clearStale(lock) {
   if (!isStale(lock)) return;
   const guard = `${lock}.clear`;
   if (!tryCreate(guard)) {
-    if (isStale(guard)) rmSync(guard, { force: true });
+    if (isStale(guard)) tryRemove(guard);
     return;
   }
   try {
-    if (isStale(lock)) rmSync(lock, { force: true });
+    if (isStale(lock)) tryRemove(lock);
   } finally {
-    rmSync(guard, { force: true });
+    tryRemove(guard);
   }
 }
-async function updateState(bbId, change) {
-  if (!loadState(bbId)) return null;
+function tryUpdate(bbId, change) {
   const lock = join(STORE_ROOT, bbId, ".lock");
   const token = randomUUID();
   const isOurs = () => readLock(lock).token === token;
+  try {
+    if (!tryCreate(lock, token)) return null;
+  } catch (e) {
+    if (errorCode(e) === "ENOENT") return { value: null };
+    throw e;
+  }
+  try {
+    const bb = loadState(bbId);
+    if (!bb) return { value: null };
+    const value = change(bb);
+    if (!isOurs()) throw new Error(`Blackboard ${bbId} was taken over by another session. Nothing was saved; try again.`);
+    saveState(bb);
+    return { value };
+  } finally {
+    if (isOurs()) tryRemove(lock);
+  }
+}
+async function waitToUpdate(bbId, change) {
+  const lock = join(STORE_ROOT, bbId, ".lock");
   const deadline = Date.now() + LOCK_TIMEOUT_MS;
-  while (!tryCreate(lock, token)) {
+  for (; ; ) {
+    const done = tryUpdate(bbId, change);
+    if (done) return done.value;
     clearStale(lock);
     if (Date.now() > deadline) {
       throw new Error(`Blackboard ${bbId} is being updated by another session. Nothing was saved; try again.`);
     }
     await new Promise((r) => setTimeout(r, 5 + Math.random() * 20));
   }
+}
+async function updateState(bbId, change) {
+  if (!isValidId(bbId)) return null;
+  const done = queues.has(bbId) ? null : tryUpdate(bbId, change);
+  if (done) return done.value;
+  const update = (queues.get(bbId) ?? Promise.resolve()).then(() => waitToUpdate(bbId, change));
+  const settled = update.then(() => {
+  }, () => {
+  });
+  queues.set(bbId, settled);
   try {
-    const bb = loadState(bbId);
-    if (!bb) return null;
-    const result = change(bb);
-    if (!isOurs()) throw new Error(`Blackboard ${bbId} was taken over by another session. Nothing was saved; try again.`);
-    saveState(bb);
-    return result;
+    return await update;
   } finally {
-    if (isOurs()) rmSync(lock, { force: true });
+    if (queues.get(bbId) === settled) queues.delete(bbId);
   }
 }
 function listAllBlackboards() {
@@ -21225,7 +21286,7 @@ function listAllBlackboards() {
       const f = join(STORE_ROOT, name, "state.json");
       if (existsSync(f)) {
         try {
-          const data = JSON.parse(readFileSync(f, "utf-8"));
+          const data = JSON.parse(retryBusy(() => readFileSync(f, "utf-8")));
           const entries = data.entries || [];
           const signals = data.signals || [];
           const docs = data.documents || [];
@@ -21495,7 +21556,7 @@ function addEntriesToBb(bb, rawEntries, workerId) {
     const ed = raw;
     let entryType = String(ed.type || "observation");
     if (!validTypes.has(entryType)) entryType = "observation";
-    let conf = typeof ed.confidence === "number" ? ed.confidence : 0.7;
+    let conf = Number.isFinite(ed.confidence) ? ed.confidence : 0.7;
     conf = Math.max(0, Math.min(1, conf));
     let source = null;
     if (ed.source && typeof ed.source === "object") {
@@ -25324,16 +25385,27 @@ server.tool(
   "Export an interactive HTML visualization of the blackboard. Creates a self-contained file you can open in any browser \u2014 no server required.",
   {
     blackboard_id: external_exports.string().describe("The blackboard ID."),
-    path: external_exports.string().optional().describe("Output file path. Default: .blackboard/<id>/exports/<timestamp>.html")
+    path: external_exports.string().optional().describe("Output file name or relative path inside .blackboard/<id>/exports/. Must end in .html. Default: .blackboard/<id>/exports/<timestamp>.html")
   },
   async ({ blackboard_id, path }) => {
     const bb = loadState(blackboard_id);
     if (!bb) return errorResult("Blackboard not found");
     const { html, counts } = renderBlackboardExportHtml(bb);
-    const exportDir = join2(stateDir(blackboard_id), "exports");
+    const exportDir = resolve2(join2(stateDir(blackboard_id), "exports"));
     mkdirSync2(exportDir, { recursive: true });
     const ts = (/* @__PURE__ */ new Date()).toISOString().replace(/[:.]/g, "-");
-    const outPath = path || join2(exportDir, `${ts}-blackboard.html`);
+    let outPath = join2(exportDir, `${ts}-blackboard.html`);
+    if (path) {
+      const resolved = resolve2(exportDir, path);
+      if (!resolved.startsWith(exportDir + sep2)) {
+        return errorResult(`Export path must stay inside ${exportDir}`);
+      }
+      if (!resolved.toLowerCase().endsWith(".html")) {
+        return errorResult("Export path must end in .html");
+      }
+      outPath = resolved;
+    }
+    mkdirSync2(dirname(outPath), { recursive: true });
     writeFileSync2(outPath, html, "utf-8");
     const payload = {
       path: outPath,

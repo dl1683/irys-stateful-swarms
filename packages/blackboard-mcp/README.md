@@ -285,7 +285,7 @@ All state is stored as JSON files in `.blackboard/<id>/`:
 
 No database, no external services, no API calls, just files on disk.
 
-Several sessions can write to the same board. Each update locks the board, re-reads it, applies the change and saves, so no session overwrites another's findings. A lock left by a crashed session is cleared; one whose session is still running on the same machine is respected for up to 10 minutes. If a session does lose its lock, its update fails with an error instead of overwriting newer work.
+Several sessions can write to the same board. Each update locks the board, re-reads it, applies the change and saves, so no session overwrites another's findings. A lock left by a crashed session is cleared; one whose session is still running on the same machine is respected for up to 10 minutes. If a session does lose its lock, its update fails with an error instead of overwriting newer work. On Windows, where a file can be briefly unavailable while another program has it open, reads and saves are retried for about two seconds.
 
 ## License
 

@@ -1,10 +1,10 @@
 // Tests for evidence checking, safe concurrent writes and independent support.
 // Runs against real server processes over stdio, in a temporary project directory.
 import { spawn } from "child_process";
-import { mkdtempSync, readFileSync, rmSync, writeFileSync, utimesSync, existsSync } from "fs";
+import { mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync, utimesSync, existsSync } from "fs";
 import { hostname, tmpdir } from "os";
 import { dirname, join } from "path";
-import { fileURLToPath } from "url";
+import { fileURLToPath, pathToFileURL } from "url";
 import { checkQuote } from "../dist/evidence.js";
 
 const SERVER = join(dirname(fileURLToPath(import.meta.url)), "..", "dist", "index.js");
@@ -298,11 +298,30 @@ async function concurrency() {
   check("board IDs can't leave the store", bad.error === "Blackboard not found", bad);
 }
 
+async function busyFiles() {
+  console.log("Files that Windows reports as busy");
+  const NODE_OPTIONS = `--import=${pathToFileURL(join(dirname(fileURLToPath(import.meta.url)), "busy_files.mjs"))}`;
+  const all = await Promise.all([1, 2, 3].map(() => session({ NODE_OPTIONS, BB_TEST_BUSY: "sometimes" })));
+  const id = (await all[0]("bb_create", { task: "busy" })).blackboard_id;
+  const board = join(dir, ".blackboard", id);
+  const results = await Promise.all(all.flatMap((call, w) => Array.from({ length: 10 }, (_, i) =>
+    call("bb_add_entries", { blackboard_id: id, entries: [{ content: `w${w}-${i}` }] }))));
+  const saved = () => JSON.parse(readFileSync(join(board, "state.json"), "utf-8")).entries;
+  check("brief errors don't lose or fail a save", results.every(r => r.created_entries) && new Set(saved().map(e => e.id)).size === 30, saved().length);
+  check("no lock or temporary file is left", readdirSync(board).join() === "state.json", readdirSync(board));
+
+  const stuck = await session({ NODE_OPTIONS, BB_TEST_BUSY: "rename-always" });
+  const r = await stuck("bb_add_entries", { blackboard_id: id, entries: [{ content: "never saved" }] });
+  check("a lasting error is reported, not hidden", typeof r === "string" && r.includes("EPERM"), r);
+  check("it leaves the board as it was, with no temporary file", saved().length === 30 && readdirSync(board).join() === "state.json", readdirSync(board));
+}
+
 console.log("=== Blackboard MCP Server - Trust Tests ===\n");
 try {
   quotes();
   await Promise.all([evidence(), omission(), support(), influence()]);
   await concurrency();
+  await busyFiles();
 } finally {
   open.forEach(p => p.kill());
   rmSync(dir, { recursive: true, force: true });
