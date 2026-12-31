@@ -21110,9 +21110,23 @@ import { createHash } from "crypto";
 var SCHEMA_VERSION = 3;
 
 // src/logic.ts
-var RECORD_TYPES = /* @__PURE__ */ new Set(["claim", "decision", "challenge", "resolution", "observation"]);
+var RECORD_TYPES = /* @__PURE__ */ new Set([
+  "claim",
+  "decision",
+  "challenge",
+  "resolution",
+  "observation",
+  "question",
+  "handoff"
+]);
+var LEGACY_RECORD_TYPES = /* @__PURE__ */ new Set(["claim", "decision", "challenge", "resolution", "observation"]);
+var COORDINATION_TYPES = /* @__PURE__ */ new Set(["question", "handoff"]);
+var STANDINGS = ["established", "derived", "hypothesis"];
 function strings(value) {
   return Array.isArray(value) ? value.filter((item) => typeof item === "string") : [];
+}
+function normalizeTags(value) {
+  return [...new Set(strings(value).map((tag) => tag.trim().toLowerCase()).filter(Boolean))];
 }
 function parseLinks(value) {
   return Array.isArray(value) ? value.flatMap((item) => {
@@ -21131,11 +21145,13 @@ function makeRecord(payload, event, id, forcedType) {
   const type = forcedType || (RECORD_TYPES.has(rawType) ? rawType : "observation");
   const provenance = payload.provenance || {};
   const verification = ["verified", "failed", "unknown"].includes(String(provenance.verification_status)) ? String(provenance.verification_status) : "unknown";
+  const standing = STANDINGS.find((item) => item === payload.standing);
   return {
     id,
     type,
     content: String(payload.content || ""),
     status: "active",
+    ...standing ? { standing } : {},
     target_ids: strings(payload.target_ids),
     anchors: strings(payload.anchors),
     provenance: {
@@ -21175,11 +21191,13 @@ function targetRecord(board, payload) {
 }
 function createBoard(payload, event) {
   const atlas = payload.atlas && typeof payload.atlas === "object" ? payload.atlas : null;
+  const tags = normalizeTags(payload.tags);
   return {
     schema_version: SCHEMA_VERSION,
     id: String(payload.id || ""),
     task: String(payload.task || ""),
     constraints: strings(payload.constraints),
+    ...tags.length ? { tags } : {},
     atlas: atlas ? {
       corpus_dir: String(atlas.corpus_dir || ""),
       gen_cursor: String(atlas.gen_cursor || "")
@@ -21192,8 +21210,11 @@ function createBoard(payload, event) {
     last_event_id: event.event_id
   };
 }
+function activeEnough(record2) {
+  return record2.status !== "withdrawn" && record2.status !== "resolved";
+}
 function isOpenChallenge(record2) {
-  return record2.type === "challenge" && record2.status !== "withdrawn" && record2.status !== "resolved";
+  return record2.type === "challenge" && activeEnough(record2);
 }
 function challengesRecord(challenge, targetId) {
   return challenge.target_ids.includes(targetId) || challenge.links.some((link) => link.target_id === targetId && link.kind === "challenges");
@@ -21284,7 +21305,7 @@ function migrateLegacy(snapshot, event) {
     const oldStatus = String(old.status || "active");
     const status = oldStatus === "retracted" || oldStatus === "superseded" ? "withdrawn" : ["active", "withdrawn", "disputed", "resolved", "reopened"].includes(oldStatus) ? oldStatus : "active";
     const oldType = String(old.type || "observation");
-    const type = RECORD_TYPES.has(oldType) ? oldType : oldType === "observation" ? "observation" : "claim";
+    const type = LEGACY_RECORD_TYPES.has(oldType) ? oldType : oldType === "observation" ? "observation" : "claim";
     const evidence = String(source.quote || source.evidence || "");
     const links = parseLinks(old.links);
     for (const [field, kind] of [
@@ -21325,10 +21346,60 @@ function migrateLegacy(snapshot, event) {
   base.next_record_num = Number.isSafeInteger(savedNext) && savedNext > 0 ? Math.max(migratedNext, savedNext) : migratedNext;
   return base;
 }
-function grounding(record2) {
-  if (record2.provenance.verification_status === "failed") return "failed";
-  if (record2.provenance.verification_status !== "verified") return "unknown";
-  return record2.provenance.source_id && (record2.provenance.quote || record2.provenance.atlas_ptr) ? "verified" : "unknown";
+var normalizeWhitespace = (text) => text.replace(/\s+/g, " ").trim();
+function groundRecords(records, readSource) {
+  const results = /* @__PURE__ */ new Map();
+  const quotedBySource = /* @__PURE__ */ new Map();
+  for (const record2 of records) {
+    const { source_id, quote, atlas_ptr, verification_status } = record2.provenance;
+    if (verification_status === "failed") {
+      results.set(record2, { grounding: "failed", check_reason: "agent_marked_failed" });
+    } else if (verification_status !== "verified" || !source_id || !quote && !atlas_ptr) {
+      results.set(record2, { grounding: "unknown", check_reason: "unverified" });
+    } else if (!readSource) {
+      results.set(record2, { grounding: "declared", check_reason: "self_declared_no_corpus_check" });
+    } else if (!quote.trim()) {
+      results.set(record2, { grounding: "declared", check_reason: "no_quote_to_verify" });
+    } else {
+      quotedBySource.set(source_id, [...quotedBySource.get(source_id) || [], record2]);
+    }
+  }
+  for (const [sourceId, quoted] of quotedBySource) {
+    const source = readSource(sourceId);
+    const loaded = "text" in source ? source : null;
+    const text = loaded ? normalizeWhitespace(loaded.text) : "";
+    for (const record2 of quoted) {
+      results.set(record2, !loaded ? source : text.includes(normalizeWhitespace(record2.provenance.quote)) ? { grounding: "verified", check_reason: "file_quote_verified", canonical_source: loaded.canonical_source } : { grounding: "failed", check_reason: "quote_mismatch" });
+    }
+  }
+  return results;
+}
+function outstandingWork(board) {
+  const open = (type) => board.records.filter((record2) => record2.type === type && activeEnough(record2)).map((record2) => record2.id);
+  return {
+    open_questions: open("question"),
+    handoffs: open("handoff"),
+    unresolved_challenges: open("challenge"),
+    reopened_decisions: board.records.filter((record2) => record2.type === "decision" && record2.status === "reopened").map((record2) => record2.id)
+  };
+}
+function decisionsWithHypothesisBasis(board) {
+  const byId = new Map(board.records.map((record2) => [record2.id, record2]));
+  return board.records.filter((decision) => {
+    if (decision.type !== "decision" || decision.status !== "active") return false;
+    const visited = /* @__PURE__ */ new Set();
+    const pending = [...decision.closure_basis];
+    while (pending.length) {
+      const id = pending.pop();
+      if (visited.has(id)) continue;
+      visited.add(id);
+      const record2 = byId.get(id);
+      if (!record2) continue;
+      if (record2.status === "active" && record2.standing === "hypothesis") return true;
+      pending.push(...record2.closure_basis);
+    }
+    return false;
+  }).map((record2) => record2.id);
 }
 function boardDigest(board) {
   return createHash("sha256").update(JSON.stringify(board)).digest("hex");
@@ -21366,6 +21437,9 @@ var ID_PATTERN = /^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$/;
 var RESERVED = /^(CON|PRN|AUX|NUL|COM[1-9]|LPT[1-9])$/i;
 var LOCK_WAIT_MS = 1e4;
 var LOCK_STALE_MS = 3e4;
+var MAX_SOURCE_BYTES = 10 * 1024 * 1024;
+var BINARY_SNIFF_BYTES = 8 * 1024;
+var BINARY_SOURCE = /\.(pdf|docx|xlsx|pptx|png|jpe?g|webp|gif|mp3|wav|mp4|webm|zip)$/i;
 var StoreFailure = class extends Error {
   constructor(code, message) {
     super(message);
@@ -21741,10 +21815,12 @@ function openBoard(input) {
         if (existing) {
           return { board: existing.board, event: existing.events.at(-1), created: false };
         }
+        const tags = normalizeTags(input.tags);
         const payload = {
           id: input.id,
           task: input.task || "",
           constraints: input.constraints || [],
+          ...tags.length ? { tags } : {},
           atlas: input.atlas || null
         };
         const event = newEvent(null, "open", `open-${input.id}`, payload);
@@ -21799,7 +21875,45 @@ function transactBoard(id, idempotencyKey, action, payload, validate) {
     return { ok: false, error: publicError(error2) };
   }
 }
-function listAllBlackboards() {
+function corpusRoot(board) {
+  const configured = board.atlas?.corpus_dir.trim() || process.env.BLACKBOARD_CORPUS_DIR?.trim();
+  if (!configured) return null;
+  try {
+    const root = realpathSync(configured);
+    return statSync(root).isDirectory() ? root : null;
+  } catch {
+    return null;
+  }
+}
+function readCorpusSource(root, sourceId) {
+  const escaped = { grounding: "failed", check_reason: "source_escape" };
+  const missing = { grounding: "failed", check_reason: "source_missing" };
+  if (/^([\\/]|[A-Za-z]:)/.test(sourceId) || sourceId.split(/[\\/]/).includes("..")) return escaped;
+  try {
+    const path = realpathSync(resolve(root, sourceId));
+    if (path !== root && !inside(root, path)) return escaped;
+    const info = statSync(path);
+    if (!info.isFile()) return missing;
+    if (info.size > MAX_SOURCE_BYTES) return { grounding: "declared", check_reason: "source_too_large" };
+    const bytes = readFileSync(path);
+    if (BINARY_SOURCE.test(path) || bytes.subarray(0, BINARY_SNIFF_BYTES).includes(0)) {
+      return { grounding: "declared", check_reason: "binary_source_unparsed" };
+    }
+    return { text: bytes.toString("utf8"), canonical_source: relative(root, path).split(sep).join("/") };
+  } catch (error2) {
+    const code = error2 && typeof error2 === "object" && "code" in error2 ? String(error2.code) : "";
+    if (["EACCES", "EPERM", "EBUSY", "EMFILE", "ENFILE", "EIO"].includes(code)) {
+      return { grounding: "declared", check_reason: "source_unreadable" };
+    }
+    return missing;
+  }
+}
+function measureGrounding(board) {
+  const root = corpusRoot(board);
+  return groundRecords(board.records, root === null ? null : (sourceId) => readCorpusSource(root, sourceId));
+}
+function listAllBlackboards(tag) {
+  const [wantedTag] = normalizeTags([tag]);
   const root = rootDir();
   if (!existsSync(root)) return [];
   const results = [];
@@ -21809,16 +21923,25 @@ function listAllBlackboards() {
     if (!loaded.ok) {
       results.push({ blackboard_id: name, error: loaded.error });
     } else if (loaded.value) {
+      const tags = loaded.value.tags || [];
+      if (wantedTag && !tags.includes(wantedTag)) continue;
+      const outstanding = outstandingWork(loaded.value);
       results.push({
         blackboard_id: name,
         task: loaded.value.task,
+        tags,
         revision: loaded.value.revision,
         records: loaded.value.records.length,
+        open_questions: outstanding.open_questions.length,
+        handoffs: outstanding.handoffs.length,
+        unresolved_challenges: outstanding.unresolved_challenges.length,
+        reopened_decisions: outstanding.reopened_decisions.length,
         updated_at: loaded.value.updated_at
       });
     }
   }
-  return results;
+  const compare = (a, b) => a < b ? -1 : a > b ? 1 : 0;
+  return results.sort((a, b) => compare(String(b.updated_at || ""), String(a.updated_at || "")) || compare(String(a.blackboard_id), String(b.blackboard_id)));
 }
 function exportBoard(id, publish) {
   const resolved = resolveBoardDir(id);
@@ -21862,28 +21985,43 @@ function resolveExportDir(id) {
 function escapeHtml(value) {
   return String(value ?? "").replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;").replace(/'/g, "&#39;");
 }
-function renderBlackboardExportHtml(board) {
+function renderBlackboardExportHtml(board, groundings) {
   const edges = board.records.reduce((sum, record2) => sum + record2.links.length, 0);
   const model = JSON.stringify(board).replace(/&/g, "\\u0026").replace(/</g, "\\u003c").replace(/>/g, "\\u003e").replace(/\u2028/g, "\\u2028").replace(/\u2029/g, "\\u2029");
   const rows = board.records.map((record2) => `<article class="record" data-search="${escapeHtml(`${record2.content} ${record2.anchors.join(" ")}`.toLowerCase())}">
-<header><strong>${escapeHtml(record2.id)}</strong> <span>${escapeHtml(record2.type)}</span> <span>${escapeHtml(record2.status)}</span></header>
+<header><strong>${escapeHtml(record2.id)}</strong> <span>${escapeHtml(record2.type)}</span> <span>${escapeHtml(record2.status)}</span>${record2.standing ? ` <span class="badge">${escapeHtml(record2.standing)}</span>` : ""}</header>
 <p>${escapeHtml(record2.content)}</p>
 <details><summary>Evidence and dependencies</summary><dl>
 <dt>Source</dt><dd>${escapeHtml(record2.provenance.source_id || "none")}</dd>
-<dt>Verification</dt><dd>${escapeHtml(record2.provenance.verification_status)}</dd>
+<dt>Grounding at export</dt><dd>${escapeHtml(groundings.get(record2)?.grounding)} (${escapeHtml(groundings.get(record2)?.check_reason)})</dd>
+<dt>Agent-declared verification</dt><dd>${escapeHtml(record2.provenance.verification_status)}</dd>
 <dt>Quote</dt><dd>${escapeHtml(record2.provenance.quote || "none")}</dd>
 <dt>Atlas pointer</dt><dd>${escapeHtml(record2.provenance.atlas_ptr || "none")}</dd>
 <dt>Anchors</dt><dd>${escapeHtml(record2.anchors.join(" | ") || "none")}</dd>
 <dt>Closure basis</dt><dd>${escapeHtml(record2.closure_basis.join(", ") || "none")}</dd>
 </dl></details></article>`).join("\n");
+  const tags = (board.tags || []).map((tag) => `<span class="badge">${escapeHtml(tag)}</span>`).join(" ");
+  const work = outstandingWork(board);
+  const outstanding = [
+    ["Open questions", work.open_questions],
+    ["Handoffs", work.handoffs],
+    ["Unresolved challenges", work.unresolved_challenges],
+    ["Reopened decisions", work.reopened_decisions],
+    ["Decisions with hypothesis basis", decisionsWithHypothesisBasis(board)]
+  ].map(([label, ids]) => `<dt>${label} (${ids.length})</dt><dd>${escapeHtml(ids.join(", ") || "none")}</dd>`).join("\n");
   const html = `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <title>${escapeHtml(board.task || board.id)} \u2014 Blackboard</title><style>
 body{font:15px system-ui;max-width:1100px;margin:auto;padding:24px;background:#0b1017;color:#e7edf5}header.meta{color:#9fb0c3}
 input{box-sizing:border-box;width:100%;padding:12px;margin:18px 0;border:1px solid #42536a;border-radius:6px;background:#121b26;color:inherit}
 .record{padding:16px;margin:12px 0;border:1px solid #334257;border-radius:8px;background:#121923}.record header{display:flex;gap:12px}
 .record span{color:#9fb0c3}.record p{white-space:pre-wrap}dt{font-weight:600;margin-top:8px}dd{margin-left:0;white-space:pre-wrap}
+.badge{padding:1px 8px;border:1px solid #42536a;border-radius:10px;color:#9fb0c3}
 </style></head><body><h1>${escapeHtml(board.task || board.id)}</h1>
 <header class="meta">Board ${escapeHtml(board.id)} \xB7 revision ${board.revision} \xB7 ${board.records.length} records \xB7 ${edges} links</header>
+${tags ? `<p class="tags">Tags: ${tags}</p>
+` : ""}<section class="outstanding"><h2>Outstanding work</h2><dl>
+${outstanding}
+</dl></section>
 <label for="filter">Filter records</label><input id="filter" type="search" placeholder="Text or anchor"><main id="records">${rows}</main>
 <script>const board=${model};const filter=document.getElementById("filter");filter.addEventListener("input",()=>{const q=filter.value.trim().toLowerCase();document.querySelectorAll(".record").forEach(el=>{el.hidden=q&&!el.dataset.search.includes(q)})});</script>
 </body></html>`;
@@ -21891,7 +22029,7 @@ input{box-sizing:border-box;width:100%;padding:12px;margin:18px 0;border:1px sol
 }
 
 // src/index.ts
-var VERSION = "1.0.0";
+var VERSION = "1.1.0";
 var server = new McpServer(
   { name: "blackboard", version: VERSION },
   { instructions: "Persistent event-sourced blackboard recording and measurement." }
@@ -21922,26 +22060,32 @@ var provenanceSchema = external_exports.object({
 var linkSchema = external_exports.object({ target_id: external_exports.string(), kind: external_exports.string().optional() });
 server.tool(
   "bb_open",
-  "Open an existing board without changing it, create a stable board ID, or list boards.",
+  "Open an existing board without changing it (creation fields are then ignored), create a stable board ID, or list boards newest first (mode='list', optionally filtered by tag). Opening returns constraint IDs and outstanding work.",
   {
     mode: external_exports.enum(["open", "list"]).optional(),
     id: external_exports.string().optional(),
     task: external_exports.string().optional(),
     constraints: external_exports.array(external_exports.string()).optional(),
+    tags: external_exports.array(external_exports.string()).optional().describe("Creation-time labels for later discovery; trimmed, lowercased, and deduplicated."),
+    tag: external_exports.string().optional().describe("List mode only: return boards carrying exactly this tag."),
     atlas: atlasSchema.optional()
   },
-  async ({ mode, id, task, constraints, atlas }) => {
+  async ({ mode, id, task, constraints, tags, tag, atlas }) => {
     try {
-      if (mode === "list") return success({ boards: listAllBlackboards() });
+      if (mode === "list") return success({ boards: listAllBlackboards(tag) });
       if (!id) throw { code: "invalid_id", message: "id is required in open mode" };
-      const opened = openBoard({ id, task, constraints, atlas });
+      const opened = openBoard({ id, task, constraints, tags, atlas });
       if (!opened.ok) return failure(opened.error);
+      const { board, created } = opened.value;
       return success({
         blackboard_id: id,
-        created: opened.value.created,
-        revision: opened.value.board.revision,
-        constraints: opened.value.board.constraints,
-        atlas: opened.value.board.atlas
+        created,
+        revision: board.revision,
+        constraints: board.constraints,
+        constraint_entries: board.constraints.map((text, index) => ({ constraint_id: `constraint_${index + 1}`, text })),
+        tags: board.tags || [],
+        atlas: board.atlas,
+        ...outstandingWork(board)
       });
     } catch (error2) {
       return failure(error2);
@@ -21956,7 +22100,8 @@ server.tool(
     idempotency_key: external_exports.string().min(1),
     action: external_exports.enum(["create", "challenge", "withdraw", "dispute", "resolve"]).optional(),
     record_id: external_exports.string().optional(),
-    type: external_exports.enum(["claim", "decision", "challenge", "resolution", "observation"]).optional(),
+    type: external_exports.enum(["claim", "decision", "challenge", "resolution", "observation", "question", "handoff"]).optional().describe("question: open item, closed with action='resolve'. handoff: session-boundary summary; explicitly link the key records needed for continuation via links or closure_basis."),
+    standing: external_exports.enum(STANDINGS).optional().describe("Optional epistemic standing: established = verified from primary source; derived = computed or inferred; hypothesis = unconfirmed conjecture or theory."),
     content: external_exports.string().optional(),
     target_ids: external_exports.array(external_exports.string()).optional(),
     anchors: external_exports.array(external_exports.string()).optional(),
@@ -21964,7 +22109,7 @@ server.tool(
     closure_basis: external_exports.array(external_exports.string()).optional(),
     evidence_refs: external_exports.array(external_exports.string()).optional(),
     links: external_exports.array(linkSchema).optional(),
-    constraint_ids: external_exports.array(external_exports.string()).optional()
+    constraint_ids: external_exports.array(external_exports.string()).optional().describe("Positional IDs such as constraint_1 returned by bb_open (preferred), or exact constraint text.")
   },
   async (input) => {
     try {
@@ -21975,7 +22120,8 @@ server.tool(
       if (action !== "create" && !input.record_id) {
         throw { code: "invalid_record", message: `record_id is required for ${action}` };
       }
-      const { blackboard_id, idempotency_key, action: _action, ...fields } = input;
+      const { blackboard_id, idempotency_key, action: _action, ...supplied } = input;
+      const fields = Object.fromEntries(Object.entries(supplied).filter(([, value]) => value !== void 0));
       const eventAction = action === "create" ? "record" : action;
       const transaction = transactBoard(
         blackboard_id,
@@ -22008,9 +22154,6 @@ server.tool(
     }
   }
 );
-function activeEnough(record2) {
-  return record2.status !== "withdrawn" && record2.status !== "resolved";
-}
 server.tool(
   "bb_links",
   "Measure unlinked shared anchors, disputes, reopened decisions, and orphan assertions.",
@@ -22025,11 +22168,12 @@ server.tool(
           explicitlyLinked.add([record2.id, link.target_id].sort().join("|"));
         }
       }
+      const linkable = records.filter((record2) => !COORDINATION_TYPES.has(record2.type));
       const pairs = [];
-      for (let left = 0; left < records.length; left++) {
-        for (let right = left + 1; right < records.length; right++) {
-          const a = records[left];
-          const b = records[right];
+      for (let left = 0; left < linkable.length; left++) {
+        for (let right = left + 1; right < linkable.length; right++) {
+          const a = linkable[left];
+          const b = linkable[right];
           const key = [a.id, b.id].sort().join("|");
           if (explicitlyLinked.has(key)) continue;
           const shared = [...new Set(a.anchors.filter((anchor) => anchor && b.anchors.includes(anchor)))].sort();
@@ -22045,7 +22189,7 @@ server.tool(
         revision: board.revision,
         unlinked_shared_anchor_pairs: pairs,
         active_disputes: records.filter((record2) => record2.status === "disputed").map((record2) => record2.id),
-        reopened_decisions: board.records.filter((record2) => record2.type === "decision" && record2.status === "reopened").map((record2) => record2.id),
+        reopened_decisions: outstandingWork(board).reopened_decisions,
         orphan_assertions: board.records.filter((record2) => ["claim", "decision"].includes(record2.type) && !record2.anchors.length && !record2.provenance.source_id).map((record2) => record2.id)
       });
     } catch (error2) {
@@ -22055,31 +22199,46 @@ server.tool(
 );
 server.tool(
   "bb_check",
-  "Measure grounding, verified distinct-source support, constraints, challenges, and Atlas cursor state.",
+  "Measure grounding, distinct-source support, constraint references, outstanding work, epistemic standing, decisions resting on hypotheses, and Atlas cursor state. Grounding is measured by the server: verified = quote found in its corpus file; declared = the agent says verified but the server could not check; failed = source missing, outside the corpus, or lacking the quote, or marked failed by the agent; unknown = not claimed as verified. The corpus is the board's atlas.corpus_dir, else BLACKBOARD_CORPUS_DIR. Questions and handoffs never affect aggregate grounding or support.",
   { blackboard_id: external_exports.string(), atlas: atlasSchema.optional() },
   async ({ blackboard_id, atlas }) => {
     try {
       const board = requiredBoard(blackboard_id);
-      const evidence = board.records.map((record2) => ({
-        record_id: record2.id,
-        grounding: grounding(record2),
-        source_id: record2.provenance.source_id,
-        verification_status: record2.provenance.verification_status
-      }));
-      const targetIds = [...new Set(board.records.flatMap((record2) => record2.target_ids))].sort();
-      const support = targetIds.map((targetId) => {
-        const records = board.records.filter((record2) => record2.target_ids.includes(targetId) && activeEnough(record2));
-        const verifiedSources2 = [...new Set(records.filter((record2) => record2.status !== "disputed" && record2.status !== "withdrawn" && grounding(record2) === "verified").map((record2) => record2.provenance.source_id))].sort();
-        const failed = records.some((record2) => grounding(record2) === "failed");
+      const groundings = measureGrounding(board);
+      const evidence = board.records.map((record2) => {
+        const measured = groundings.get(record2);
         return {
-          target_id: targetId,
-          verified_source_ids: verifiedSources2,
-          distinct_source_count: verifiedSources2.length,
-          support_status: verifiedSources2.length ? "verified" : failed ? "failed" : "unknown"
+          record_id: record2.id,
+          grounding: measured.grounding,
+          check_reason: measured.check_reason,
+          source_id: record2.provenance.source_id,
+          verification_status: record2.provenance.verification_status
         };
       });
-      const verifiedSources = [...new Set(board.records.filter((record2) => record2.status !== "disputed" && record2.status !== "withdrawn" && grounding(record2) === "verified").map((record2) => record2.provenance.source_id))].sort();
-      const groundingStatus = evidence.some((item) => item.grounding === "failed") ? "failed" : evidence.some((item) => item.grounding === "unknown") || !evidence.length ? "unknown" : "verified";
+      const assertions = board.records.filter((record2) => !COORDINATION_TYPES.has(record2.type));
+      const targetIds = [...new Set(assertions.flatMap((record2) => record2.target_ids))].sort();
+      const has = (records, grounding) => records.some((record2) => groundings.get(record2).grounding === grounding);
+      const sources = (records, grounding) => [...new Set(records.filter((record2) => record2.status !== "disputed" && record2.status !== "withdrawn" && groundings.get(record2).grounding === grounding).map((record2) => grounding === "verified" ? groundings.get(record2).canonical_source || record2.provenance.source_id : record2.provenance.source_id))].sort();
+      const support = targetIds.map((targetId) => {
+        const records = assertions.filter((record2) => record2.target_ids.includes(targetId) && activeEnough(record2));
+        const verified = sources(records, "verified");
+        const declared = sources(records, "declared");
+        return {
+          target_id: targetId,
+          verified_source_ids: verified,
+          declared_source_ids: declared,
+          distinct_source_count: verified.length,
+          support_status: verified.length ? "verified" : has(records, "failed") ? "failed" : declared.length ? "declared" : "unknown"
+        };
+      });
+      const verifiedSources = sources(assertions, "verified");
+      const declaredSources = sources(assertions, "declared");
+      const groundingStatus = has(assertions, "failed") ? "failed" : has(assertions, "unknown") || !assertions.length ? "unknown" : has(assertions, "declared") ? "declared" : "verified";
+      const knownConstraints = new Set(board.constraints.flatMap((text, index) => [`constraint_${index + 1}`, text]));
+      const byStanding = Object.fromEntries(STANDINGS.map((standing) => {
+        const recordIds = board.records.filter((record2) => record2.status === "active" && record2.standing === standing).map((record2) => record2.id);
+        return [standing, { count: recordIds.length, record_ids: recordIds }];
+      }));
       return success({
         blackboard_id,
         revision: board.revision,
@@ -22087,6 +22246,8 @@ server.tool(
         evidence,
         distinct_verified_sources: verifiedSources,
         distinct_verified_source_count: verifiedSources.length,
+        distinct_declared_sources: declaredSources,
+        distinct_declared_source_count: declaredSources.length,
         target_support: support,
         constraints: board.constraints.map((text, index) => {
           const constraintId = `constraint_${index + 1}`;
@@ -22096,7 +22257,13 @@ server.tool(
             record_ids: board.records.filter((record2) => record2.constraint_ids.includes(constraintId) || record2.constraint_ids.includes(text)).map((record2) => record2.id)
           };
         }),
-        unresolved_challenges: board.records.filter((record2) => record2.type === "challenge" && activeEnough(record2)).map((record2) => record2.id),
+        unmatched_constraint_ids: board.records.map((record2) => ({
+          record_id: record2.id,
+          constraint_ids: record2.constraint_ids.filter((id) => !knownConstraints.has(id))
+        })).filter((item) => item.constraint_ids.length),
+        ...outstandingWork(board),
+        by_standing: byStanding,
+        decisions_with_hypothesis_basis: decisionsWithHypothesisBasis(board),
         atlas: {
           recorded: board.atlas,
           provided: atlas || null,
@@ -22169,7 +22336,7 @@ server.tool(
       }
       const exported = exportBoard(blackboard_id, (board, exportDir) => {
         const htmlName = filename || `blackboard-r${board.revision}.html`;
-        const rendered = renderBlackboardExportHtml(board);
+        const rendered = renderBlackboardExportHtml(board, measureGrounding(board));
         const digest = boardDigest(board);
         const htmlPath = join2(exportDir, htmlName);
         const receiptJsonPath = join2(exportDir, "receipt.json");

@@ -1,0 +1,324 @@
+{
+ "generated_by": "blackboard-mcp 1.0.0",
+ "boards": [
+  {
+   "id": "frozen-v1",
+   "events": [
+    {
+     "event_id": "9de0dae1-1808-4650-8a4d-4e803ab42b77",
+     "revision": 1,
+     "idempotency_key": "open-frozen-v1",
+     "action": "open",
+     "request_hash": "944defc4bc3aa31a2d95238d1d7334398a48907f1896de3bbd673f12f12ccc47",
+     "payload": {
+      "id": "frozen-v1",
+      "task": "frozen replay",
+      "constraints": [
+       "first constraint",
+       "second constraint"
+      ],
+      "atlas": {
+       "corpus_dir": "corpus",
+       "gen_cursor": "7"
+      }
+     },
+     "created_at": "2026-12-31T19:38:41.249Z"
+    },
+    {
+     "event_id": "542797d8-4187-403b-9e9e-cb2a6b613973",
+     "revision": 2,
+     "idempotency_key": "k1",
+     "action": "record",
+     "request_hash": "01ad4b47a19c8254b24bc59b3451feab78c510ad3545b56c26055863e074c1a9",
+     "payload": {
+      "type": "claim",
+      "content": "claim one",
+      "target_ids": [
+       "alpha"
+      ],
+      "anchors": [
+       "shared"
+      ],
+      "provenance": {
+       "source_id": "source-a",
+       "quote": "quote a",
+       "verification_status": "verified"
+      },
+      "constraint_ids": [
+       "constraint_1"
+      ]
+     },
+     "created_at": "2026-12-31T19:38:41.280Z"
+    },
+    {
+     "event_id": "90f2a31c-3515-4c4e-8f28-555f63aba668",
+     "revision": 3,
+     "idempotency_key": "k2",
+     "action": "record",
+     "request_hash": "e4a6d16b6eaef9e044f8a5e688939280daead5600343cc6d73755910e6a102e0",
+     "payload": {
+      "type": "observation",
+      "content": "observation",
+      "evidence_refs": [
+       "ref"
+      ],
+      "links": [
+       {
+        "target_id": "r1"
+       }
+      ]
+     },
+     "created_at": "2026-12-31T19:38:41.303Z"
+    },
+    {
+     "event_id": "52ab85b4-34e8-46e5-8c48-bc4b9f557bba",
+     "revision": 4,
+     "idempotency_key": "k3",
+     "action": "record",
+     "request_hash": "3a3ae96fbbdd18473eab270363cd3045b70fc2eb8769a0f9d9df7303f0e6e682",
+     "payload": {
+      "type": "decision",
+      "content": "decision",
+      "closure_basis": [
+       "r1"
+      ],
+      "constraint_ids": [
+       "second constraint"
+      ]
+     },
+     "created_at": "2026-12-31T19:38:41.325Z"
+    },
+    {
+     "event_id": "7786b574-8d48-4922-ad07-ecd5c83df192",
+     "revision": 5,
+     "idempotency_key": "k4",
+     "action": "challenge",
+     "request_hash": "307c26ef98eb68850a95437dfd775e1f431987a7e5c618a230ae5d3251d7d298",
+     "payload": {
+      "record_id": "r1",
+      "content": "challenge"
+     },
+     "created_at": "2026-12-31T19:38:41.346Z"
+    },
+    {
+     "event_id": "500bd07c-b415-4c24-9f2d-8af858dfe58a",
+     "revision": 6,
+     "idempotency_key": "k5",
+     "action": "resolve",
+     "request_hash": "e7007ee260d4fdf115e6fc8860998682037e24eb3a06a1e69b75f9f877a4aee0",
+     "payload": {
+      "record_id": "r4",
+      "content": "resolution"
+     },
+     "created_at": "2026-12-31T19:38:41.366Z"
+    },
+    {
+     "event_id": "0641d83c-682b-42e4-9fa0-e9d8477cbabc",
+     "revision": 7,
+     "idempotency_key": "k6",
+     "action": "record",
+     "request_hash": "7d67938755c1ec7b6cb4e781b3e10209aa79fa2de962fdfc20d47223ded3d379",
+     "payload": {
+      "content": "untyped record"
+     },
+     "created_at": "2026-12-31T19:38:41.387Z"
+    },
+    {
+     "event_id": "5dfaa5b0-380e-4e8a-af94-b6eaa7df1572",
+     "revision": 8,
+     "idempotency_key": "k7",
+     "action": "dispute",
+     "request_hash": "aac9049f39b5c540b1869d0695ea048ef79be795eae99adcb3a92055697ddaf6",
+     "payload": {
+      "record_id": "r2"
+     },
+     "created_at": "2026-12-31T19:38:41.405Z"
+    },
+    {
+     "event_id": "42bc93fa-1ace-4f95-877c-bb83a9f406c4",
+     "revision": 9,
+     "idempotency_key": "k8",
+     "action": "withdraw",
+     "request_hash": "74cd18adce9967eb9ffc6421ba8c06590bcf8897c32bbcdfe9335a107e335331",
+     "payload": {
+      "record_id": "r6"
+     },
+     "created_at": "2026-12-31T19:38:41.424Z"
+    }
+   ],
+   "requests": [
+    {
+     "blackboard_id": "frozen-v1",
+     "idempotency_key": "k1",
+     "type": "claim",
+     "content": "claim one",
+     "target_ids": [
+      "alpha"
+     ],
+     "anchors": [
+      "shared"
+     ],
+     "provenance": {
+      "source_id": "source-a",
+      "quote": "quote a",
+      "verification_status": "verified"
+     },
+     "constraint_ids": [
+      "constraint_1"
+     ]
+    },
+    {
+     "blackboard_id": "frozen-v1",
+     "idempotency_key": "k2",
+     "action": "create",
+     "type": "observation",
+     "content": "observation",
+     "evidence_refs": [
+      "ref"
+     ],
+     "links": [
+      {
+       "target_id": "r1"
+      }
+     ]
+    },
+    {
+     "blackboard_id": "frozen-v1",
+     "idempotency_key": "k3",
+     "type": "decision",
+     "content": "decision",
+     "closure_basis": [
+      "r1"
+     ],
+     "constraint_ids": [
+      "second constraint"
+     ]
+    },
+    {
+     "blackboard_id": "frozen-v1",
+     "idempotency_key": "k4",
+     "action": "challenge",
+     "record_id": "r1",
+     "content": "challenge"
+    },
+    {
+     "blackboard_id": "frozen-v1",
+     "idempotency_key": "k5",
+     "action": "resolve",
+     "record_id": "r4",
+     "content": "resolution"
+    },
+    {
+     "blackboard_id": "frozen-v1",
+     "idempotency_key": "k6",
+     "content": "untyped record"
+    },
+    {
+     "blackboard_id": "frozen-v1",
+     "idempotency_key": "k7",
+     "action": "dispute",
+     "record_id": "r2"
+    },
+    {
+     "blackboard_id": "frozen-v1",
+     "idempotency_key": "k8",
+     "action": "withdraw",
+     "record_id": "r6"
+    }
+   ],
+   "packet_id": "601ae06b529bf8e83b0fe276932e860619a40961b5a21b14f1fcd8569317d6e3",
+   "filtered": {
+    "record_ids": [
+     "r3"
+    ],
+    "packet_id": "b5bd2070534d3d8125f6b84181e1d38567cfe0ceb4d54f75e4af8333b10adaca"
+   },
+   "export_sha256": "601ae06b529bf8e83b0fe276932e860619a40961b5a21b14f1fcd8569317d6e3"
+  },
+  {
+   "id": "frozen-legacy",
+   "events": [
+    {
+     "event_id": "4ba0242e-c5f5-4307-951a-3d3bfbf6f94f",
+     "revision": 1,
+     "idempotency_key": "legacy-migration-61bd521f-f982-4f01-8f1b-bb41c0b90b91",
+     "action": "legacy_migration",
+     "request_hash": "70c697d90f77d0227fcbddd9ee7f4bdd3c0c300ffed3650bb708f68864898e23",
+     "payload": {
+      "snapshot": {
+       "schema_version": 2,
+       "id": "frozen-legacy",
+       "task": "frozen legacy",
+       "tags": [
+        "Old"
+       ],
+       "records": [
+        {
+         "id": "r1",
+         "type": "question",
+         "content": "old question",
+         "source": {
+          "document": "doc",
+          "evidence": "quote"
+         }
+        },
+        {
+         "id": "r2",
+         "type": "handoff",
+         "content": "old handoff",
+         "standing": "hypothesis",
+         "links": [
+          {
+           "target_id": "r1",
+           "kind": "related"
+          }
+         ]
+        },
+        {
+         "id": "r3",
+         "type": "observation",
+         "content": "old observation"
+        }
+       ]
+      }
+     },
+     "created_at": "2026-12-31T19:38:41.508Z"
+    },
+    {
+     "event_id": "b4481e03-bbd1-48cb-b766-db8dd64e43ff",
+     "revision": 2,
+     "idempotency_key": "after",
+     "action": "record",
+     "request_hash": "80a49bbaa88965d91e4882af1d1a25449684360c34175416f7d442aa240c8bea",
+     "payload": {
+      "type": "decision",
+      "content": "after migration",
+      "closure_basis": [
+       "r1"
+      ]
+     },
+     "created_at": "2026-12-31T19:38:41.536Z"
+    }
+   ],
+   "requests": [
+    {
+     "blackboard_id": "frozen-legacy",
+     "idempotency_key": "after",
+     "type": "decision",
+     "content": "after migration",
+     "closure_basis": [
+      "r1"
+     ]
+    }
+   ],
+   "packet_id": "80e7c872022eb69dacd2a664ab0dd07b29298d1d863478cb0b3ff8dc956bb31d",
+   "filtered": {
+    "record_ids": [
+     "r2"
+    ],
+    "packet_id": "aa5f7ac1ae09a16263e79f7c5c4d3d61906ce2347658335120206a9c2007bc3c"
+   },
+   "export_sha256": "80e7c872022eb69dacd2a664ab0dd07b29298d1d863478cb0b3ff8dc956bb31d"
+  }
+ ]
+}

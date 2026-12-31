@@ -19,10 +19,12 @@ import {
 import { createHash, randomUUID } from "crypto";
 import { hostname } from "os";
 import { basename, dirname, isAbsolute, join, relative, resolve, sep } from "path";
-import { applyEvent, createBoard, publicError } from "./logic.js";
+import { applyEvent, createBoard, groundRecords, normalizeTags, outstandingWork, publicError, type LoadedCorpusSource } from "./logic.js";
 import type {
   Blackboard,
   BlackboardEvent,
+  BlackboardRecord,
+  GroundingResult,
   StoreError,
   StoreResult,
   Transaction,
@@ -32,6 +34,9 @@ const ID_PATTERN = /^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$/;
 const RESERVED = /^(CON|PRN|AUX|NUL|COM[1-9]|LPT[1-9])$/i;
 const LOCK_WAIT_MS = 10_000;
 const LOCK_STALE_MS = 30_000;
+const MAX_SOURCE_BYTES = 10 * 1024 * 1024;
+const BINARY_SNIFF_BYTES = 8 * 1024;
+const BINARY_SOURCE = /\.(pdf|docx|xlsx|pptx|png|jpe?g|webp|gif|mp3|wav|mp4|webm|zip)$/i;
 
 class StoreFailure extends Error {
   constructor(public code: string, message: string) {
@@ -427,6 +432,7 @@ export function openBoard(input: {
   id: string;
   task?: string;
   constraints?: string[];
+  tags?: string[];
   atlas?: { corpus_dir: string; gen_cursor: string } | null;
 }): StoreResult<{ board: Blackboard; event: BlackboardEvent; created: boolean }> {
   const resolved = resolveBoardDir(input.id, { create: true });
@@ -439,10 +445,12 @@ export function openBoard(input: {
         if (existing) {
           return { board: existing.board, event: existing.events.at(-1)!, created: false };
         }
+        const tags = normalizeTags(input.tags);
         const payload = {
           id: input.id,
           task: input.task || "",
           constraints: input.constraints || [],
+          ...(tags.length ? { tags } : {}),
           atlas: input.atlas || null,
         };
         const event = newEvent(null, "open", `open-${input.id}`, payload);
@@ -506,7 +514,51 @@ export function transactBoard(
   }
 }
 
-export function listAllBlackboards(): Array<Record<string, unknown>> {
+function corpusRoot(board: Blackboard): string | null {
+  const configured = board.atlas?.corpus_dir.trim() || process.env.BLACKBOARD_CORPUS_DIR?.trim();
+  if (!configured) return null;
+  try {
+    const root = realpathSync(configured);
+    return statSync(root).isDirectory() ? root : null;
+  } catch {
+    return null;
+  }
+}
+
+function readCorpusSource(root: string, sourceId: string): LoadedCorpusSource | GroundingResult {
+  const escaped: GroundingResult = { grounding: "failed", check_reason: "source_escape" };
+  const missing: GroundingResult = { grounding: "failed", check_reason: "source_missing" };
+  // Checked on every platform, so a board grounds the same way wherever it is read.
+  if (/^([\\/]|[A-Za-z]:)/.test(sourceId) || sourceId.split(/[\\/]/).includes("..")) return escaped;
+  try {
+    const path = realpathSync(resolve(root, sourceId));
+    if (path !== root && !inside(root, path)) return escaped;
+    const info = statSync(path);
+    if (!info.isFile()) return missing;
+    if (info.size > MAX_SOURCE_BYTES) return { grounding: "declared", check_reason: "source_too_large" };
+    const bytes = readFileSync(path);
+    if (BINARY_SOURCE.test(path) || bytes.subarray(0, BINARY_SNIFF_BYTES).includes(0)) {
+      return { grounding: "declared", check_reason: "binary_source_unparsed" };
+    }
+    return { text: bytes.toString("utf8"), canonical_source: relative(root, path).split(sep).join("/") };
+  } catch (error) {
+    const code = error && typeof error === "object" && "code" in error ? String(error.code) : "";
+    // The file is there but could not be read, which says nothing about the quote.
+    if (["EACCES", "EPERM", "EBUSY", "EMFILE", "ENFILE", "EIO"].includes(code)) {
+      return { grounding: "declared", check_reason: "source_unreadable" };
+    }
+    return missing;
+  }
+}
+
+/** Measures grounding against the corpus as it is now; nothing is written to the board. */
+export function measureGrounding(board: Blackboard): Map<BlackboardRecord, GroundingResult> {
+  const root = corpusRoot(board);
+  return groundRecords(board.records, root === null ? null : sourceId => readCorpusSource(root, sourceId));
+}
+
+export function listAllBlackboards(tag?: string): Array<Record<string, unknown>> {
+  const [wantedTag] = normalizeTags([tag]);
   const root = rootDir();
   if (!existsSync(root)) return [];
   const results: Array<Record<string, unknown>> = [];
@@ -514,18 +566,30 @@ export function listAllBlackboards(): Array<Record<string, unknown>> {
     if (!ID_PATTERN.test(name) || RESERVED.test(name)) continue;
     const loaded = readBoard(name);
     if (!loaded.ok) {
+      // An unreadable board's tags are unknown, so a filter must not hide the error.
       results.push({ blackboard_id: name, error: loaded.error });
     } else if (loaded.value) {
+      const tags = loaded.value.tags || [];
+      if (wantedTag && !tags.includes(wantedTag)) continue;
+      const outstanding = outstandingWork(loaded.value);
       results.push({
         blackboard_id: name,
         task: loaded.value.task,
+        tags,
         revision: loaded.value.revision,
         records: loaded.value.records.length,
+        open_questions: outstanding.open_questions.length,
+        handoffs: outstanding.handoffs.length,
+        unresolved_challenges: outstanding.unresolved_challenges.length,
+        reopened_decisions: outstanding.reopened_decisions.length,
         updated_at: loaded.value.updated_at,
       });
     }
   }
-  return results;
+  // Newest first, then ID; unreadable boards have no timestamp and sort last.
+  const compare = (a: string, b: string) => a < b ? -1 : a > b ? 1 : 0;
+  return results.sort((a, b) => compare(String(b.updated_at || ""), String(a.updated_at || ""))
+    || compare(String(a.blackboard_id), String(b.blackboard_id)));
 }
 
 export function exportBoard<T>(

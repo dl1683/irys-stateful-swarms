@@ -1,8 +1,18 @@
 export const SCHEMA_VERSION = 3 as const;
 
-export type RecordType = "claim" | "decision" | "challenge" | "resolution" | "observation";
+export type RecordType = "claim" | "decision" | "challenge" | "resolution" | "observation" | "question" | "handoff";
+export type RecordStanding = "established" | "derived" | "hypothesis";
 export type RecordStatus = "active" | "withdrawn" | "disputed" | "resolved" | "reopened";
 export type VerificationStatus = "verified" | "failed" | "unknown";
+
+/** Measured at read time and never persisted; `verification_status` is only the agent's own declaration. */
+export type Grounding = "verified" | "declared" | "failed" | "unknown";
+
+export interface GroundingResult {
+  grounding: Grounding;
+  check_reason: string;
+  canonical_source?: string;
+}
 
 export interface Provenance {
   source_id: string;
@@ -21,6 +31,8 @@ export interface BlackboardRecord {
   type: RecordType;
   content: string;
   status: RecordStatus;
+  /** Absent when unspecified; never serialized as undefined. */
+  standing?: RecordStanding;
   target_ids: string[];
   anchors: string[];
   provenance: Provenance;
@@ -43,6 +55,8 @@ export interface Blackboard {
   id: string;
   task: string;
   constraints: string[];
+  /** Absent when empty so digests of untagged boards stay stable. */
+  tags?: string[];
   atlas: AtlasMetadata | null;
   revision: number;
   next_record_num: number;

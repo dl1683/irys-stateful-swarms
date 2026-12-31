@@ -134,12 +134,52 @@ export async function runSecurity(serverPath, label = "compiled server") {
       assert.deepEqual(dependencyPacket.snapshot.records.map(item => item.id).sort(), ["r1", "r2", "r3"]);
     }
 
+    // Types added after v2 keep the mapping legacy snapshots were originally migrated under.
+    for (const schemaVersion of [1, 2]) {
+      const id = `legacy-types-v${schemaVersion}`;
+      mkdirSync(join(project, ".blackboard", id), { recursive: true });
+      writeFileSync(join(project, ".blackboard", id, "state.json"), JSON.stringify({
+        schema_version: schemaVersion, id, task: "legacy types", tags: ["old"],
+        [schemaVersion === 1 ? "entries" : "records"]: ["question", "handoff", "observation", "decision"]
+          .map((type, index) => ({ id: `r${index + 1}`, type, content: type, standing: "hypothesis" })),
+      }));
+      const migrated = (await client.ok("bb_packet", { blackboard_id: id })).snapshot;
+      assert.deepEqual(migrated.records.map(item => item.type), ["claim", "claim", "observation", "decision"]);
+      assert(!("tags" in migrated));
+      assert(migrated.records.every(item => !("standing" in item)));
+      const check = await client.ok("bb_check", { blackboard_id: id });
+      assert.deepEqual([check.open_questions, check.handoffs], [[], []]);
+    }
+
+    // Escaping covers every newly rendered field, including tags and outstanding-work IDs.
+    const xss = "<img src=x onerror=alert(1)>";
+    await client.ok("bb_open", { id: "escape", tags: [xss, "</script><b>"] });
+    await record(client, "escape", "escape-handoff", { type: "handoff", content: xss, standing: "derived" });
+    await record(client, "escape", "escape-question", { type: "question", content: xss, standing: "hypothesis" });
+    const rejected = await client.call("bb_record", {
+      blackboard_id: "escape", idempotency_key: "bad-standing", content: "x", standing: xss,
+    }).catch(() => null);
+    assert.notEqual(rejected?.payload.ok, true);
+    const escapedHtml = readFileSync((await client.ok("bb_export", { blackboard_id: "escape" })).html_path, "utf8");
+    assert(!escapedHtml.includes("<img") && !escapedHtml.includes("</script><b>"));
+    assert(escapedHtml.includes('<span class="badge">&lt;img src=x onerror=alert(1)&gt;</span>'));
+    assert(escapedHtml.includes('<span class="badge">derived</span>'));
+    assert(escapedHtml.includes("<dt>Handoffs (1)</dt><dd>r1</dd>"));
+    assert(escapedHtml.includes("<dt>Open questions (1)</dt><dd>r2</dd>"));
+    mkdirSync(join(project, ".blackboard", "escape-ids"), { recursive: true });
+    writeFileSync(join(project, ".blackboard", "escape-ids", "state.json"), JSON.stringify({
+      schema_version: 2, id: "escape-ids", records: [{ id: xss, type: "challenge", content: "legacy ID" }],
+    }));
+    const idHtml = readFileSync((await client.ok("bb_export", { blackboard_id: "escape-ids" })).html_path, "utf8");
+    assert(!idHtml.includes("<img"));
+    assert(idHtml.includes("<dt>Unresolved challenges (1)</dt><dd>&lt;img"));
+
     await client.ok("bb_open", { id: "export-link" });
     const exportOutside = mkdtempSync(join(tmpdir(), "bb-export-outside-"));
     symlinkSync(exportOutside, join(project, ".blackboard", "export-link", "exports"), "junction");
     const exportRejected = await client.call("bb_export", { blackboard_id: "export-link" });
     assert.equal(exportRejected.payload.error.code, "path_escape");
-    console.log(`${label} security: reserved IDs, read misses, junctions, stale locks, partial-line recovery, and v1/v2 migration dependencies passed`);
+    console.log(`${label} security: reserved IDs, read misses, junctions, stale locks, partial-line recovery, v1/v2 migration dependencies, frozen legacy types, and HTML escaping passed`);
   } finally {
     await client.close();
   }

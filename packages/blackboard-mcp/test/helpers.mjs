@@ -2,9 +2,10 @@ import { spawn } from "child_process";
 import assert from "node:assert/strict";
 
 export class McpClient {
-  constructor(serverPath, projectDir) {
+  constructor(serverPath, projectDir, env = {}) {
     this.serverPath = serverPath;
     this.projectDir = projectDir;
+    this.env = env;
     this.nextId = 1;
     this.pending = new Map();
     this.buffer = "";
@@ -12,7 +13,7 @@ export class McpClient {
 
   async start() {
     this.child = spawn(process.execPath, [this.serverPath], {
-      env: { ...process.env, BLACKBOARD_PROJECT_DIR: this.projectDir },
+      env: { ...process.env, BLACKBOARD_PROJECT_DIR: this.projectDir, BLACKBOARD_STORAGE_DIR: "", BLACKBOARD_CORPUS_DIR: "", ...this.env },
       stdio: ["pipe", "pipe", "pipe"],
     });
     this.child.stdout.on("data", chunk => {
@@ -33,11 +34,12 @@ export class McpClient {
       }
     });
     this.child.stderr.on("data", () => {});
-    await this.request("initialize", {
+    const initialized = await this.request("initialize", {
       protocolVersion: "2025-03-26",
       capabilities: {},
       clientInfo: { name: "blackboard-test", version: "1.0.0" },
     });
+    this.serverInfo = initialized.serverInfo;
     this.notify("notifications/initialized", {});
     return this;
   }
@@ -79,8 +81,8 @@ export class McpClient {
   }
 }
 
-export async function makeClient(serverPath, projectDir) {
-  return new McpClient(serverPath, projectDir).start();
+export async function makeClient(serverPath, projectDir, env) {
+  return new McpClient(serverPath, projectDir, env).start();
 }
 
 export async function record(client, board, key, fields = {}) {

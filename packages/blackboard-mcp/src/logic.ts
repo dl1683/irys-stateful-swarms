@@ -3,16 +3,29 @@ import type {
   Blackboard,
   BlackboardEvent,
   BlackboardRecord,
+  GroundingResult,
+  RecordStanding,
   RecordStatus,
   RecordType,
   StoreError,
 } from "./types.js";
 import { SCHEMA_VERSION } from "./types.js";
 
-const RECORD_TYPES = new Set<RecordType>(["claim", "decision", "challenge", "resolution", "observation"]);
+const RECORD_TYPES = new Set<RecordType>([
+  "claim", "decision", "challenge", "resolution", "observation", "question", "handoff",
+]);
+// Frozen: v1/v2 snapshots must always replay with the mapping they were first migrated under.
+const LEGACY_RECORD_TYPES = new Set<RecordType>(["claim", "decision", "challenge", "resolution", "observation"]);
+// Coordination records organize work; they are not evidence and never affect aggregate measurements.
+export const COORDINATION_TYPES = new Set<RecordType>(["question", "handoff"]);
+export const STANDINGS = ["established", "derived", "hypothesis"] as const satisfies readonly RecordStanding[];
 
 function strings(value: unknown): string[] {
   return Array.isArray(value) ? value.filter((item): item is string => typeof item === "string") : [];
+}
+
+export function normalizeTags(value: unknown): string[] {
+  return [...new Set(strings(value).map(tag => tag.trim().toLowerCase()).filter(Boolean))];
 }
 
 function parseLinks(value: unknown): BlackboardRecord["links"] {
@@ -43,11 +56,13 @@ function makeRecord(
   const verification = ["verified", "failed", "unknown"].includes(String(provenance.verification_status))
     ? String(provenance.verification_status) as BlackboardRecord["provenance"]["verification_status"]
     : "unknown";
+  const standing = STANDINGS.find(item => item === payload.standing);
   return {
     id,
     type,
     content: String(payload.content || ""),
     status: "active",
+    ...(standing ? { standing } : {}),
     target_ids: strings(payload.target_ids),
     anchors: strings(payload.anchors),
     provenance: {
@@ -92,11 +107,13 @@ export function createBoard(payload: Record<string, unknown>, event: BlackboardE
   const atlas = payload.atlas && typeof payload.atlas === "object"
     ? payload.atlas as Record<string, unknown>
     : null;
+  const tags = normalizeTags(payload.tags);
   return {
     schema_version: SCHEMA_VERSION,
     id: String(payload.id || ""),
     task: String(payload.task || ""),
     constraints: strings(payload.constraints),
+    ...(tags.length ? { tags } : {}),
     atlas: atlas ? {
       corpus_dir: String(atlas.corpus_dir || ""),
       gen_cursor: String(atlas.gen_cursor || ""),
@@ -110,8 +127,12 @@ export function createBoard(payload: Record<string, unknown>, event: BlackboardE
   };
 }
 
+export function activeEnough(record: BlackboardRecord): boolean {
+  return record.status !== "withdrawn" && record.status !== "resolved";
+}
+
 function isOpenChallenge(record: BlackboardRecord): boolean {
-  return record.type === "challenge" && record.status !== "withdrawn" && record.status !== "resolved";
+  return record.type === "challenge" && activeEnough(record);
 }
 
 function challengesRecord(challenge: BlackboardRecord, targetId: string): boolean {
@@ -216,7 +237,7 @@ export function migrateLegacy(snapshot: unknown, event: BlackboardEvent): Blackb
       : (["active", "withdrawn", "disputed", "resolved", "reopened"].includes(oldStatus)
         ? oldStatus as RecordStatus : "active");
     const oldType = String(old.type || "observation");
-    const type: RecordType = RECORD_TYPES.has(oldType as RecordType)
+    const type: RecordType = LEGACY_RECORD_TYPES.has(oldType as RecordType)
       ? oldType as RecordType : oldType === "observation" ? "observation" : "claim";
     const evidence = String(source.quote || source.evidence || "");
     const links = parseLinks(old.links);
@@ -260,11 +281,82 @@ export function migrateLegacy(snapshot: unknown, event: BlackboardEvent): Blackb
   return base;
 }
 
-export function grounding(record: BlackboardRecord): "verified" | "failed" | "unknown" {
-  if (record.provenance.verification_status === "failed") return "failed";
-  if (record.provenance.verification_status !== "verified") return "unknown";
-  return record.provenance.source_id && (record.provenance.quote || record.provenance.atlas_ptr)
-    ? "verified" : "unknown";
+const normalizeWhitespace = (text: string): string => text.replace(/\s+/g, " ").trim();
+
+export interface LoadedCorpusSource {
+  text: string;
+  canonical_source: string;
+}
+
+/**
+ * Grounds every record. `readSource` returns a corpus source's text and canonical relative identity, or the
+ * result that applies to every quote from it; null means no corpus is available. Only a quote found in its
+ * source is ever "verified".
+ */
+export function groundRecords(
+  records: BlackboardRecord[],
+  readSource: ((sourceId: string) => LoadedCorpusSource | GroundingResult) | null,
+): Map<BlackboardRecord, GroundingResult> {
+  const results = new Map<BlackboardRecord, GroundingResult>();
+  const quotedBySource = new Map<string, BlackboardRecord[]>();
+  for (const record of records) {
+    const { source_id, quote, atlas_ptr, verification_status } = record.provenance;
+    if (verification_status === "failed") {
+      results.set(record, { grounding: "failed", check_reason: "agent_marked_failed" });
+    } else if (verification_status !== "verified" || !source_id || (!quote && !atlas_ptr)) {
+      results.set(record, { grounding: "unknown", check_reason: "unverified" });
+    } else if (!readSource) {
+      results.set(record, { grounding: "declared", check_reason: "self_declared_no_corpus_check" });
+    } else if (!quote.trim()) {
+      results.set(record, { grounding: "declared", check_reason: "no_quote_to_verify" });
+    } else {
+      quotedBySource.set(source_id, [...(quotedBySource.get(source_id) || []), record]);
+    }
+  }
+  // Each source is read once and released before the next, however many records quote it.
+  for (const [sourceId, quoted] of quotedBySource) {
+    const source = readSource!(sourceId);
+    const loaded = "text" in source ? source : null;
+    const text = loaded ? normalizeWhitespace(loaded.text) : "";
+    for (const record of quoted) {
+      results.set(record, !loaded ? source as GroundingResult
+        : text.includes(normalizeWhitespace(record.provenance.quote))
+          ? { grounding: "verified", check_reason: "file_quote_verified", canonical_source: loaded.canonical_source }
+          : { grounding: "failed", check_reason: "quote_mismatch" });
+    }
+  }
+  return results;
+}
+
+export function outstandingWork(board: Blackboard) {
+  const open = (type: RecordType) => board.records
+    .filter(record => record.type === type && activeEnough(record)).map(record => record.id);
+  return {
+    open_questions: open("question"),
+    handoffs: open("handoff"),
+    unresolved_challenges: open("challenge"),
+    reopened_decisions: board.records
+      .filter(record => record.type === "decision" && record.status === "reopened").map(record => record.id),
+  };
+}
+
+export function decisionsWithHypothesisBasis(board: Blackboard): string[] {
+  const byId = new Map(board.records.map(record => [record.id, record]));
+  return board.records.filter(decision => {
+    if (decision.type !== "decision" || decision.status !== "active") return false;
+    const visited = new Set<string>();
+    const pending = [...decision.closure_basis];
+    while (pending.length) {
+      const id = pending.pop()!;
+      if (visited.has(id)) continue;
+      visited.add(id);
+      const record = byId.get(id);
+      if (!record) continue; // Legacy boards may reference records that never existed.
+      if (record.status === "active" && record.standing === "hypothesis") return true;
+      pending.push(...record.closure_basis);
+    }
+    return false;
+  }).map(record => record.id);
 }
 
 export function boardDigest(board: Blackboard): string {

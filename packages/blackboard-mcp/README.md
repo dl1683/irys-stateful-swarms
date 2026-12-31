@@ -1,4 +1,4 @@
-# Blackboard MCP 1.0.0
+# Blackboard MCP 1.1.0
 
 A local, event-sourced MCP server for typed records, provenance, dependency tracking, and revisioned exports. It makes no model or API calls.
 
@@ -53,9 +53,13 @@ Create or reopen a stable board without replacing its state, or list boards.
 | `id` | string | Required in open mode |
 | `task` | string | Optional task description |
 | `constraints` | string[] | Optional exact constraints |
+| `tags` | string[] | Optional creation-time labels; trimmed, lowercased, deduplicated |
+| `tag` | string | List mode only; exact match on a normalized tag |
 | `atlas` | `{ corpus_dir, gen_cursor }` | Optional Atlas identity and cursor |
 
-Use `{ "mode": "list" }` to list boards. There is no separate list tool.
+Opening returns `constraint_entries` (each constraint with its positional ID) and the IDs of `open_questions`, `handoffs`, `unresolved_challenges`, and `reopened_decisions`. Reopening an existing board never changes it; supplied creation fields are ignored.
+
+Use `{ "mode": "list" }` to list boards, newest first, with tags and outstanding-work counts. Boards that cannot be read are listed with an `error`, even under a `tag` filter. There is no separate list tool.
 
 ### `bb_record`
 
@@ -67,7 +71,8 @@ Append a typed record or atomically apply a lifecycle event.
 | `idempotency_key` | non-empty string | Required |
 | `action` | `"create" \| "challenge" \| "withdraw" \| "dispute" \| "resolve"` | Optional; defaults to `create` |
 | `record_id` | string | Required for non-create actions |
-| `type` | `"claim" \| "decision" \| "challenge" \| "resolution" \| "observation"` | Record type |
+| `type` | `"claim" \| "decision" \| "challenge" \| "resolution" \| "observation" \| "question" \| "handoff"` | Record type |
+| `standing` | `"established" \| "derived" \| "hypothesis"` | Optional epistemic standing |
 | `content` | string | Required for create, challenge, and resolve |
 | `target_ids` | string[] | Investigation targets |
 | `anchors` | string[] | Normalized link anchors |
@@ -75,9 +80,13 @@ Append a typed record or atomically apply a lifecycle event.
 | `closure_basis` | string[] | Record IDs supporting a decision |
 | `evidence_refs` | string[] | Supporting evidence references |
 | `links` | `{ target_id, kind? }[]` | Explicit record dependencies |
-| `constraint_ids` | string[] | Constraint identifiers or text |
+| `constraint_ids` | string[] | Positional IDs from `bb_open` such as `constraint_1` (preferred), or exact text |
 
-`verification_status` is `verified`, `failed`, or `unknown`. A quote or pointer without verified provenance remains `unknown`.
+`verification_status` is the agent's own declaration: `verified`, `failed`, or `unknown`. `bb_check` measures grounding separately.
+
+`standing` is separate from verification: `established` means verified from a primary source, `derived` means computed or inferred, and `hypothesis` means unconfirmed. Omitted standing stays unclassified.
+
+Close a `question` with `action: "resolve"`. A `handoff` summarizes state at a session boundary; link it to the records needed for continuation with `links` or `closure_basis`, so `bb_packet` includes them.
 
 ### `bb_links`
 
@@ -89,7 +98,28 @@ Reports unlinked shared-anchor pairs, active disputes, reopened decisions, and o
 
 Input: `{ "blackboard_id": "...", "atlas": { "corpus_dir": "...", "gen_cursor": "..." } }`, with `atlas` optional.
 
-Reports per-record grounding, verified distinct-source support by target, constraint mappings, unresolved challenges, and recorded-versus-provided Atlas cursor state.
+Reports per-record grounding, distinct-source support by target, constraint mappings, outstanding work, and recorded-versus-provided Atlas cursor state.
+
+Grounding is measured on each call and never stored. Every `evidence` item has a `check_reason` and one of four states:
+
+| `grounding` | Meaning |
+| --- | --- |
+| `verified` | The server found the quote in the source file, ignoring whitespace differences |
+| `declared` | The agent declared it verified, but the server could not check: no corpus, no quote, or a binary, unreadable, or over-10 MiB source |
+| `failed` | The source is missing or outside the corpus, the quote is not in it, or the agent marked it failed |
+| `unknown` | Not declared verified, or missing a source or a quote/pointer |
+
+The corpus is the board's `atlas.corpus_dir`, or `BLACKBOARD_CORPUS_DIR` when the board has none. `source_id` must be a file path relative to it, without `..`. The `atlas` input is only compared with the recorded cursor; it does not select the corpus.
+
+`grounding_status` is the weakest state present, in the order `failed`, `unknown`, `declared`, `verified`. `distinct_verified_sources` and `verified_source_ids` contain only server-verified sources; `distinct_declared_sources` and `declared_source_ids` list the unchecked ones.
+
+It also reports:
+
+- `unmatched_constraint_ids`: constraint references that match no constraint on the board, on records of any status.
+- `by_standing`: active records grouped by standing.
+- `decisions_with_hypothesis_basis`: active decisions that depend on an active hypothesis, directly or transitively, through `closure_basis`.
+
+Questions and handoffs appear in per-record `evidence` but never affect aggregate grounding, source, or target support. Resolving a question creates a `resolution` record, which does count.
 
 ### `bb_packet`
 
@@ -113,7 +143,9 @@ Each board lives under `.blackboard/<id>/` and contains:
 
 Writers hold `.lock` across the complete read-modify-write transaction. Recovery replays valid events, discards a malformed trailing partial event, and migrates legacy snapshots. Withdrawing or disputing a record in a decision's `closure_basis` atomically reopens that decision and records the triggering event ID.
 
-The server resolves its project directory from `BLACKBOARD_PROJECT_DIR`, `CLAUDE_PROJECT_DIR`, or the current working directory, in that order.
+`BLACKBOARD_STORAGE_DIR` sets the board directory directly. Otherwise the server uses `.blackboard/` under `BLACKBOARD_PROJECT_DIR`, `CLAUDE_PROJECT_DIR`, or the current working directory, in that order.
+
+`BLACKBOARD_CORPUS_DIR` sets the default corpus for `bb_check` grounding. Relative corpus paths resolve against the server's working directory.
 
 ## License
 
