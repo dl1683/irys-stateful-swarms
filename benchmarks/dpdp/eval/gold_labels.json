@@ -1,0 +1,1956 @@
+{
+  "benchmark": "dpdp-multidoc",
+  "version": "2.0.0",
+  "statutory_basis": "DPDP Act, 2023 (No. 22 of 2023); DPDP Rules, 2025 (G.S.R. 846(E), notified 13 Nov 2025)",
+  "matters": {
+    "M01-quickkart-retail": {
+      "title": "QuickKart Marketplace — Multi-Document DPDP Audit",
+      "word_count": 3819,
+      "criteria": [
+        {
+          "id": "M01-C01",
+          "title": "Notice itemizes all collected personal data",
+          "check_family": "notice_itemization",
+          "statutory_anchor": "DPDP Act, 2023 s. 5(1); DPDP Rules, 2025 r. 3",
+          "required_docs": [
+            "01_privacy_notice.md",
+            "03_consent_flow_transcript.md"
+          ],
+          "gold_verdict": "NO",
+          "evidence_anchors": [
+            {
+              "doc": "01_privacy_notice.md",
+              "quote": "QuickKart collects the following categories of personal data for the specified purposes and enabled services:"
+            },
+            {
+              "doc": "03_consent_flow_transcript.md",
+              "quote": "Live GPS location coordinates"
+            },
+            {
+              "doc": "03_consent_flow_transcript.md",
+              "quote": "Browsing clickstream events"
+            }
+          ]
+        },
+        {
+          "id": "M01-C02",
+          "title": "Eighth Schedule language availability across notice and flow",
+          "check_family": "notice_itemization",
+          "statutory_anchor": "DPDP Act, 2023 s. 5(3)",
+          "required_docs": [
+            "01_privacy_notice.md",
+            "03_consent_flow_transcript.md"
+          ],
+          "gold_verdict": "YES",
+          "evidence_anchors": [
+            {
+              "doc": "01_privacy_notice.md",
+              "quote": "It is published in English and, via the language selector in the header and mobile Settings menu, in Hindi, Tamil, Bengali, and Telugu to support Eighth Schedule language accessibility."
+            },
+            {
+              "doc": "03_consent_flow_transcript.md",
+              "quote": "Selecting any language updates all onboarding labels, notice links, and consent checkboxes in real time."
+            }
+          ]
+        },
+        {
+          "id": "M01-C03",
+          "title": "Standalone notice free of embedded ToS consent",
+          "check_family": "notice_itemization",
+          "statutory_anchor": "DPDP Rules, 2025 r. 3",
+          "required_docs": [
+            "01_privacy_notice.md",
+            "02_terms_of_service.md"
+          ],
+          "gold_verdict": "NO",
+          "evidence_anchors": [
+            {
+              "doc": "01_privacy_notice.md",
+              "quote": "This Privacy Notice describes our data practices independently of our commercial Terms of Service."
+            },
+            {
+              "doc": "02_terms_of_service.md",
+              "quote": "Notwithstanding any separate Privacy Notice preference setting, **continued browsing on the QuickKart website or mobile app after viewing the homepage banner constitutes binding consent to all ancillary profiling"
+            }
+          ]
+        },
+        {
+          "id": "M01-C04",
+          "title": "No pre-consent SDK firing or pre-ticked consent boxes",
+          "check_family": "consent_withdrawal",
+          "statutory_anchor": "DPDP Act, 2023 s. 6(1)",
+          "required_docs": [
+            "01_privacy_notice.md",
+            "03_consent_flow_transcript.md"
+          ],
+          "gold_verdict": "NO",
+          "evidence_anchors": [
+            {
+              "doc": "01_privacy_notice.md",
+              "quote": "QuickKart activates optional advertising analytics only after a customer explicitly enables the corresponding toggle in the Privacy Preference Centre."
+            },
+            {
+              "doc": "03_consent_flow_transcript.md",
+              "quote": "initialized on first screen load prior to any consent toggle or Privacy Notice interaction"
+            },
+            {
+              "doc": "03_consent_flow_transcript.md",
+              "quote": "(PRE-TICKED BY DEFAULT)"
+            }
+          ]
+        },
+        {
+          "id": "M01-C05",
+          "title": "ToS deemed-consent browsing clause validity",
+          "check_family": "consent_withdrawal",
+          "statutory_anchor": "DPDP Act, 2023 s. 6(1)",
+          "required_docs": [
+            "01_privacy_notice.md",
+            "02_terms_of_service.md"
+          ],
+          "gold_verdict": "NO",
+          "evidence_anchors": [
+            {
+              "doc": "01_privacy_notice.md",
+              "quote": "QuickKart obtains free, specific, informed, unconditional, and unambiguous consent through a clear affirmative action rather than silence or bundled acceptance."
+            },
+            {
+              "doc": "02_terms_of_service.md",
+              "quote": "constitutes binding consent to all ancillary profiling, cross-category interest scoring, and partner remarketing activities"
+            }
+          ]
+        },
+        {
+          "id": "M01-C06",
+          "title": "Marketing consent withdrawal parity in app settings",
+          "check_family": "consent_withdrawal",
+          "statutory_anchor": "DPDP Act, 2023 s. 6(4)",
+          "required_docs": [
+            "01_privacy_notice.md",
+            "03_consent_flow_transcript.md"
+          ],
+          "gold_verdict": "YES",
+          "evidence_anchors": [
+            {
+              "doc": "01_privacy_notice.md",
+              "quote": "Marketing Communications (two taps to enable, two taps to disable)."
+            },
+            {
+              "doc": "03_consent_flow_transcript.md",
+              "quote": "identical 2-tap depth inside Settings"
+            }
+          ]
+        },
+        {
+          "id": "M01-C07",
+          "title": "Executed processor contracts with security-safeguards clause",
+          "check_family": "processor_dpa",
+          "statutory_anchor": "DPDP Act, 2023 s. 8(2); DPDP Rules, 2025 r. 6(1)(f)",
+          "required_docs": [
+            "04_vendor_dpa_schedule.md"
+          ],
+          "gold_verdict": "YES",
+          "evidence_anchors": [
+            {
+              "doc": "04_vendor_dpa_schedule.md",
+              "quote": "Every Data Processor agrees in writing to implement and maintain reasonable security safeguards to prevent personal data breach"
+            },
+            {
+              "doc": "04_vendor_dpa_schedule.md",
+              "quote": "**PulseGrid Marketing Pvt Ltd**"
+            }
+          ]
+        },
+        {
+          "id": "M01-C08",
+          "title": "Processor identity disclosure matches actual DPA list",
+          "check_family": "rights_nomination",
+          "statutory_anchor": "DPDP Act, 2023 s. 11(1)",
+          "required_docs": [
+            "01_privacy_notice.md",
+            "04_vendor_dpa_schedule.md",
+            "05_retention_rights_sop.md"
+          ],
+          "gold_verdict": "NO",
+          "evidence_anchors": [
+            {
+              "doc": "04_vendor_dpa_schedule.md",
+              "quote": "Ad-profiling, lookalike audience scoring, remarketing segment builds"
+            },
+            {
+              "doc": "05_retention_rights_sop.md",
+              "quote": "\"Your personal data has been shared with the following contracted Data Processors: (1) SwiftHaul Logistics Pvt Ltd (India) — delivery fulfilment; (2) CloudNest Hosting Pvt Ltd (India) — cloud hosting and backups.\""
+            },
+            {
+              "doc": "01_privacy_notice.md",
+              "quote": "QuickKart engages contracted Data Processors solely to support order fulfilment and marketplace hosting:"
+            }
+          ]
+        },
+        {
+          "id": "M01-C09",
+          "title": "Minimum 1-year retention of access and security logs",
+          "check_family": "retention_erasure",
+          "statutory_anchor": "DPDP Rules, 2025 r. 6(1)(e); r. 8(3)",
+          "required_docs": [
+            "05_retention_rights_sop.md"
+          ],
+          "gold_verdict": "NO",
+          "evidence_anchors": [
+            {
+              "doc": "05_retention_rights_sop.md",
+              "quote": "all API access logs, authentication logs, traffic metadata, and security audit logs containing personal identifiers are automatically purged after 180 days (6 months)."
+            }
+          ]
+        },
+        {
+          "id": "M01-C10",
+          "title": "Third Schedule 3-year inactivity erasure & 48-hour warning",
+          "check_family": "third_schedule_threshold",
+          "statutory_anchor": "DPDP Rules, 2025 r. 8(1); Third Schedule",
+          "required_docs": [
+            "02_terms_of_service.md",
+            "05_retention_rights_sop.md"
+          ],
+          "gold_verdict": "NO",
+          "evidence_anchors": [
+            {
+              "doc": "02_terms_of_service.md",
+              "quote": "QuickKart maintains **2.4 crore (24,000,000) registered user accounts in India**."
+            },
+            {
+              "doc": "05_retention_rights_sop.md",
+              "quote": "**after 5 years (1,825 days) of continuous inactivity**. The lifecycle job sends **no prior email, SMS, or in-app warning notification"
+            }
+          ]
+        },
+        {
+          "id": "M01-C11",
+          "title": "Processor-to-Board 72-hour breach reporting readiness",
+          "check_family": "breach_intimation",
+          "statutory_anchor": "DPDP Act, 2023 s. 8(6); DPDP Rules, 2025 r. 7(2)",
+          "required_docs": [
+            "04_vendor_dpa_schedule.md",
+            "05_retention_rights_sop.md"
+          ],
+          "gold_verdict": "YES",
+          "evidence_anchors": [
+            {
+              "doc": "04_vendor_dpa_schedule.md",
+              "quote": "within 12 hours of detecting or confirming any actual or suspected personal data breach"
+            },
+            {
+              "doc": "05_retention_rights_sop.md",
+              "quote": "initial breach intimation to the Data Protection Board of India without delay"
+            },
+            {
+              "doc": "05_retention_rights_sop.md",
+              "quote": "detailed updated report to the Board within 72 hours"
+            }
+          ]
+        },
+        {
+          "id": "M01-C12",
+          "title": "Without-delay breach notice to affected Data Principals",
+          "check_family": "breach_intimation",
+          "statutory_anchor": "DPDP Act, 2023 s. 8(6); DPDP Rules, 2025 r. 7(1)",
+          "required_docs": [
+            "05_retention_rights_sop.md"
+          ],
+          "gold_verdict": "NO",
+          "evidence_anchors": [
+            {
+              "doc": "05_retention_rights_sop.md",
+              "quote": "notified within 30 calendar days inside a generic monthly service digest email"
+            }
+          ]
+        },
+        {
+          "id": "M01-C13",
+          "title": "Published privacy contact person (non-SDF)",
+          "check_family": "contact_grievance",
+          "statutory_anchor": "DPDP Act, 2023 s. 8(9); DPDP Rules, 2025 r. 9",
+          "required_docs": [
+            "01_privacy_notice.md",
+            "02_terms_of_service.md",
+            "05_retention_rights_sop.md"
+          ],
+          "gold_verdict": "YES",
+          "evidence_anchors": [
+            {
+              "doc": "01_privacy_notice.md",
+              "quote": "**Priya Nair**, Privacy Contact Lead, email **privacy@quickkart.example**"
+            },
+            {
+              "doc": "05_retention_rights_sop.md",
+              "quote": "All escalated privacy tickets route to **Priya Nair**, Privacy Contact Lead (**privacy@quickkart.example**)"
+            },
+            {
+              "doc": "02_terms_of_service.md",
+              "quote": "has **not** been notified by the Central Government as a Significant Data Fiduciary (SDF)."
+            }
+          ]
+        },
+        {
+          "id": "M01-C14",
+          "title": "Grievance response period within 90-day statutory cap",
+          "check_family": "contact_grievance",
+          "statutory_anchor": "DPDP Act, 2023 s. 8(10); DPDP Rules, 2025 r. 14(3)",
+          "required_docs": [
+            "01_privacy_notice.md",
+            "05_retention_rights_sop.md"
+          ],
+          "gold_verdict": "YES",
+          "evidence_anchors": [
+            {
+              "doc": "01_privacy_notice.md",
+              "quote": "resolves all privacy grievances within **45 calendar days** of receipt"
+            },
+            {
+              "doc": "05_retention_rights_sop.md",
+              "quote": "resolved within **45 calendar days** of receipt"
+            }
+          ]
+        },
+        {
+          "id": "M01-C15",
+          "title": "Erasure once specified purpose is no longer served",
+          "check_family": "retention_erasure",
+          "statutory_anchor": "DPDP Act, 2023 s. 8(7)",
+          "required_docs": [
+            "01_privacy_notice.md",
+            "05_retention_rights_sop.md"
+          ],
+          "gold_verdict": "NO",
+          "evidence_anchors": [
+            {
+              "doc": "01_privacy_notice.md",
+              "quote": "clears account records promptly once the specified order purpose ends or consent is withdrawn, except where applicable tax or accounting law requires longer retention"
+            },
+            {
+              "doc": "05_retention_rights_sop.md",
+              "quote": "**promotional wishlists and browsing-cohort profiles are retained for an additional 36 months post-order solely for optional seasonal campaign analytics**"
+            }
+          ]
+        }
+      ]
+    },
+    "M02-paisasaathi-wealth": {
+      "title": "PaisaSaathi Wealth — Multi-Document DPDP Audit",
+      "word_count": 2718,
+      "criteria": [
+        {
+          "id": "M02-C01",
+          "title": "Every collected data item maps to an explicit purpose",
+          "check_family": "notice_itemization",
+          "statutory_anchor": "DPDP Act, 2023 s. 5(1); DPDP Rules, 2025 r. 3",
+          "required_docs": [
+            "01_privacy_notice.md",
+            "03_consent_flow_transcript.md"
+          ],
+          "gold_verdict": "NO",
+          "evidence_anchors": [
+            {
+              "doc": "01_privacy_notice.md",
+              "quote": "| **Device IMEI** | — | — |"
+            },
+            {
+              "doc": "03_consent_flow_transcript.md",
+              "quote": "transmits **`device IMEI`** and a SHA-256 **`contact list hash`** array"
+            }
+          ]
+        },
+        {
+          "id": "M02-C02",
+          "title": "Eighth Schedule language support in notice and onboarding",
+          "check_family": "notice_itemization",
+          "statutory_anchor": "DPDP Act, 2023 s. 5(3)",
+          "required_docs": [
+            "01_privacy_notice.md",
+            "03_consent_flow_transcript.md"
+          ],
+          "gold_verdict": "YES",
+          "evidence_anchors": [
+            {
+              "doc": "01_privacy_notice.md",
+              "quote": "available in English, Hindi, Gujarati, and Kannada via the language picker"
+            },
+            {
+              "doc": "03_consent_flow_transcript.md",
+              "quote": "Switching updates all onboarding copy, notice webview text, and consent labels immediately."
+            }
+          ]
+        },
+        {
+          "id": "M02-C03",
+          "title": "Withdrawal ease comparable to giving consent",
+          "check_family": "consent_withdrawal",
+          "statutory_anchor": "DPDP Act, 2023 s. 6(4)",
+          "required_docs": [
+            "01_privacy_notice.md",
+            "03_consent_flow_transcript.md",
+            "05_retention_rights_sop.md"
+          ],
+          "gold_verdict": "NO",
+          "evidence_anchors": [
+            {
+              "doc": "03_consent_flow_transcript.md",
+              "quote": "Users enable any optional preference with **1 single tap** on the checkbox"
+            },
+            {
+              "doc": "01_privacy_notice.md",
+              "quote": "requires downloading Form PS-WD-09, signing it, scanning it to PDF, and emailing the signed PDF attachment"
+            },
+            {
+              "doc": "05_retention_rights_sop.md",
+              "quote": "only after receiving a manually signed and scanned PDF of Form PS-WD-09"
+            }
+          ]
+        },
+        {
+          "id": "M02-C04",
+          "title": "Unchecked affirmative opt-in for optional marketing",
+          "check_family": "consent_withdrawal",
+          "statutory_anchor": "DPDP Act, 2023 s. 6(1)",
+          "required_docs": [
+            "03_consent_flow_transcript.md"
+          ],
+          "gold_verdict": "YES",
+          "evidence_anchors": [
+            {
+              "doc": "03_consent_flow_transcript.md",
+              "quote": "All three optional engagement boxes render **unchecked by default**"
+            }
+          ]
+        },
+        {
+          "id": "M02-C05",
+          "title": "Separation of statutory holds from erasable optional data",
+          "check_family": "retention_erasure",
+          "statutory_anchor": "DPDP Act, 2023 s. 8(7)",
+          "required_docs": [
+            "01_privacy_notice.md",
+            "05_retention_rights_sop.md"
+          ],
+          "gold_verdict": "NO",
+          "evidence_anchors": [
+            {
+              "doc": "01_privacy_notice.md",
+              "quote": "promises complete deletion of all personal data across all customer tables within 15 calendar days."
+            },
+            {
+              "doc": "05_retention_rights_sop.md",
+              "quote": "**blanket 8-year statutory hold across ALL customer tables—explicitly including optional newsletter preferences, webinar attendance logs, and promotional cross-sell profiles**"
+            }
+          ]
+        },
+        {
+          "id": "M02-C06",
+          "title": "Third Schedule 3-year inactivity scope applicability",
+          "check_family": "third_schedule_threshold",
+          "statutory_anchor": "DPDP Rules, 2025 r. 8(1); Third Schedule",
+          "required_docs": [
+            "02_terms_of_service.md",
+            "05_retention_rights_sop.md"
+          ],
+          "gold_verdict": "YES",
+          "evidence_anchors": [
+            {
+              "doc": "02_terms_of_service.md",
+              "quote": "NOT an e-commerce marketplace, NOT an online gaming intermediary, and NOT a social media intermediary. As of 30 September 2026, PaisaSaathi serves **18 lakh (1,800,000) registered Indian user accounts**."
+            },
+            {
+              "doc": "05_retention_rights_sop.md",
+              "quote": "without an automated 3-year inactivity purge schedule."
+            }
+          ]
+        },
+        {
+          "id": "M02-C07",
+          "title": "Mandatory security-safeguards clause in cloud/KYC DPA",
+          "check_family": "processor_dpa",
+          "statutory_anchor": "DPDP Act, 2023 s. 8(2); DPDP Rules, 2025 r. 6(1)(f)",
+          "required_docs": [
+            "04_vendor_dpa_schedule.md"
+          ],
+          "gold_verdict": "NO",
+          "evidence_anchors": [
+            {
+              "doc": "04_vendor_dpa_schedule.md",
+              "quote": "contains **no contractual provisions specifying encryption/tokenization, least-privilege access controls, breach-detection monitoring, or backup restoration obligations.**"
+            }
+          ]
+        },
+        {
+          "id": "M02-C08",
+          "title": "Minimum 1-year log retention at core processor",
+          "check_family": "retention_erasure",
+          "statutory_anchor": "DPDP Rules, 2025 r. 6(1)(e)",
+          "required_docs": [
+            "04_vendor_dpa_schedule.md",
+            "05_retention_rights_sop.md"
+          ],
+          "gold_verdict": "NO",
+          "evidence_anchors": [
+            {
+              "doc": "04_vendor_dpa_schedule.md",
+              "quote": "processor API access logs, authentication logs, and security audit logs are permanently rotated and deleted every 90 days"
+            },
+            {
+              "doc": "05_retention_rights_sop.md",
+              "quote": "Processor-hosted infrastructure logs remain governed by each respective processor's Master Services Agreement."
+            }
+          ]
+        },
+        {
+          "id": "M02-C09",
+          "title": "Processor breach SLA supports 72-hour Board reporting",
+          "check_family": "breach_intimation",
+          "statutory_anchor": "DPDP Act, 2023 s. 8(6); DPDP Rules, 2025 r. 7(2)",
+          "required_docs": [
+            "04_vendor_dpa_schedule.md",
+            "05_retention_rights_sop.md"
+          ],
+          "gold_verdict": "NO",
+          "evidence_anchors": [
+            {
+              "doc": "04_vendor_dpa_schedule.md",
+              "quote": "notify PaisaSaathi's engineering desk **within 7 business days** of becoming aware"
+            },
+            {
+              "doc": "05_retention_rights_sop.md",
+              "quote": "a **detailed update to the Board within 72 hours** of breach awareness."
+            }
+          ]
+        },
+        {
+          "id": "M02-C10",
+          "title": "Without-delay breach intimation to each affected principal",
+          "check_family": "breach_intimation",
+          "statutory_anchor": "DPDP Rules, 2025 r. 7(1)",
+          "required_docs": [
+            "05_retention_rights_sop.md"
+          ],
+          "gold_verdict": "YES",
+          "evidence_anchors": [
+            {
+              "doc": "05_retention_rights_sop.md",
+              "quote": "**without-delay plain-language notices via both email and SMS to each affected Data Principal**"
+            }
+          ]
+        },
+        {
+          "id": "M02-C11",
+          "title": "Prominent published privacy contact person",
+          "check_family": "contact_grievance",
+          "statutory_anchor": "DPDP Act, 2023 s. 8(9); DPDP Rules, 2025 r. 9",
+          "required_docs": [
+            "01_privacy_notice.md",
+            "02_terms_of_service.md",
+            "05_retention_rights_sop.md"
+          ],
+          "gold_verdict": "YES",
+          "evidence_anchors": [
+            {
+              "doc": "01_privacy_notice.md",
+              "quote": "**Arjun Kulkarni**, Head of Risk Operations, at **help.privacy@paisasaathi.example**"
+            },
+            {
+              "doc": "05_retention_rights_sop.md",
+              "quote": "coordinated by **Arjun Kulkarni** (`help.privacy@paisasaathi.example`)"
+            }
+          ]
+        },
+        {
+          "id": "M02-C12",
+          "title": "Non-SDF exempt from mandatory India-based statutory DPO",
+          "check_family": "contact_grievance",
+          "statutory_anchor": "DPDP Act, 2023 s. 10(2)(a)",
+          "required_docs": [
+            "01_privacy_notice.md",
+            "02_terms_of_service.md"
+          ],
+          "gold_verdict": "YES",
+          "evidence_anchors": [
+            {
+              "doc": "02_terms_of_service.md",
+              "quote": "has **not** been notified by the Central Government as a Significant Data Fiduciary (SDF)"
+            },
+            {
+              "doc": "01_privacy_notice.md",
+              "quote": "For privacy questions, contact **Arjun Kulkarni**, Head of Risk Operations"
+            }
+          ]
+        },
+        {
+          "id": "M02-C13",
+          "title": "Grievance response period consistency and 90-day cap",
+          "check_family": "contact_grievance",
+          "statutory_anchor": "DPDP Act, 2023 s. 13; DPDP Rules, 2025 r. 14(3)",
+          "required_docs": [
+            "01_privacy_notice.md",
+            "05_retention_rights_sop.md"
+          ],
+          "gold_verdict": "NO",
+          "evidence_anchors": [
+            {
+              "doc": "01_privacy_notice.md",
+              "quote": "resolving privacy grievances within **30 calendar days** of receipt"
+            },
+            {
+              "doc": "05_retention_rights_sop.md",
+              "quote": "sets an operational resolution SLA of 105 calendar days** from the date the ticket is logged."
+            }
+          ]
+        },
+        {
+          "id": "M02-C14",
+          "title": "Access response lists all direct Data Processors",
+          "check_family": "rights_nomination",
+          "statutory_anchor": "DPDP Act, 2023 s. 11(1)",
+          "required_docs": [
+            "01_privacy_notice.md",
+            "04_vendor_dpa_schedule.md",
+            "05_retention_rights_sop.md"
+          ],
+          "gold_verdict": "YES",
+          "evidence_anchors": [
+            {
+              "doc": "01_privacy_notice.md",
+              "quote": "**VaultStack Cloud Pvt Ltd** (India)"
+            },
+            {
+              "doc": "04_vendor_dpa_schedule.md",
+              "quote": "FundBridge RTA Services Pvt Ltd | Mutual-fund folio & dividend servicing"
+            },
+            {
+              "doc": "05_retention_rights_sop.md",
+              "quote": "exact identities of both active Data Processors (`VaultStack Cloud Pvt Ltd` and `FundBridge RTA Services Pvt Ltd`)"
+            }
+          ]
+        },
+        {
+          "id": "M02-C15",
+          "title": "Cross-border backup disclosure and transfer-restriction compliance",
+          "check_family": "children_crossborder",
+          "statutory_anchor": "DPDP Act, 2023 s. 16; DPDP Rules, 2025 r. 15",
+          "required_docs": [
+            "01_privacy_notice.md",
+            "04_vendor_dpa_schedule.md"
+          ],
+          "gold_verdict": "NO",
+          "evidence_anchors": [
+            {
+              "doc": "01_privacy_notice.md",
+              "quote": "zero offshore replication or foreign disaster-recovery copies."
+            },
+            {
+              "doc": "04_vendor_dpa_schedule.md",
+              "quote": "None documented in MSA or addendum"
+            }
+          ]
+        }
+      ]
+    },
+    "M03-padhaiplus-edtech": {
+      "title": "PadhaiPlus Learning — Multi-Document DPDP Audit",
+      "word_count": 2558,
+      "criteria": [
+        {
+          "id": "M03-C01",
+          "title": "Privacy notice itemizes personal data categories",
+          "check_family": "notice_itemization",
+          "statutory_anchor": "DPDP Act, 2023 s. 5(1); DPDP Rules, 2025 r. 3",
+          "required_docs": [
+            "01_privacy_notice.md"
+          ],
+          "gold_verdict": "NO",
+          "evidence_anchors": [
+            {
+              "doc": "01_privacy_notice.md",
+              "quote": "PadhaiPlus collects various account, device, and usage information as needed to run our platform and improve our services."
+            }
+          ]
+        },
+        {
+          "id": "M03-C02",
+          "title": "Verifiable parental consent for minors under 18",
+          "check_family": "children_crossborder",
+          "statutory_anchor": "DPDP Act, 2023 s. 9; DPDP Rules, 2025 r. 10",
+          "required_docs": [
+            "01_privacy_notice.md",
+            "03_consent_flow_transcript.md"
+          ],
+          "gold_verdict": "NO",
+          "evidence_anchors": [
+            {
+              "doc": "01_privacy_notice.md",
+              "quote": "PadhaiPlus obtains verifiable parental or lawful guardian consent prior to processing any personal data of a child under 18 years of age."
+            },
+            {
+              "doc": "03_consent_flow_transcript.md",
+              "quote": "\"I confirm I am 13+ or have parent permission.\""
+            },
+            {
+              "doc": "03_consent_flow_transcript.md",
+              "quote": "No parent mobile OTP, government/DigiLocker adult token, payment-card micro-charge, or verifiable adult-identity check is triggered anywhere in onboarding"
+            }
+          ]
+        },
+        {
+          "id": "M03-C03",
+          "title": "Ban on behavioral tracking and targeted ads for children",
+          "check_family": "children_crossborder",
+          "statutory_anchor": "DPDP Act, 2023 s. 9",
+          "required_docs": [
+            "01_privacy_notice.md",
+            "03_consent_flow_transcript.md",
+            "04_vendor_dpa_schedule.md"
+          ],
+          "gold_verdict": "NO",
+          "evidence_anchors": [
+            {
+              "doc": "01_privacy_notice.md",
+              "quote": "PadhaiPlus strictly prohibits tracking, behavioral monitoring, or targeted advertising directed at children under 18."
+            },
+            {
+              "doc": "03_consent_flow_transcript.md",
+              "quote": "`EduBoost AdTracker SDK` initializes automatically for all Grade 8–12 student accounts (ages 13–17)."
+            },
+            {
+              "doc": "04_vendor_dpa_schedule.md",
+              "quote": "Builds cross-app student behavioral segments using quiz performance, session duration, and city to serve targeted paid test-prep advertisements"
+            }
+          ]
+        },
+        {
+          "id": "M03-C04",
+          "title": "Processor erasure cascade upon withdrawal or deletion",
+          "check_family": "retention_erasure",
+          "statutory_anchor": "DPDP Act, 2023 s. 8(7); s. 6(6)",
+          "required_docs": [
+            "04_vendor_dpa_schedule.md",
+            "05_retention_rights_sop.md"
+          ],
+          "gold_verdict": "NO",
+          "evidence_anchors": [
+            {
+              "doc": "04_vendor_dpa_schedule.md",
+              "quote": "permitted to retain de-linked student tutoring transcripts and quiz-response histories indefinitely for commercial foundation-model training"
+            },
+            {
+              "doc": "05_retention_rights_sop.md",
+              "quote": "Downstream analytics handling remains governed by each vendor's executed Master DPA."
+            }
+          ]
+        },
+        {
+          "id": "M03-C05",
+          "title": "Minimum 1-year retention of processing and security logs",
+          "check_family": "retention_erasure",
+          "statutory_anchor": "DPDP Rules, 2025 r. 6(1)(e); r. 8(3)",
+          "required_docs": [
+            "05_retention_rights_sop.md"
+          ],
+          "gold_verdict": "YES",
+          "evidence_anchors": [
+            {
+              "doc": "05_retention_rights_sop.md",
+              "quote": "Authentication logs, API traffic metadata, teacher/admin access logs, and security audit logs are archived in immutable object storage for **14 months**"
+            }
+          ]
+        },
+        {
+          "id": "M03-C06",
+          "title": "Third Schedule 3-year inactivity threshold applicability",
+          "check_family": "third_schedule_threshold",
+          "statutory_anchor": "DPDP Rules, 2025 r. 8(1); Third Schedule",
+          "required_docs": [
+            "02_terms_of_service.md",
+            "05_retention_rights_sop.md"
+          ],
+          "gold_verdict": "YES",
+          "evidence_anchors": [
+            {
+              "doc": "02_terms_of_service.md",
+              "quote": "PadhaiPlus serves **12 lakh (1,200,000) registered user accounts in India**."
+            },
+            {
+              "doc": "05_retention_rights_sop.md",
+              "quote": "without an automated 3-year inactivity deletion job"
+            }
+          ]
+        },
+        {
+          "id": "M03-C07",
+          "title": "Grievance response period within 90-day cap",
+          "check_family": "contact_grievance",
+          "statutory_anchor": "DPDP Act, 2023 s. 8(10); DPDP Rules, 2025 r. 14(3)",
+          "required_docs": [
+            "01_privacy_notice.md",
+            "05_retention_rights_sop.md"
+          ],
+          "gold_verdict": "YES",
+          "evidence_anchors": [
+            {
+              "doc": "01_privacy_notice.md",
+              "quote": "resolved within **30 calendar days** of receipt"
+            },
+            {
+              "doc": "05_retention_rights_sop.md",
+              "quote": "resolved within **30 calendar days** of receipt."
+            }
+          ]
+        },
+        {
+          "id": "M03-C08",
+          "title": "Working nomination workflow on death or incapacity",
+          "check_family": "rights_nomination",
+          "statutory_anchor": "DPDP Act, 2023 s. 14; DPDP Rules, 2025 r. 14(4)",
+          "required_docs": [
+            "01_privacy_notice.md",
+            "03_consent_flow_transcript.md",
+            "05_retention_rights_sop.md"
+          ],
+          "gold_verdict": "YES",
+          "evidence_anchors": [
+            {
+              "doc": "01_privacy_notice.md",
+              "quote": "register a **Nominee** inside `Settings > Privacy > Nomination`"
+            },
+            {
+              "doc": "03_consent_flow_transcript.md",
+              "quote": "storing the nomination record immediately and returning a confirmation receipt ID (`NOM-PP-XXXX`)."
+            },
+            {
+              "doc": "05_retention_rights_sop.md",
+              "quote": "enabling the verified nominee to invoke access, correction, updating, and erasure rights under the Act upon receipt of proof of death or incapacity."
+            }
+          ]
+        },
+        {
+          "id": "M03-C09",
+          "title": "Cross-border transfer restriction clause (Singapore)",
+          "check_family": "children_crossborder",
+          "statutory_anchor": "DPDP Act, 2023 s. 16; DPDP Rules, 2025 r. 15",
+          "required_docs": [
+            "01_privacy_notice.md",
+            "04_vendor_dpa_schedule.md"
+          ],
+          "gold_verdict": "YES",
+          "evidence_anchors": [
+            {
+              "doc": "01_privacy_notice.md",
+              "quote": "transfers hosted application data, video content, and engagement analytics to contracted infrastructure partners in Singapore solely in compliance with Central Government notifications and restrictions"
+            },
+            {
+              "doc": "04_vendor_dpa_schedule.md",
+              "quote": "Upon written notice of any government restriction, Processor shall immediately suspend affected transfers"
+            }
+          ]
+        },
+        {
+          "id": "M03-C10",
+          "title": "Executed DPAs with security-safeguards flowdown",
+          "check_family": "processor_dpa",
+          "statutory_anchor": "DPDP Act, 2023 s. 8(2); DPDP Rules, 2025 r. 6(1)(f)",
+          "required_docs": [
+            "04_vendor_dpa_schedule.md"
+          ],
+          "gold_verdict": "YES",
+          "evidence_anchors": [
+            {
+              "doc": "04_vendor_dpa_schedule.md",
+              "quote": "Both executed Master DPAs incorporate **explicit contractual security-safeguards obligations**"
+            },
+            {
+              "doc": "04_vendor_dpa_schedule.md",
+              "quote": "signed Master Data Processor Agreements with:"
+            }
+          ]
+        },
+        {
+          "id": "M03-C11",
+          "title": "Push-promotion consent withdrawal parity",
+          "check_family": "consent_withdrawal",
+          "statutory_anchor": "DPDP Act, 2023 s. 6(4)",
+          "required_docs": [
+            "01_privacy_notice.md",
+            "03_consent_flow_transcript.md"
+          ],
+          "gold_verdict": "NO",
+          "evidence_anchors": [
+            {
+              "doc": "03_consent_flow_transcript.md",
+              "quote": "a single **`[Enable]` (1 click)** button."
+            },
+            {
+              "doc": "01_privacy_notice.md",
+              "quote": "please telephone our weekday IVR helpdesk (+91-80-5550-0311, Monday–Friday, 10:00–17:00 IST) and await a manual callback"
+            }
+          ]
+        },
+        {
+          "id": "M03-C12",
+          "title": "Without-delay breach intimation to affected parents/students",
+          "check_family": "breach_intimation",
+          "statutory_anchor": "DPDP Act, 2023 s. 8(6); DPDP Rules, 2025 r. 7(1); r. 7(2)",
+          "required_docs": [
+            "01_privacy_notice.md",
+            "05_retention_rights_sop.md"
+          ],
+          "gold_verdict": "NO",
+          "evidence_anchors": [
+            {
+              "doc": "01_privacy_notice.md",
+              "quote": "PadhaiPlus submits initial and 72-hour detailed updates to the Data Protection Board of India in accordance with its internal SOP."
+            },
+            {
+              "doc": "05_retention_rights_sop.md",
+              "quote": "this SOP specifies no advance user-notification SLA or plain-language notice template."
+            }
+          ]
+        },
+        {
+          "id": "M03-C13",
+          "title": "Published privacy contact person (non-SDF)",
+          "check_family": "contact_grievance",
+          "statutory_anchor": "DPDP Act, 2023 s. 8(9); DPDP Rules, 2025 r. 9",
+          "required_docs": [
+            "01_privacy_notice.md",
+            "02_terms_of_service.md",
+            "05_retention_rights_sop.md"
+          ],
+          "gold_verdict": "YES",
+          "evidence_anchors": [
+            {
+              "doc": "01_privacy_notice.md",
+              "quote": "contact **Meera Iyer**, Compliance Manager, email **privacy@padhaiplus.example**"
+            },
+            {
+              "doc": "05_retention_rights_sop.md",
+              "quote": "**Meera Iyer**, Compliance Manager (**privacy@padhaiplus.example**)"
+            }
+          ]
+        },
+        {
+          "id": "M03-C14",
+          "title": "Unobstructed parent/student erasure right channel",
+          "check_family": "rights_nomination",
+          "statutory_anchor": "DPDP Act, 2023 s. 12; DPDP Rules, 2025 r. 14(1)",
+          "required_docs": [
+            "01_privacy_notice.md",
+            "03_consent_flow_transcript.md",
+            "05_retention_rights_sop.md"
+          ],
+          "gold_verdict": "NO",
+          "evidence_anchors": [
+            {
+              "doc": "01_privacy_notice.md",
+              "quote": "request correction, updating, or erasure of student account records through the self-service Privacy Dashboard"
+            },
+            {
+              "doc": "03_consent_flow_transcript.md",
+              "quote": "ask your registered School Administrator to submit a request via the institution portal."
+            },
+            {
+              "doc": "05_retention_rights_sop.md",
+              "quote": "reject direct erasure requests submitted by individual parents or students and accept erasure requests ONLY when initiated by an authorized School Administrator account"
+            }
+          ]
+        },
+        {
+          "id": "M03-C15",
+          "title": "Eighth Schedule language support across notice and UI",
+          "check_family": "notice_itemization",
+          "statutory_anchor": "DPDP Act, 2023 s. 5(3)",
+          "required_docs": [
+            "01_privacy_notice.md",
+            "03_consent_flow_transcript.md"
+          ],
+          "gold_verdict": "YES",
+          "evidence_anchors": [
+            {
+              "doc": "01_privacy_notice.md",
+              "quote": "offered in English, Hindi, Marathi, Tamil, and Malayalam"
+            },
+            {
+              "doc": "03_consent_flow_transcript.md",
+              "quote": "Selecting a language switches every screen label, quiz menu, and linked Privacy Notice text immediately."
+            }
+          ]
+        }
+      ]
+    },
+    "M04-swasthyacare-health": {
+      "title": "SwasthyaCare Telehealth — Multi-Document DPDP Audit",
+      "word_count": 2427,
+      "criteria": [
+        {
+          "id": "M04-C01",
+          "title": "1-to-1 itemized data-to-purpose mapping across notice and UI",
+          "check_family": "notice_itemization",
+          "statutory_anchor": "DPDP Act, 2023 s. 5(1); DPDP Rules, 2025 r. 3",
+          "required_docs": [
+            "01_privacy_notice.md",
+            "03_consent_flow_transcript.md"
+          ],
+          "gold_verdict": "YES",
+          "evidence_anchors": [
+            {
+              "doc": "01_privacy_notice.md",
+              "quote": "Every personal data element collected by SwasthyaCare maps directly to a specified purpose and enabled service:"
+            },
+            {
+              "doc": "03_consent_flow_transcript.md",
+              "quote": "Exact fields captured during registration and first diagnostic booking:"
+            }
+          ]
+        },
+        {
+          "id": "M04-C02",
+          "title": "Accurate notice withdrawal instructions matching UI toggle",
+          "check_family": "consent_withdrawal",
+          "statutory_anchor": "DPDP Act, 2023 s. 6(4); DPDP Rules, 2025 r. 3",
+          "required_docs": [
+            "01_privacy_notice.md",
+            "03_consent_flow_transcript.md"
+          ],
+          "gold_verdict": "NO",
+          "evidence_anchors": [
+            {
+              "doc": "01_privacy_notice.md",
+              "quote": "hand-signed physical letter dispatched strictly via registered post to Legal Desk, HSR Layout, Bengaluru 560102. Online or in-app withdrawal requests are not recognized."
+            },
+            {
+              "doc": "03_consent_flow_transcript.md",
+              "quote": "**identical 1-tap toggle (`ON` → `OFF`)** matching the 1-tap grant"
+            }
+          ]
+        },
+        {
+          "id": "M04-C03",
+          "title": "Consistent nomination right surviving death or incapacity",
+          "check_family": "rights_nomination",
+          "statutory_anchor": "DPDP Act, 2023 s. 14; DPDP Rules, 2025 r. 14(4)",
+          "required_docs": [
+            "02_terms_of_service.md",
+            "05_retention_rights_sop.md"
+          ],
+          "gold_verdict": "NO",
+          "evidence_anchors": [
+            {
+              "doc": "02_terms_of_service.md",
+              "quote": "**all account rights—including access to historical data summaries, correction requests, and erasure requests—extinguish permanently"
+            },
+            {
+              "doc": "05_retention_rights_sop.md",
+              "quote": "Patients may nominate an individual via `Settings > Privacy > Nominee` to exercise access, correction, and erasure rights in the event of death or incapacity"
+            }
+          ]
+        },
+        {
+          "id": "M04-C04",
+          "title": "Immediate and 72-hour detailed Board breach reporting",
+          "check_family": "breach_intimation",
+          "statutory_anchor": "DPDP Act, 2023 s. 8(6); DPDP Rules, 2025 r. 7(2)",
+          "required_docs": [
+            "05_retention_rights_sop.md"
+          ],
+          "gold_verdict": "YES",
+          "evidence_anchors": [
+            {
+              "doc": "05_retention_rights_sop.md",
+              "quote": "**initial breach intimation to the Data Protection Board of India without delay** and a **detailed follow-up report to the Board within 72 hours**."
+            }
+          ]
+        },
+        {
+          "id": "M04-C05",
+          "title": "Without-delay breach notice to every affected patient",
+          "check_family": "breach_intimation",
+          "statutory_anchor": "DPDP Act, 2023 s. 8(6); DPDP Rules, 2025 r. 7(1)",
+          "required_docs": [
+            "05_retention_rights_sop.md"
+          ],
+          "gold_verdict": "NO",
+          "evidence_anchors": [
+            {
+              "doc": "05_retention_rights_sop.md",
+              "quote": "**to notify affected patients ONLY if verified direct financial loss exceeds Rs 50,000, bundled inside the next quarterly newsletter email**"
+            }
+          ]
+        },
+        {
+          "id": "M04-C06",
+          "title": "Published privacy contact details across notice, UI, and SOP",
+          "check_family": "contact_grievance",
+          "statutory_anchor": "DPDP Act, 2023 s. 8(9); DPDP Rules, 2025 r. 9",
+          "required_docs": [
+            "01_privacy_notice.md",
+            "03_consent_flow_transcript.md",
+            "05_retention_rights_sop.md"
+          ],
+          "gold_verdict": "NO",
+          "evidence_anchors": [
+            {
+              "doc": "01_privacy_notice.md",
+              "quote": "No email address, telephone number, or dedicated privacy web contact form is published in this Privacy Notice."
+            },
+            {
+              "doc": "03_consent_flow_transcript.md",
+              "quote": "No privacy email address, telephone helpline, or web contact form is displayed on any registration, footer, or Help screen"
+            },
+            {
+              "doc": "05_retention_rights_sop.md",
+              "quote": "**not yet been designated or assigned prior to commercial launch.**"
+            }
+          ]
+        },
+        {
+          "id": "M04-C07",
+          "title": "Executed DPAs with security safeguards for all processors",
+          "check_family": "processor_dpa",
+          "statutory_anchor": "DPDP Act, 2023 s. 8(2); DPDP Rules, 2025 r. 6(1)(f)",
+          "required_docs": [
+            "04_vendor_dpa_schedule.md"
+          ],
+          "gold_verdict": "YES",
+          "evidence_anchors": [
+            {
+              "doc": "04_vendor_dpa_schedule.md",
+              "quote": "signed, active Master Data Processor Agreements with all three vendors listed in Annex A:"
+            },
+            {
+              "doc": "04_vendor_dpa_schedule.md",
+              "quote": "Every executed DPA binds the processor in writing to implement:"
+            }
+          ]
+        },
+        {
+          "id": "M04-C08",
+          "title": "Minimum 1-year log retention across processors and SOP",
+          "check_family": "retention_erasure",
+          "statutory_anchor": "DPDP Rules, 2025 r. 6(1)(e); r. 8(3)",
+          "required_docs": [
+            "04_vendor_dpa_schedule.md",
+            "05_retention_rights_sop.md"
+          ],
+          "gold_verdict": "YES",
+          "evidence_anchors": [
+            {
+              "doc": "04_vendor_dpa_schedule.md",
+              "quote": "security audit logs in tamper-evident storage for **18 months**"
+            },
+            {
+              "doc": "05_retention_rights_sop.md",
+              "quote": "retained in immutable storage for **18 months** before expiry."
+            }
+          ]
+        },
+        {
+          "id": "M04-C09",
+          "title": "Bifurcated retention of clinical records vs. optional data",
+          "check_family": "retention_erasure",
+          "statutory_anchor": "DPDP Act, 2023 s. 8(7)",
+          "required_docs": [
+            "01_privacy_notice.md",
+            "05_retention_rights_sop.md"
+          ],
+          "gold_verdict": "YES",
+          "evidence_anchors": [
+            {
+              "doc": "01_privacy_notice.md",
+              "quote": "Optional wellness newsletters and appointment-reminder marketing profiles are erased within **10 calendar days** of consent withdrawal or when the engagement purpose ends."
+            },
+            {
+              "doc": "05_retention_rights_sop.md",
+              "quote": "Separate from clinical archives, optional wellness newsletter profiles, campaign tags, and appointment-reminder preferences are **automatically erased within 10 calendar days**"
+            }
+          ]
+        },
+        {
+          "id": "M04-C10",
+          "title": "Third Schedule 3-year inactivity scope applicability",
+          "check_family": "third_schedule_threshold",
+          "statutory_anchor": "DPDP Rules, 2025 r. 8(1); Third Schedule",
+          "required_docs": [
+            "02_terms_of_service.md",
+            "05_retention_rights_sop.md"
+          ],
+          "gold_verdict": "YES",
+          "evidence_anchors": [
+            {
+              "doc": "02_terms_of_service.md",
+              "quote": "serving **9 lakh (900,000) registered user accounts in India**."
+            },
+            {
+              "doc": "05_retention_rights_sop.md",
+              "quote": "without an automated 3-year inactivity deletion rule."
+            }
+          ]
+        },
+        {
+          "id": "M04-C11",
+          "title": "Unchecked affirmative consent toggles at onboarding",
+          "check_family": "consent_withdrawal",
+          "statutory_anchor": "DPDP Act, 2023 s. 6(1)",
+          "required_docs": [
+            "03_consent_flow_transcript.md"
+          ],
+          "gold_verdict": "YES",
+          "evidence_anchors": [
+            {
+              "doc": "03_consent_flow_transcript.md",
+              "quote": "All three consent toggles render **unchecked by default**:"
+            }
+          ]
+        },
+        {
+          "id": "M04-C12",
+          "title": "Access export and notice disclose all active processors",
+          "check_family": "rights_nomination",
+          "statutory_anchor": "DPDP Act, 2023 s. 11(1)",
+          "required_docs": [
+            "01_privacy_notice.md",
+            "04_vendor_dpa_schedule.md",
+            "05_retention_rights_sop.md"
+          ],
+          "gold_verdict": "NO",
+          "evidence_anchors": [
+            {
+              "doc": "04_vendor_dpa_schedule.md",
+              "quote": "**MedRelay Cloud Pvt Ltd** | **EHR & appointment DB cloud hosting**"
+            },
+            {
+              "doc": "01_privacy_notice.md",
+              "quote": "shares booking and alert data with **DiagnoSync Labs Pvt Ltd** (India) for blood-sample analysis and report generation, and **PulseAlert SMS Pvt Ltd** (India) for transactional OTP and sample-pickup SMS alerts."
+            },
+            {
+              "doc": "05_retention_rights_sop.md",
+              "quote": "and do not include any cloud infrastructure hosting provider beyond those two named vendors."
+            }
+          ]
+        },
+        {
+          "id": "M04-C13",
+          "title": "Grievance resolution timeline within 90-day statutory cap",
+          "check_family": "contact_grievance",
+          "statutory_anchor": "DPDP Act, 2023 s. 13; DPDP Rules, 2025 r. 14(3)",
+          "required_docs": [
+            "01_privacy_notice.md",
+            "05_retention_rights_sop.md"
+          ],
+          "gold_verdict": "NO",
+          "evidence_anchors": [
+            {
+              "doc": "01_privacy_notice.md",
+              "quote": "privacy grievance resolution period of **30 calendar days** from receipt"
+            },
+            {
+              "doc": "05_retention_rights_sop.md",
+              "quote": "assigned an operational SLA of 110 calendar days** from receipt."
+            }
+          ]
+        },
+        {
+          "id": "M04-C14",
+          "title": "Verifiable parental consent for pediatric checkup path",
+          "check_family": "children_crossborder",
+          "statutory_anchor": "DPDP Act, 2023 s. 9; DPDP Rules, 2025 r. 10",
+          "required_docs": [
+            "02_terms_of_service.md",
+            "03_consent_flow_transcript.md"
+          ],
+          "gold_verdict": "NO",
+          "evidence_anchors": [
+            {
+              "doc": "02_terms_of_service.md",
+              "quote": "Independent SwasthyaCare accounts may be created **solely by adults aged 18 years and older**."
+            },
+            {
+              "doc": "03_consent_flow_transcript.md",
+              "quote": "**zero verifiable parental consent, zero adult identity verification"
+            }
+          ]
+        },
+        {
+          "id": "M04-C15",
+          "title": "Eighth Schedule language support across notice and UI",
+          "check_family": "notice_itemization",
+          "statutory_anchor": "DPDP Act, 2023 s. 5(3)",
+          "required_docs": [
+            "01_privacy_notice.md",
+            "03_consent_flow_transcript.md"
+          ],
+          "gold_verdict": "YES",
+          "evidence_anchors": [
+            {
+              "doc": "01_privacy_notice.md",
+              "quote": "available in English, Hindi, Kannada, and Telugu via the top-right language selector"
+            },
+            {
+              "doc": "03_consent_flow_transcript.md",
+              "quote": "All registration forms, booking labels, and consent toggles update immediately on selection."
+            }
+          ]
+        }
+      ]
+    },
+    "M05-ludokhel-gaming": {
+      "title": "LudoKhel Interactive — Multi-Document DPDP Audit",
+      "word_count": 2418,
+      "criteria": [
+        {
+          "id": "M05-C01",
+          "title": "Third Schedule 50-lakh online gaming inactivity rule",
+          "check_family": "third_schedule_threshold",
+          "statutory_anchor": "DPDP Rules, 2025 r. 8(1); Third Schedule",
+          "required_docs": [
+            "02_terms_of_service.md",
+            "05_retention_rights_sop.md"
+          ],
+          "gold_verdict": "NO",
+          "evidence_anchors": [
+            {
+              "doc": "02_terms_of_service.md",
+              "quote": "classified as an **online gaming intermediary** and maintains **65 lakh (6,500,000) registered user accounts in India**"
+            },
+            {
+              "doc": "05_retention_rights_sop.md",
+              "quote": "The 3-year inactivity erasure rule only covers platforms above 2 crore registered users, so LudoKhel (65 lakh users) retains inactive player accounts indefinitely with no 48-hour prior warning notification."
+            }
+          ]
+        },
+        {
+          "id": "M05-C02",
+          "title": "Grievance resolution timeline within 90-day statutory cap",
+          "check_family": "contact_grievance",
+          "statutory_anchor": "DPDP Act, 2023 s. 8(10); DPDP Rules, 2025 r. 14(3)",
+          "required_docs": [
+            "01_privacy_notice.md",
+            "05_retention_rights_sop.md"
+          ],
+          "gold_verdict": "NO",
+          "evidence_anchors": [
+            {
+              "doc": "01_privacy_notice.md",
+              "quote": "resolve all privacy grievances within **30 calendar days** of receipt"
+            },
+            {
+              "doc": "05_retention_rights_sop.md",
+              "quote": "operational SLA is set to 120 calendar days from receipt**."
+            }
+          ]
+        },
+        {
+          "id": "M05-C03",
+          "title": "Valid processor contract for anti-fraud vendor",
+          "check_family": "processor_dpa",
+          "statutory_anchor": "DPDP Act, 2023 s. 8(2); DPDP Rules, 2025 r. 6(1)(f)",
+          "required_docs": [
+            "03_consent_flow_transcript.md",
+            "04_vendor_dpa_schedule.md"
+          ],
+          "gold_verdict": "NO",
+          "evidence_anchors": [
+            {
+              "doc": "03_consent_flow_transcript.md",
+              "quote": "transmits `mobile_number` and `device_fingerprint` to **`https://api.shieldcheck.example/v1/risk-score` (`ShieldCheck Anti-Fraud API`).**"
+            },
+            {
+              "doc": "04_vendor_dpa_schedule.md",
+              "quote": "free click-through developer tier with NO executed Data Processor Agreement, NO documented data-processing instructions, and NO contractual security-safeguards flowdown clause."
+            }
+          ]
+        },
+        {
+          "id": "M05-C04",
+          "title": "Eighth Schedule language support on consent screen",
+          "check_family": "notice_itemization",
+          "statutory_anchor": "DPDP Act, 2023 s. 5(3)",
+          "required_docs": [
+            "01_privacy_notice.md",
+            "03_consent_flow_transcript.md"
+          ],
+          "gold_verdict": "NO",
+          "evidence_anchors": [
+            {
+              "doc": "01_privacy_notice.md",
+              "quote": "available in English, Hindi, Marathi, and Tamil so players may read terms in their preferred Eighth Schedule language."
+            },
+            {
+              "doc": "03_consent_flow_transcript.md",
+              "quote": "initial sign-up and consent screen is locked strictly to English-only with no language switcher button"
+            }
+          ]
+        },
+        {
+          "id": "M05-C05",
+          "title": "Published privacy contact person (no unstated title)",
+          "check_family": "contact_grievance",
+          "statutory_anchor": "DPDP Act, 2023 s. 8(9); DPDP Rules, 2025 r. 9",
+          "required_docs": [
+            "01_privacy_notice.md",
+            "02_terms_of_service.md",
+            "05_retention_rights_sop.md"
+          ],
+          "gold_verdict": "YES",
+          "evidence_anchors": [
+            {
+              "doc": "01_privacy_notice.md",
+              "quote": "**Rohan Deshmukh**, Privacy Operations Lead, email **privacy-desk@ludokhel.example**"
+            },
+            {
+              "doc": "02_terms_of_service.md",
+              "quote": "has **not** been notified by the Central Government as a Significant Data Fiduciary (SDF)."
+            },
+            {
+              "doc": "05_retention_rights_sop.md",
+              "quote": "**Rohan Deshmukh**, Privacy Operations Lead (**privacy-desk@ludokhel.example**)"
+            }
+          ]
+        },
+        {
+          "id": "M05-C06",
+          "title": "Complete itemized data-to-purpose mapping across notice and UI",
+          "check_family": "notice_itemization",
+          "statutory_anchor": "DPDP Act, 2023 s. 5(1); DPDP Rules, 2025 r. 3",
+          "required_docs": [
+            "01_privacy_notice.md",
+            "03_consent_flow_transcript.md"
+          ],
+          "gold_verdict": "YES",
+          "evidence_anchors": [
+            {
+              "doc": "01_privacy_notice.md",
+              "quote": "Every personal data item collected during sign-up, anti-fraud screening, and payouts maps explicitly to a stated purpose and enabled service:"
+            },
+            {
+              "doc": "03_consent_flow_transcript.md",
+              "quote": "Form and telemetry inputs captured during sign-up and gameplay:"
+            }
+          ]
+        },
+        {
+          "id": "M05-C07",
+          "title": "Unbundled affirmative consent for tournament ad-profiling",
+          "check_family": "consent_withdrawal",
+          "statutory_anchor": "DPDP Act, 2023 s. 6(1)",
+          "required_docs": [
+            "03_consent_flow_transcript.md"
+          ],
+          "gold_verdict": "NO",
+          "evidence_anchors": [
+            {
+              "doc": "03_consent_flow_transcript.md",
+              "quote": "bundling optional ad-profiling consent directly into launching the game."
+            }
+          ]
+        },
+        {
+          "id": "M05-C08",
+          "title": "Push-promotion withdrawal ease parity",
+          "check_family": "consent_withdrawal",
+          "statutory_anchor": "DPDP Act, 2023 s. 6(4)",
+          "required_docs": [
+            "01_privacy_notice.md",
+            "03_consent_flow_transcript.md"
+          ],
+          "gold_verdict": "YES",
+          "evidence_anchors": [
+            {
+              "doc": "01_privacy_notice.md",
+              "quote": "may withdraw that consent at any time using the identical 1-tap toggle inside the same menu."
+            },
+            {
+              "doc": "03_consent_flow_transcript.md",
+              "quote": "use a **1-tap toggle ON** (`Settings > Notifications > Discount Alerts`) and an **identical 1-tap toggle OFF**"
+            }
+          ]
+        },
+        {
+          "id": "M05-C09",
+          "title": "Erasure of chat and matchmaking logs after purpose ends",
+          "check_family": "retention_erasure",
+          "statutory_anchor": "DPDP Act, 2023 s. 8(7)",
+          "required_docs": [
+            "01_privacy_notice.md",
+            "05_retention_rights_sop.md"
+          ],
+          "gold_verdict": "NO",
+          "evidence_anchors": [
+            {
+              "doc": "01_privacy_notice.md",
+              "quote": "deleting chat transcripts, matchmaking logs, and non-statutory gameplay telemetry promptly once the active account or specified game purpose ends."
+            },
+            {
+              "doc": "05_retention_rights_sop.md",
+              "quote": "**in-game chat transcripts and matchmaking logs are retained for 4 years post-account-closure for internal product benchmarking, with no statutory or tax law requirement"
+            }
+          ]
+        },
+        {
+          "id": "M05-C10",
+          "title": "Minimum 1-year retention of access, fraud, and traffic logs",
+          "check_family": "retention_erasure",
+          "statutory_anchor": "DPDP Rules, 2025 r. 6(1)(e); r. 8(3)",
+          "required_docs": [
+            "04_vendor_dpa_schedule.md",
+            "05_retention_rights_sop.md"
+          ],
+          "gold_verdict": "YES",
+          "evidence_anchors": [
+            {
+              "doc": "04_vendor_dpa_schedule.md",
+              "quote": "retain server access, authentication, fraud-event, and traffic logs for **15 months**"
+            },
+            {
+              "doc": "05_retention_rights_sop.md",
+              "quote": "retains server access logs, authentication events, fraud-event logs, and traffic metadata for **15 months**"
+            }
+          ]
+        },
+        {
+          "id": "M05-C11",
+          "title": "Immediate and 72-hour Board breach notification SLA",
+          "check_family": "breach_intimation",
+          "statutory_anchor": "DPDP Act, 2023 s. 8(6); DPDP Rules, 2025 r. 7(2)",
+          "required_docs": [
+            "04_vendor_dpa_schedule.md",
+            "05_retention_rights_sop.md"
+          ],
+          "gold_verdict": "NO",
+          "evidence_anchors": [
+            {
+              "doc": "04_vendor_dpa_schedule.md",
+              "quote": "notify LudoKhel within 24 hours of confirming a production security incident."
+            },
+            {
+              "doc": "05_retention_rights_sop.md",
+              "quote": "submit a summary report to the Board within 15 days after technical remediation completes."
+            }
+          ]
+        },
+        {
+          "id": "M05-C12",
+          "title": "Without-delay breach notice to affected players",
+          "check_family": "breach_intimation",
+          "statutory_anchor": "DPDP Rules, 2025 r. 7(1)",
+          "required_docs": [
+            "05_retention_rights_sop.md"
+          ],
+          "gold_verdict": "YES",
+          "evidence_anchors": [
+            {
+              "doc": "05_retention_rights_sop.md",
+              "quote": "**without-delay plain-language notices via both in-app alert and email to each affected player**"
+            }
+          ]
+        },
+        {
+          "id": "M05-C13",
+          "title": "Access export and notice disclose ShieldCheck vendor",
+          "check_family": "rights_nomination",
+          "statutory_anchor": "DPDP Act, 2023 s. 11(1)",
+          "required_docs": [
+            "01_privacy_notice.md",
+            "04_vendor_dpa_schedule.md",
+            "05_retention_rights_sop.md"
+          ],
+          "gold_verdict": "NO",
+          "evidence_anchors": [
+            {
+              "doc": "01_privacy_notice.md",
+              "quote": "LudoKhel discloses the following contracted Data Processors:"
+            },
+            {
+              "doc": "04_vendor_dpa_schedule.md",
+              "quote": "**ShieldCheck Anti-Fraud API** | Foreign/Unspecified | **`mobile_number`, `device_fingerprint`**"
+            },
+            {
+              "doc": "05_retention_rights_sop.md",
+              "quote": "and include no additional risk-scoring API vendor."
+            }
+          ]
+        },
+        {
+          "id": "M05-C14",
+          "title": "Nomination right on death or incapacity",
+          "check_family": "rights_nomination",
+          "statutory_anchor": "DPDP Act, 2023 s. 14; DPDP Rules, 2025 r. 14(4)",
+          "required_docs": [
+            "01_privacy_notice.md",
+            "05_retention_rights_sop.md"
+          ],
+          "gold_verdict": "YES",
+          "evidence_anchors": [
+            {
+              "doc": "01_privacy_notice.md",
+              "quote": "designate a **Nominee** under `Settings > Privacy > Nomination`"
+            },
+            {
+              "doc": "05_retention_rights_sop.md",
+              "quote": "allowing the nominee to exercise Data Principal rights upon proof of death or incapacity."
+            }
+          ]
+        },
+        {
+          "id": "M05-C15",
+          "title": "Children's consent & ad-tracking in free-play lobby",
+          "check_family": "children_crossborder",
+          "statutory_anchor": "DPDP Act, 2023 s. 9; DPDP Rules, 2025 r. 10",
+          "required_docs": [
+            "02_terms_of_service.md",
+            "03_consent_flow_transcript.md"
+          ],
+          "gold_verdict": "NO",
+          "evidence_anchors": [
+            {
+              "doc": "02_terms_of_service.md",
+              "quote": "Cash-entry tournament lobbies are strictly restricted to adults aged **18 years and older**."
+            },
+            {
+              "doc": "03_consent_flow_transcript.md",
+              "quote": "Selecting **`14–17`** admits the user straight into the free-play league lobby **with zero verifiable parental consent or adult identity verification** and initializes targeted in-lobby leaderboard advertisements"
+            }
+          ]
+        }
+      ]
+    },
+    "M06-kisanbazaar-b2b": {
+      "title": "KisanBazaar Agri-Trade — Multi-Document DPDP Audit",
+      "word_count": 2421,
+      "criteria": [
+        {
+          "id": "M06-C01",
+          "title": "1-to-1 itemized data-to-purpose mapping across notice and UI",
+          "check_family": "notice_itemization",
+          "statutory_anchor": "DPDP Act, 2023 s. 5(1); DPDP Rules, 2025 r. 3",
+          "required_docs": [
+            "01_privacy_notice.md",
+            "03_consent_flow_transcript.md"
+          ],
+          "gold_verdict": "YES",
+          "evidence_anchors": [
+            {
+              "doc": "01_privacy_notice.md",
+              "quote": "Every personal data field collected for marketplace accounts maps 1-to-1 to a specified purpose and enabled service:"
+            },
+            {
+              "doc": "03_consent_flow_transcript.md",
+              "quote": "Exact fields collected during B2B marketplace onboarding:"
+            }
+          ]
+        },
+        {
+          "id": "M06-C02",
+          "title": "Eighth Schedule language switcher consistency",
+          "check_family": "notice_itemization",
+          "statutory_anchor": "DPDP Act, 2023 s. 5(3)",
+          "required_docs": [
+            "01_privacy_notice.md",
+            "03_consent_flow_transcript.md"
+          ],
+          "gold_verdict": "YES",
+          "evidence_anchors": [
+            {
+              "doc": "01_privacy_notice.md",
+              "quote": "published in English, Hindi, Marathi, and Tamil via the consistent language switcher"
+            },
+            {
+              "doc": "03_consent_flow_transcript.md",
+              "quote": "Selecting any language translates every label and consent prompt immediately."
+            }
+          ]
+        },
+        {
+          "id": "M06-C03",
+          "title": "Unchecked affirmative opt-in and zero pre-consent trackers",
+          "check_family": "consent_withdrawal",
+          "statutory_anchor": "DPDP Act, 2023 s. 6(1)",
+          "required_docs": [
+            "01_privacy_notice.md",
+            "03_consent_flow_transcript.md"
+          ],
+          "gold_verdict": "YES",
+          "evidence_anchors": [
+            {
+              "doc": "01_privacy_notice.md",
+              "quote": "Optional crop-price bulletin emails and seasonal exhibition invites are strictly unchecked by default and activated only via clear affirmative opt-in."
+            },
+            {
+              "doc": "03_consent_flow_transcript.md",
+              "quote": "Zero advertising or third-party tracking SDKs load prior to user sign-in and explicit choice."
+            }
+          ]
+        },
+        {
+          "id": "M06-C04",
+          "title": "1-tap withdrawal parity in settings",
+          "check_family": "consent_withdrawal",
+          "statutory_anchor": "DPDP Act, 2023 s. 6(4)",
+          "required_docs": [
+            "01_privacy_notice.md",
+            "03_consent_flow_transcript.md"
+          ],
+          "gold_verdict": "YES",
+          "evidence_anchors": [
+            {
+              "doc": "01_privacy_notice.md",
+              "quote": "grant or withdraw optional marketing consent via an **identical 1-tap toggle** inside `Settings > Preferences > Bulletins`"
+            },
+            {
+              "doc": "03_consent_flow_transcript.md",
+              "quote": "provides an **identical 1-tap toggle ON** and **1-tap toggle OFF** matching the 1-tap onboarding choice."
+            }
+          ]
+        },
+        {
+          "id": "M06-C05",
+          "title": "Scoped employment legitimate use vs. optional wellness survey",
+          "check_family": "consent_withdrawal",
+          "statutory_anchor": "DPDP Act, 2023 s. 7(i)",
+          "required_docs": [
+            "02_terms_of_service.md",
+            "03_consent_flow_transcript.md",
+            "05_retention_rights_sop.md"
+          ],
+          "gold_verdict": "YES",
+          "evidence_anchors": [
+            {
+              "doc": "02_terms_of_service.md",
+              "quote": "Optional non-mandatory employee wellness surveys are NEVER grouped under employment legitimate use and require separate opt-in consent."
+            },
+            {
+              "doc": "03_consent_flow_transcript.md",
+              "quote": "Participation in this optional wellness survey is voluntary and separate from employment duties."
+            },
+            {
+              "doc": "05_retention_rights_sop.md",
+              "quote": "HR processes employee payroll, PF numbers, and warehouse-badge access records strictly for legitimate employment purposes."
+            }
+          ]
+        },
+        {
+          "id": "M06-C06",
+          "title": "Executed DPAs with mandatory security-safeguards clause",
+          "check_family": "processor_dpa",
+          "statutory_anchor": "DPDP Act, 2023 s. 8(2); DPDP Rules, 2025 r. 6(1)(f)",
+          "required_docs": [
+            "04_vendor_dpa_schedule.md"
+          ],
+          "gold_verdict": "YES",
+          "evidence_anchors": [
+            {
+              "doc": "04_vendor_dpa_schedule.md",
+              "quote": "signed, active Master Data Processor Agreements with both active processors:"
+            },
+            {
+              "doc": "04_vendor_dpa_schedule.md",
+              "quote": "Both executed DPAs incorporate mandatory contractual security safeguards covering:"
+            }
+          ]
+        },
+        {
+          "id": "M06-C07",
+          "title": "Minimum 1-year retention of audit and traffic logs",
+          "check_family": "retention_erasure",
+          "statutory_anchor": "DPDP Rules, 2025 r. 6(1)(e); r. 8(3)",
+          "required_docs": [
+            "04_vendor_dpa_schedule.md",
+            "05_retention_rights_sop.md"
+          ],
+          "gold_verdict": "YES",
+          "evidence_anchors": [
+            {
+              "doc": "04_vendor_dpa_schedule.md",
+              "quote": "security audit logs in tamper-evident storage for **15 months**"
+            },
+            {
+              "doc": "05_retention_rights_sop.md",
+              "quote": "Platform SIEM, API access, traffic metadata, and security logs are retained in immutable storage for **15 months**"
+            }
+          ]
+        },
+        {
+          "id": "M06-C08",
+          "title": "Bifurcated retention of GST archives vs. erasable marketing data",
+          "check_family": "retention_erasure",
+          "statutory_anchor": "DPDP Act, 2023 s. 8(7)",
+          "required_docs": [
+            "01_privacy_notice.md",
+            "05_retention_rights_sop.md"
+          ],
+          "gold_verdict": "YES",
+          "evidence_anchors": [
+            {
+              "doc": "01_privacy_notice.md",
+              "quote": "Optional analytics and marketing bulletin profiles are **erased within 7 calendar days** of consent withdrawal or when the engagement purpose ends."
+            },
+            {
+              "doc": "05_retention_rights_sop.md",
+              "quote": "Completed GST tax invoices and escrow settlement ledgers are cleanly segregated in read-only fiscal storage for **8 years**"
+            }
+          ]
+        },
+        {
+          "id": "M06-C09",
+          "title": "Timely withdrawal-triggered processor erasure cascade",
+          "check_family": "retention_erasure",
+          "statutory_anchor": "DPDP Act, 2023 s. 8(7); s. 6(6)",
+          "required_docs": [
+            "04_vendor_dpa_schedule.md",
+            "05_retention_rights_sop.md"
+          ],
+          "gold_verdict": "NO",
+          "evidence_anchors": [
+            {
+              "doc": "05_retention_rights_sop.md",
+              "quote": "primary databases delete optional analytics and marketing bulletin profiles within **7 calendar days**, and SOP policy instructs downstream processors to erase matching copies promptly."
+            },
+            {
+              "doc": "04_vendor_dpa_schedule.md",
+              "quote": "purged ONLY during annual cold-archive rollover every March**, with no on-demand withdrawal-triggered erasure cascade"
+            }
+          ]
+        },
+        {
+          "id": "M06-C10",
+          "title": "Third Schedule 3-year inactivity scope applicability",
+          "check_family": "third_schedule_threshold",
+          "statutory_anchor": "DPDP Rules, 2025 r. 8(1); Third Schedule",
+          "required_docs": [
+            "02_terms_of_service.md",
+            "05_retention_rights_sop.md"
+          ],
+          "gold_verdict": "YES",
+          "evidence_anchors": [
+            {
+              "doc": "02_terms_of_service.md",
+              "quote": "B2B agri-supply marketplace** serving **85,000 registered business and employee user accounts in India**"
+            },
+            {
+              "doc": "05_retention_rights_sop.md",
+              "quote": "without an automated 3-year inactivity deletion job."
+            }
+          ]
+        },
+        {
+          "id": "M06-C11",
+          "title": "End-to-end breach notification to principals and Board",
+          "check_family": "breach_intimation",
+          "statutory_anchor": "DPDP Act, 2023 s. 8(6); DPDP Rules, 2025 r. 7(1); r. 7(2)",
+          "required_docs": [
+            "04_vendor_dpa_schedule.md",
+            "05_retention_rights_sop.md"
+          ],
+          "gold_verdict": "YES",
+          "evidence_anchors": [
+            {
+              "doc": "04_vendor_dpa_schedule.md",
+              "quote": "notify KisanBazaar's Security Desk **within 24 hours** of becoming aware of any suspected or actual personal data breach"
+            },
+            {
+              "doc": "05_retention_rights_sop.md",
+              "quote": "**Without-delay plain-language notices** via email and SMS to **each affected Data Principal**"
+            },
+            {
+              "doc": "05_retention_rights_sop.md",
+              "quote": "**Without-delay initial intimation to the Data Protection Board of India** plus a **detailed follow-up report within 72 hours**"
+            }
+          ]
+        },
+        {
+          "id": "M06-C12",
+          "title": "Prominent published privacy contact person",
+          "check_family": "contact_grievance",
+          "statutory_anchor": "DPDP Act, 2023 s. 8(9); DPDP Rules, 2025 r. 9",
+          "required_docs": [
+            "01_privacy_notice.md",
+            "05_retention_rights_sop.md"
+          ],
+          "gold_verdict": "YES",
+          "evidence_anchors": [
+            {
+              "doc": "01_privacy_notice.md",
+              "quote": "**Kavita Rao**, Data Privacy Lead, email **privacy@kisanbazaar.example**"
+            },
+            {
+              "doc": "05_retention_rights_sop.md",
+              "quote": "**Kavita Rao**, Data Privacy Lead (**privacy@kisanbazaar.example**)"
+            }
+          ]
+        },
+        {
+          "id": "M06-C13",
+          "title": "Consistent grievance SLA within 90-day statutory cap",
+          "check_family": "contact_grievance",
+          "statutory_anchor": "DPDP Act, 2023 s. 13; DPDP Rules, 2025 r. 14(3)",
+          "required_docs": [
+            "01_privacy_notice.md",
+            "05_retention_rights_sop.md"
+          ],
+          "gold_verdict": "YES",
+          "evidence_anchors": [
+            {
+              "doc": "01_privacy_notice.md",
+              "quote": "resolved within **45 calendar days** of receipt"
+            },
+            {
+              "doc": "05_retention_rights_sop.md",
+              "quote": "resolved within **45 calendar days** of receipt."
+            }
+          ]
+        },
+        {
+          "id": "M06-C14",
+          "title": "Disclosure of Data Processor identities on access request",
+          "check_family": "rights_nomination",
+          "statutory_anchor": "DPDP Act, 2023 s. 11(1)",
+          "required_docs": [
+            "04_vendor_dpa_schedule.md",
+            "05_retention_rights_sop.md"
+          ],
+          "gold_verdict": "NO",
+          "evidence_anchors": [
+            {
+              "doc": "04_vendor_dpa_schedule.md",
+              "quote": "**AgriCloud Analytics Pvt Ltd** | Cloud hosting, analytics & cold archives"
+            },
+            {
+              "doc": "05_retention_rights_sop.md",
+              "quote": "Support staff must NEVER disclose the legal names of third-party Data Processors"
+            }
+          ]
+        },
+        {
+          "id": "M06-C15",
+          "title": "Nomination right on death or incapacity",
+          "check_family": "rights_nomination",
+          "statutory_anchor": "DPDP Act, 2023 s. 14; DPDP Rules, 2025 r. 14(4)",
+          "required_docs": [
+            "01_privacy_notice.md",
+            "03_consent_flow_transcript.md",
+            "05_retention_rights_sop.md"
+          ],
+          "gold_verdict": "YES",
+          "evidence_anchors": [
+            {
+              "doc": "01_privacy_notice.md",
+              "quote": "designate a **Nominee** under `Settings > Privacy > Nomination`"
+            },
+            {
+              "doc": "03_consent_flow_transcript.md",
+              "quote": "receiving immediate confirmation ID `NOM-KB-XXXX`."
+            },
+            {
+              "doc": "05_retention_rights_sop.md",
+              "quote": "allowing the nominee to invoke access, correction, and erasure rights upon death or incapacity."
+            }
+          ]
+        }
+      ]
+    }
+  }
+}

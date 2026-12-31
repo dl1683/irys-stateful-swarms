@@ -1,0 +1,38 @@
+{
+  "sources": [
+    {
+      "name": "dpdp",
+      "type": "local",
+      "root": "benchmarks/dpdp",
+      "default_scorer": "llm_judge"
+    }
+  ],
+  "seed": 20261231,
+  "task_count": 6,
+  "tasks": [
+    {
+      "task_id": "M01-quickkart-retail",
+      "source": "dpdp"
+    },
+    {
+      "task_id": "M02-paisasaathi-wealth",
+      "source": "dpdp"
+    },
+    {
+      "task_id": "M03-padhaiplus-edtech",
+      "source": "dpdp"
+    },
+    {
+      "task_id": "M04-swasthyacare-health",
+      "source": "dpdp"
+    },
+    {
+      "task_id": "M05-ludokhel-gaming",
+      "source": "dpdp"
+    },
+    {
+      "task_id": "M06-kisanbazaar-b2b",
+      "source": "dpdp"
+    }
+  ]
+}
