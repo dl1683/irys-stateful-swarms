@@ -1,7 +1,7 @@
 {
   "name": "blackboard-mcp",
-  "description": "Persistent, typed, provenance-tracked blackboard reasoning for AI agents. Zero API calls, zero cost.",
-  "version": "0.2.0",
+  "description": "Persistent event-sourced blackboard recording and measurement.",
+  "version": "1.0.0",
   "author": {
     "name": "Irys"
   },

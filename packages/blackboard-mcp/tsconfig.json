@@ -10,5 +10,11 @@
     "skipLibCheck": true,
     "declaration": true
   },
-  "include": ["src/**/*"]
+  "include": [
+    "src/index.ts",
+    "src/logic.ts",
+    "src/store.ts",
+    "src/types.ts",
+    "src/render/html.ts"
+  ]
 }

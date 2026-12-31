@@ -6,11 +6,7 @@ var __getOwnPropNames = Object.getOwnPropertyNames;
 var __getProtoOf = Object.getPrototypeOf;
 var __hasOwnProp = Object.prototype.hasOwnProperty;
 var __commonJS = (cb, mod) => function __require() {
-  try {
-    return mod || (0, cb[__getOwnPropNames(cb)[0]])((mod = { exports: {} }).exports, mod), mod.exports;
-  } catch (e) {
-    throw mod = 0, e;
-  }
+  return mod || (0, cb[__getOwnPropNames(cb)[0]])((mod = { exports: {} }).exports, mod), mod.exports;
 };
 var __export = (target, all) => {
   for (var name in all)
@@ -2984,7 +2980,7 @@ var require_compile = __commonJS({
       const schOrFunc = root.refs[ref];
       if (schOrFunc)
         return schOrFunc;
-      let _sch = resolve.call(this, root, ref);
+      let _sch = resolve2.call(this, root, ref);
       if (_sch === void 0) {
         const schema = (_a = root.localRefs) === null || _a === void 0 ? void 0 : _a[ref];
         const { schemaId } = this.opts;
@@ -3011,7 +3007,7 @@ var require_compile = __commonJS({
     function sameSchemaEnv(s1, s2) {
       return s1.schema === s2.schema && s1.root === s2.root && s1.baseId === s2.baseId;
     }
-    function resolve(root, ref) {
+    function resolve2(root, ref) {
       let sch;
       while (typeof (sch = this.refs[ref]) == "string")
         ref = sch;
@@ -3642,55 +3638,55 @@ var require_fast_uri = __commonJS({
       }
       return uri;
     }
-    function resolve(baseURI, relativeURI, options) {
+    function resolve2(baseURI, relativeURI, options) {
       const schemelessOptions = options ? Object.assign({ scheme: "null" }, options) : { scheme: "null" };
       const resolved = resolveComponent(parse3(baseURI, schemelessOptions), parse3(relativeURI, schemelessOptions), schemelessOptions, true);
       schemelessOptions.skipEscape = true;
       return serialize(resolved, schemelessOptions);
     }
-    function resolveComponent(base, relative, options, skipNormalization) {
+    function resolveComponent(base, relative2, options, skipNormalization) {
       const target = {};
       if (!skipNormalization) {
         base = parse3(serialize(base, options), options);
-        relative = parse3(serialize(relative, options), options);
+        relative2 = parse3(serialize(relative2, options), options);
       }
       options = options || {};
-      if (!options.tolerant && relative.scheme) {
-        target.scheme = relative.scheme;
-        target.userinfo = relative.userinfo;
-        target.host = relative.host;
-        target.port = relative.port;
-        target.path = removeDotSegments(relative.path || "");
-        target.query = relative.query;
+      if (!options.tolerant && relative2.scheme) {
+        target.scheme = relative2.scheme;
+        target.userinfo = relative2.userinfo;
+        target.host = relative2.host;
+        target.port = relative2.port;
+        target.path = removeDotSegments(relative2.path || "");
+        target.query = relative2.query;
       } else {
-        if (relative.userinfo !== void 0 || relative.host !== void 0 || relative.port !== void 0) {
-          target.userinfo = relative.userinfo;
-          target.host = relative.host;
-          target.port = relative.port;
-          target.path = removeDotSegments(relative.path || "");
-          target.query = relative.query;
+        if (relative2.userinfo !== void 0 || relative2.host !== void 0 || relative2.port !== void 0) {
+          target.userinfo = relative2.userinfo;
+          target.host = relative2.host;
+          target.port = relative2.port;
+          target.path = removeDotSegments(relative2.path || "");
+          target.query = relative2.query;
         } else {
-          if (!relative.path) {
+          if (!relative2.path) {
             target.path = base.path;
-            if (relative.query !== void 0) {
-              target.query = relative.query;
+            if (relative2.query !== void 0) {
+              target.query = relative2.query;
             } else {
               target.query = base.query;
             }
           } else {
-            if (relative.path[0] === "/") {
-              target.path = removeDotSegments(relative.path);
+            if (relative2.path[0] === "/") {
+              target.path = removeDotSegments(relative2.path);
             } else {
               if ((base.userinfo !== void 0 || base.host !== void 0 || base.port !== void 0) && !base.path) {
-                target.path = "/" + relative.path;
+                target.path = "/" + relative2.path;
               } else if (!base.path) {
-                target.path = relative.path;
+                target.path = relative2.path;
               } else {
-                target.path = base.path.slice(0, base.path.lastIndexOf("/") + 1) + relative.path;
+                target.path = base.path.slice(0, base.path.lastIndexOf("/") + 1) + relative2.path;
               }
               target.path = removeDotSegments(target.path);
             }
-            target.query = relative.query;
+            target.query = relative2.query;
           }
           target.userinfo = base.userinfo;
           target.host = base.host;
@@ -3698,7 +3694,7 @@ var require_fast_uri = __commonJS({
         }
         target.scheme = base.scheme;
       }
-      target.fragment = relative.fragment;
+      target.fragment = relative2.fragment;
       return target;
     }
     function equal(uriA, uriB, options) {
@@ -3900,7 +3896,7 @@ var require_fast_uri = __commonJS({
     var fastUri = {
       SCHEMES,
       normalize,
-      resolve,
+      resolve: resolve2,
       resolveComponent,
       equal,
       serialize,
@@ -10717,7 +10713,7 @@ ZodNaN.create = (params) => {
     ...processCreateParams(params)
   });
 };
-var BRAND = /* @__PURE__ */ Symbol("zod_brand");
+var BRAND = Symbol("zod_brand");
 var ZodBranded = class extends ZodType {
   _parse(input) {
     const { ctx } = this._processInputParams(input);
@@ -10919,14 +10915,14 @@ var ostring = () => stringType().optional();
 var onumber = () => numberType().optional();
 var oboolean = () => booleanType().optional();
 var coerce = {
-  string: ((arg) => ZodString.create({ ...arg, coerce: true })),
-  number: ((arg) => ZodNumber.create({ ...arg, coerce: true })),
-  boolean: ((arg) => ZodBoolean.create({
+  string: (arg) => ZodString.create({ ...arg, coerce: true }),
+  number: (arg) => ZodNumber.create({ ...arg, coerce: true }),
+  boolean: (arg) => ZodBoolean.create({
     ...arg,
     coerce: true
-  })),
-  bigint: ((arg) => ZodBigInt.create({ ...arg, coerce: true })),
-  date: ((arg) => ZodDate.create({ ...arg, coerce: true }))
+  }),
+  bigint: (arg) => ZodBigInt.create({ ...arg, coerce: true }),
+  date: (arg) => ZodDate.create({ ...arg, coerce: true })
 };
 var NEVER = INVALID;
 
@@ -10977,6 +10973,7 @@ function $constructor(name, initializer3, params) {
   Object.defineProperty(_, "name", { value: name });
   return _;
 }
+var $brand = Symbol("zod_brand");
 var $ZodAsyncError = class extends Error {
   constructor() {
     super(`Encountered Promise during synchronous parse. Use .parseAsync() instead.`);
@@ -13480,6 +13477,8 @@ function en_default2() {
 }
 
 // node_modules/zod/v4/core/registries.js
+var $output = Symbol("ZodOutput");
+var $input = Symbol("ZodInput");
 var $ZodRegistry = class {
   constructor() {
     this._map = /* @__PURE__ */ new Map();
@@ -14757,10 +14756,10 @@ var ZodMiniType = /* @__PURE__ */ $constructor("ZodMiniType", (inst, def) => {
   };
   inst.clone = (_def, params) => clone(inst, _def, params);
   inst.brand = () => inst;
-  inst.register = ((reg, meta) => {
+  inst.register = (reg, meta) => {
     reg.add(inst, meta);
     return inst;
-  });
+  };
 });
 var ZodMiniObject = /* @__PURE__ */ $constructor("ZodMiniObject", (inst, def) => {
   $ZodObject.init(inst, def);
@@ -15023,10 +15022,10 @@ var ZodType2 = /* @__PURE__ */ $constructor("ZodType", (inst, def) => {
   };
   inst.clone = (def2, params) => clone(inst, def2, params);
   inst.brand = () => inst;
-  inst.register = ((reg, meta) => {
+  inst.register = (reg, meta) => {
     reg.add(inst, meta);
     return inst;
-  });
+  };
   inst.parse = (data, params) => parse2(inst, data, params, { callee: inst.parse });
   inst.safeParse = (data, params) => safeParse3(inst, data, params);
   inst.parseAsync = async (data, params) => parseAsync2(inst, data, params, { callee: inst.parseAsync });
@@ -17155,7 +17154,7 @@ function isTerminal(status) {
 }
 
 // node_modules/zod-to-json-schema/dist/esm/Options.js
-var ignoreOverride = /* @__PURE__ */ Symbol("Let zodToJsonSchema decide on which parser to use");
+var ignoreOverride = Symbol("Let zodToJsonSchema decide on which parser to use");
 var defaultOptions = {
   name: void 0,
   $refStrategy: "root",
@@ -18980,7 +18979,7 @@ var Protocol = class {
           return;
         }
         const pollInterval = task2.pollInterval ?? this._options?.defaultTaskPollInterval ?? 1e3;
-        await new Promise((resolve) => setTimeout(resolve, pollInterval));
+        await new Promise((resolve2) => setTimeout(resolve2, pollInterval));
         options?.signal?.throwIfAborted();
       }
     } catch (error2) {
@@ -18997,7 +18996,7 @@ var Protocol = class {
    */
   request(request, resultSchema, options) {
     const { relatedRequestId, resumptionToken, onresumptiontoken, task, relatedTask } = options ?? {};
-    return new Promise((resolve, reject) => {
+    return new Promise((resolve2, reject) => {
       const earlyReject = (error2) => {
         reject(error2);
       };
@@ -19075,7 +19074,7 @@ var Protocol = class {
           if (!parseResult.success) {
             reject(parseResult.error);
           } else {
-            resolve(parseResult.data);
+            resolve2(parseResult.data);
           }
         } catch (error2) {
           reject(error2);
@@ -19336,12 +19335,12 @@ var Protocol = class {
       }
     } catch {
     }
-    return new Promise((resolve, reject) => {
+    return new Promise((resolve2, reject) => {
       if (signal.aborted) {
         reject(new McpError(ErrorCode.InvalidRequest, "Request cancelled"));
         return;
       }
-      const timeoutId = setTimeout(resolve, interval);
+      const timeoutId = setTimeout(resolve2, interval);
       signal.addEventListener("abort", () => {
         clearTimeout(timeoutId);
         reject(new McpError(ErrorCode.InvalidRequest, "Request cancelled"));
@@ -20131,7 +20130,7 @@ var Server = class extends Protocol {
 };
 
 // node_modules/@modelcontextprotocol/sdk/dist/esm/server/completable.js
-var COMPLETABLE_SYMBOL = /* @__PURE__ */ Symbol.for("mcp.completable");
+var COMPLETABLE_SYMBOL = Symbol.for("mcp.completable");
 function isCompletable(schema) {
   return !!schema && typeof schema === "object" && COMPLETABLE_SYMBOL in schema;
 }
@@ -20441,7 +20440,7 @@ var McpServer = class {
     let task = createTaskResult.task;
     const pollInterval = task.pollInterval ?? 5e3;
     while (task.status !== "completed" && task.status !== "failed" && task.status !== "cancelled") {
-      await new Promise((resolve) => setTimeout(resolve, pollInterval));
+      await new Promise((resolve2) => setTimeout(resolve2, pollInterval));
       const updatedTask = await extra.taskStore.getTask(taskId);
       if (!updatedTask) {
         throw new McpError(ErrorCode.InternalError, `Task ${taskId} not found during polling`);
@@ -21090,3904 +21089,1129 @@ var StdioServerTransport = class {
     this.onclose?.();
   }
   send(message) {
-    return new Promise((resolve) => {
+    return new Promise((resolve2) => {
       const json = serializeMessage(message);
       if (this._stdout.write(json)) {
-        resolve();
+        resolve2();
       } else {
-        this._stdout.once("drain", resolve);
+        this._stdout.once("drain", resolve2);
       }
     });
   }
 };
 
 // src/index.ts
-import { randomUUID } from "crypto";
-import { mkdirSync as mkdirSync2, writeFileSync as writeFileSync2 } from "fs";
 import { join as join2 } from "path";
 
+// src/logic.ts
+import { createHash } from "crypto";
+
+// src/types.ts
+var SCHEMA_VERSION = 3;
+
+// src/logic.ts
+var RECORD_TYPES = /* @__PURE__ */ new Set(["claim", "decision", "challenge", "resolution", "observation"]);
+function strings(value) {
+  return Array.isArray(value) ? value.filter((item) => typeof item === "string") : [];
+}
+function parseLinks(value) {
+  return Array.isArray(value) ? value.flatMap((item) => {
+    if (!item || typeof item !== "object") return [];
+    const link = item;
+    return typeof link.target_id === "string" ? [{ target_id: link.target_id, kind: String(link.kind || "related") }] : [];
+  }) : [];
+}
+function nextRecordId(board) {
+  const id = `r${board.next_record_num}`;
+  board.next_record_num++;
+  return id;
+}
+function makeRecord(payload, event, id, forcedType) {
+  const rawType = String(payload.type || "observation");
+  const type = forcedType || (RECORD_TYPES.has(rawType) ? rawType : "observation");
+  const provenance = payload.provenance || {};
+  const verification = ["verified", "failed", "unknown"].includes(String(provenance.verification_status)) ? String(provenance.verification_status) : "unknown";
+  return {
+    id,
+    type,
+    content: String(payload.content || ""),
+    status: "active",
+    target_ids: strings(payload.target_ids),
+    anchors: strings(payload.anchors),
+    provenance: {
+      source_id: String(provenance.source_id || ""),
+      quote: String(provenance.quote || ""),
+      atlas_ptr: String(provenance.atlas_ptr || ""),
+      verification_status: verification
+    },
+    closure_basis: strings(payload.closure_basis),
+    evidence_refs: strings(payload.evidence_refs),
+    links: parseLinks(payload.links),
+    constraint_ids: strings(payload.constraint_ids),
+    created_event_id: event.event_id,
+    updated_event_id: event.event_id
+  };
+}
+function reopenDecisions(board, event) {
+  const byId = new Map(board.records.map((record2) => [record2.id, record2]));
+  for (const decision of board.records) {
+    if (decision.type !== "decision" || decision.status === "withdrawn" || decision.status === "reopened") continue;
+    const invalidBasis = decision.closure_basis.some((id) => {
+      const status = byId.get(id)?.status;
+      return status === "withdrawn" || status === "disputed";
+    });
+    if (invalidBasis) {
+      decision.status = "reopened";
+      decision.reopened_by_event_id = event.event_id;
+      decision.updated_event_id = event.event_id;
+    }
+  }
+}
+function targetRecord(board, payload) {
+  const id = String(payload.record_id || "");
+  const record2 = board.records.find((item) => item.id === id);
+  if (!record2) throw new Error(`Record not found: ${id}`);
+  return record2;
+}
+function createBoard(payload, event) {
+  const atlas = payload.atlas && typeof payload.atlas === "object" ? payload.atlas : null;
+  return {
+    schema_version: SCHEMA_VERSION,
+    id: String(payload.id || ""),
+    task: String(payload.task || ""),
+    constraints: strings(payload.constraints),
+    atlas: atlas ? {
+      corpus_dir: String(atlas.corpus_dir || ""),
+      gen_cursor: String(atlas.gen_cursor || "")
+    } : null,
+    revision: event.revision,
+    next_record_num: 1,
+    records: [],
+    created_at: event.created_at,
+    updated_at: event.created_at,
+    last_event_id: event.event_id
+  };
+}
+function isOpenChallenge(record2) {
+  return record2.type === "challenge" && record2.status !== "withdrawn" && record2.status !== "resolved";
+}
+function challengesRecord(challenge, targetId) {
+  return challenge.target_ids.includes(targetId) || challenge.links.some((link) => link.target_id === targetId && link.kind === "challenges");
+}
+function reevaluateChallengedRecord(board, challenge, event) {
+  const challengedId = challenge.links.find((link) => link.kind === "challenges")?.target_id || challenge.target_ids[0];
+  const challenged = board.records.find((record2) => record2.id === challengedId);
+  if (!challenged || challenged.status !== "disputed") return;
+  const hasOpenChallenge = board.records.some((record2) => record2.id !== challenge.id && isOpenChallenge(record2) && challengesRecord(record2, challenged.id));
+  challenged.status = hasOpenChallenge ? "disputed" : "active";
+  challenged.updated_event_id = event.event_id;
+}
+function applyEvent(board, event) {
+  if (event.action === "open") {
+    if (board) throw new Error("Duplicate open event");
+    return createBoard(event.payload, event);
+  }
+  if (event.action === "legacy_migration") {
+    return migrateLegacy(event.payload.snapshot, event);
+  }
+  if (!board) throw new Error("Event log has no opening snapshot");
+  const next = structuredClone(board);
+  next.revision = event.revision;
+  next.updated_at = event.created_at;
+  next.last_event_id = event.event_id;
+  if (event.action === "record") {
+    next.records.push(makeRecord(event.payload, event, nextRecordId(next)));
+  } else if (event.action === "challenge") {
+    const target = targetRecord(next, event.payload);
+    const challenge = makeRecord(event.payload, event, nextRecordId(next), "challenge");
+    challenge.target_ids = [target.id];
+    challenge.links = [{ target_id: target.id, kind: "challenges" }];
+    next.records.push(challenge);
+    if (target.status !== "withdrawn") {
+      target.status = "disputed";
+      target.updated_event_id = event.event_id;
+    }
+  } else if (event.action === "withdraw" || event.action === "dispute") {
+    const target = targetRecord(next, event.payload);
+    if (event.action === "withdraw") {
+      target.status = "withdrawn";
+      target.updated_event_id = event.event_id;
+      if (target.type === "challenge") {
+        reevaluateChallengedRecord(next, target, event);
+      }
+    } else if (target.status !== "withdrawn") {
+      target.status = "disputed";
+      target.updated_event_id = event.event_id;
+    }
+  } else if (event.action === "resolve") {
+    const target = targetRecord(next, event.payload);
+    const resolution = makeRecord(event.payload, event, nextRecordId(next), "resolution");
+    resolution.target_ids = [target.id];
+    resolution.links = [{ target_id: target.id, kind: "resolves" }];
+    next.records.push(resolution);
+    target.status = "resolved";
+    target.updated_event_id = event.event_id;
+    if (target.type === "challenge") {
+      reevaluateChallengedRecord(next, target, event);
+    } else {
+      for (const challenge of next.records) {
+        if (isOpenChallenge(challenge) && challengesRecord(challenge, target.id)) {
+          challenge.status = "resolved";
+          challenge.updated_event_id = event.event_id;
+        }
+      }
+    }
+  }
+  reopenDecisions(next, event);
+  return next;
+}
+function migrateLegacy(snapshot, event) {
+  if (!snapshot || typeof snapshot !== "object") throw new Error("Legacy snapshot is not an object");
+  const raw = snapshot;
+  const version2 = Number(raw.schema_version || 1);
+  if (version2 > SCHEMA_VERSION) throw new Error(`Unsupported schema_version: ${version2}`);
+  const base = createBoard({
+    id: raw.id || raw.blackboard_id,
+    task: raw.task || "",
+    constraints: raw.constraints || [],
+    atlas: raw.atlas || null
+  }, event);
+  const entries = Array.isArray(raw.entries) ? raw.entries : Array.isArray(raw.records) ? raw.records : [];
+  base.records = entries.flatMap((value, index) => {
+    if (!value || typeof value !== "object") return [];
+    const old = value;
+    const source = old.provenance || old.source || {};
+    const oldStatus = String(old.status || "active");
+    const status = oldStatus === "retracted" || oldStatus === "superseded" ? "withdrawn" : ["active", "withdrawn", "disputed", "resolved", "reopened"].includes(oldStatus) ? oldStatus : "active";
+    const oldType = String(old.type || "observation");
+    const type = RECORD_TYPES.has(oldType) ? oldType : oldType === "observation" ? "observation" : "claim";
+    const evidence = String(source.quote || source.evidence || "");
+    const links = parseLinks(old.links);
+    for (const [field, kind] of [
+      ["supports_entries", "supports"],
+      ["contradicts_entries", "contradicts"],
+      ["supersedes_entries", "supersedes"],
+      ["addresses_signals", "addresses"],
+      ["opens_questions", "opens"]
+    ]) {
+      for (const target_id of strings(old[field])) links.push({ target_id, kind });
+    }
+    return [{
+      id: String(old.id || `legacy_${index + 1}`),
+      type,
+      content: String(old.content || ""),
+      status,
+      target_ids: strings(old.target_ids),
+      anchors: evidence ? [evidence] : strings(old.anchors),
+      provenance: {
+        source_id: String(source.source_id || source.document || ""),
+        quote: evidence,
+        atlas_ptr: String(source.atlas_ptr || ""),
+        verification_status: "unknown"
+      },
+      closure_basis: strings(old.closure_basis),
+      evidence_refs: strings(old.evidence_refs),
+      links,
+      constraint_ids: strings(old.constraint_ids),
+      created_event_id: event.event_id,
+      updated_event_id: event.event_id
+    }];
+  });
+  const migratedNext = base.records.reduce((next, record2) => {
+    const match = /^r(\d+)$/.exec(record2.id);
+    return match ? Math.max(next, Number(match[1]) + 1) : next;
+  }, 1);
+  const savedNext = Number(raw.next_record_num);
+  base.next_record_num = Number.isSafeInteger(savedNext) && savedNext > 0 ? Math.max(migratedNext, savedNext) : migratedNext;
+  return base;
+}
+function grounding(record2) {
+  if (record2.provenance.verification_status === "failed") return "failed";
+  if (record2.provenance.verification_status !== "verified") return "unknown";
+  return record2.provenance.source_id && (record2.provenance.quote || record2.provenance.atlas_ptr) ? "verified" : "unknown";
+}
+function boardDigest(board) {
+  return createHash("sha256").update(JSON.stringify(board)).digest("hex");
+}
+function publicError(error2, fallback = "store_error") {
+  if (error2 && typeof error2 === "object" && "code" in error2 && "message" in error2) {
+    return { code: String(error2.code), message: String(error2.message) };
+  }
+  return { code: fallback, message: error2 instanceof Error ? error2.message : String(error2) };
+}
+
 // src/store.ts
-import { mkdirSync, writeFileSync, readFileSync, existsSync, readdirSync, renameSync } from "fs";
-import { join } from "path";
-var PROJECT_DIR = process.env.CLAUDE_PROJECT_DIR || process.cwd();
-var STORE_ROOT = join(PROJECT_DIR, ".blackboard");
-var blackboards = /* @__PURE__ */ new Map();
-var entryCounter = 0;
-var signalCounter = 0;
-function genEntryId() {
-  return `e${++entryCounter}`;
-}
-function genSignalId() {
-  return `s${++signalCounter}`;
-}
-function stateDir(bbId) {
-  const d = join(STORE_ROOT, bbId);
-  mkdirSync(d, { recursive: true });
-  return d;
-}
-function saveState(bb) {
-  const d = stateDir(bb.id);
-  bb.updated_at = (/* @__PURE__ */ new Date()).toISOString();
-  const tmp = join(d, "state.tmp");
-  const target = join(d, "state.json");
-  writeFileSync(tmp, JSON.stringify(bb, null, 2), "utf-8");
-  renameSync(tmp, target);
-}
-function loadState(bbId) {
-  if (blackboards.has(bbId)) return blackboards.get(bbId);
-  const f = join(stateDir(bbId), "state.json");
-  if (!existsSync(f)) return null;
-  const bb = JSON.parse(readFileSync(f, "utf-8"));
-  blackboards.set(bbId, bb);
-  for (const e of bb.entries) {
-    const n = parseInt(e.id.slice(1));
-    if (n > entryCounter) entryCounter = n;
+import {
+  appendFileSync,
+  closeSync,
+  existsSync,
+  fsyncSync,
+  linkSync,
+  lstatSync,
+  mkdirSync,
+  openSync,
+  readFileSync,
+  readdirSync,
+  realpathSync,
+  renameSync,
+  statSync,
+  truncateSync,
+  unlinkSync,
+  writeFileSync
+} from "fs";
+import { createHash as createHash2, randomUUID } from "crypto";
+import { hostname as hostname2 } from "os";
+import { basename, dirname, isAbsolute, join, relative, resolve, sep } from "path";
+var ID_PATTERN = /^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$/;
+var RESERVED = /^(CON|PRN|AUX|NUL|COM[1-9]|LPT[1-9])$/i;
+var LOCK_WAIT_MS = 1e4;
+var LOCK_STALE_MS = 3e4;
+var StoreFailure = class extends Error {
+  constructor(code, message) {
+    super(message);
+    this.code = code;
   }
-  for (const s of bb.signals) {
-    const n = parseInt(s.id.slice(1));
-    if (n > signalCounter) signalCounter = n;
-  }
-  return bb;
+};
+function rootDir() {
+  return resolve(process.env.BLACKBOARD_PROJECT_DIR || process.env.CLAUDE_PROJECT_DIR || process.cwd(), ".blackboard");
 }
-function listAllBlackboards() {
-  const results = [];
-  if (existsSync(STORE_ROOT)) {
-    for (const name of readdirSync(STORE_ROOT)) {
-      const f = join(STORE_ROOT, name, "state.json");
-      if (existsSync(f)) {
+function inside(root, candidate) {
+  const rel = relative(root, candidate);
+  return rel.length > 0 && rel !== ".." && !rel.startsWith(`..${sep}`) && !isAbsolute(rel);
+}
+function validateId(id) {
+  if (!ID_PATTERN.test(id)) throw new StoreFailure("invalid_id", "Invalid blackboard ID");
+  if (RESERVED.test(id)) throw new StoreFailure("reserved_id", "Reserved Windows blackboard ID");
+}
+function resolveBoardDir(id, options = {}) {
+  try {
+    validateId(id);
+    const root = rootDir();
+    if (options.create) mkdirSync(root, { recursive: true });
+    const candidate = resolve(root, id);
+    if (!inside(resolve(root), candidate)) throw new StoreFailure("invalid_id", "Invalid blackboard path");
+    if (existsSync(root)) {
+      const realRoot = realpathSync(root);
+      if (existsSync(candidate)) {
+        if (lstatSync(candidate).isSymbolicLink()) {
+          throw new StoreFailure("path_escape", "Blackboard path may not be a link or junction");
+        }
+        const realCandidate = realpathSync(candidate);
+        if (!inside(realRoot, realCandidate)) {
+          throw new StoreFailure("path_escape", "Blackboard path escapes the store root");
+        }
+        return { ok: true, value: realCandidate };
+      }
+      if (!inside(realRoot, resolve(realRoot, id))) {
+        throw new StoreFailure("path_escape", "Blackboard path escapes the store root");
+      }
+    }
+    if (options.create) {
+      mkdirSync(candidate, { recursive: true });
+      const realRoot = realpathSync(root);
+      const realCandidate = realpathSync(candidate);
+      if (!inside(realRoot, realCandidate)) {
+        throw new StoreFailure("path_escape", "Blackboard path escapes the store root");
+      }
+      return { ok: true, value: realCandidate };
+    }
+    return { ok: true, value: candidate };
+  } catch (error2) {
+    return { ok: false, error: publicError(error2, "path_error") };
+  }
+}
+function sleep(ms) {
+  Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, ms);
+}
+function pidAlive(pid) {
+  if (!Number.isInteger(pid) || pid <= 0) return false;
+  if (pid === process.pid) return true;
+  try {
+    process.kill(pid, 0);
+    return true;
+  } catch (error2) {
+    return !(error2 && typeof error2 === "object" && "code" in error2 && error2.code === "ESRCH");
+  }
+}
+function createExclusiveAtomic(dir, targetPath, payload) {
+  const staging = join(dir, `.tmp.${process.pid}.${randomUUID()}`);
+  writeFileSync(staging, payload, { flag: "wx", encoding: "utf8" });
+  try {
+    linkSync(staging, targetPath);
+  } finally {
+    try {
+      unlinkSync(staging);
+    } catch {
+    }
+  }
+}
+function staleLock(path) {
+  const info = lockInfo(path);
+  return info !== null && info.stale;
+}
+function ownerIsStale(pid, ownerHost, createdAtMs) {
+  const sameHost = typeof ownerHost !== "string" || !ownerHost || ownerHost === hostname2();
+  if (sameHost && typeof pid === "number" && Number.isInteger(pid) && pid > 0) {
+    return !pidAlive(pid);
+  }
+  return Date.now() - createdAtMs >= LOCK_STALE_MS;
+}
+function lockInfo(path) {
+  try {
+    const raw = readFileSync(path, "utf8");
+    let owner = {};
+    try {
+      owner = JSON.parse(raw);
+    } catch {
+      const mtime = statSync(path).mtimeMs;
+      return { token: `corrupt_${Math.trunc(mtime)}`, stale: Date.now() - mtime >= LOCK_STALE_MS };
+    }
+    const rawToken = typeof owner.token === "string" && /^[A-Za-z0-9_-]{1,80}$/.test(owner.token) ? owner.token : `anon_${Math.trunc(statSync(path).mtimeMs)}`;
+    const parsed = Date.parse(String(owner.created_at || owner.createdAt || ""));
+    const createdAt = Number.isFinite(parsed) ? parsed : statSync(path).mtimeMs;
+    const stale = ownerIsStale(owner.pid, owner.hostname, createdAt);
+    return { token: rawToken, stale };
+  } catch {
+    return null;
+  }
+}
+function reclaimSlotStale(slotPath) {
+  try {
+    const owner = JSON.parse(readFileSync(slotPath, "utf8"));
+    if (typeof owner.pid !== "number" || !Number.isInteger(owner.pid) || owner.pid <= 0 || typeof owner.hostname !== "string" || !owner.hostname) {
+      return false;
+    }
+    const parsedCreatedAt = Date.parse(String(owner.createdAt || ""));
+    const createdAt = Number.isFinite(parsedCreatedAt) ? parsedCreatedAt : statSync(slotPath).mtimeMs;
+    return ownerIsStale(owner.pid, owner.hostname, createdAt);
+  } catch {
+    return false;
+  }
+}
+function tryReclaimStaleLock(dir, lockPath) {
+  const info = lockInfo(lockPath);
+  if (!info || !info.stale) return;
+  const deadToken = info.token;
+  let slotIndex = 0;
+  let wonSlot = null;
+  for (; slotIndex < 64; slotIndex++) {
+    const slotPath = `${lockPath}.reclaim.${deadToken}.${slotIndex}`;
+    try {
+      createExclusiveAtomic(dir, slotPath, JSON.stringify({
+        pid: process.pid,
+        hostname: hostname2(),
+        deadToken,
+        slotIndex,
+        createdAt: (/* @__PURE__ */ new Date()).toISOString()
+      }));
+      wonSlot = slotPath;
+      break;
+    } catch (slotErr) {
+      const code = slotErr && typeof slotErr === "object" && "code" in slotErr ? String(slotErr.code) : "";
+      if (!["EEXIST", "EPERM", "EACCES", "EBUSY"].includes(code)) throw slotErr;
+      if (!reclaimSlotStale(slotPath)) return;
+    }
+  }
+  if (!wonSlot) return;
+  const current = lockInfo(lockPath);
+  if (!current || !current.stale || current.token !== deadToken) {
+    try {
+      unlinkSync(wonSlot);
+    } catch {
+    }
+    return;
+  }
+  const reclaimed = `${lockPath}.dead.${deadToken}.${process.pid}.${randomUUID()}`;
+  try {
+    renameSync(lockPath, reclaimed);
+  } catch (reclaimError) {
+    const code = reclaimError && typeof reclaimError === "object" && "code" in reclaimError ? String(reclaimError.code) : "";
+    if (!["ENOENT", "EPERM", "EACCES", "EBUSY"].includes(code)) throw reclaimError;
+    return;
+  }
+  try {
+    unlinkSync(reclaimed);
+  } catch (cleanupError) {
+    const code = cleanupError && typeof cleanupError === "object" && "code" in cleanupError ? String(cleanupError.code) : "";
+    if (code !== "ENOENT") throw cleanupError;
+  }
+  try {
+    const prefix = `.lock.reclaim.${deadToken}.`;
+    for (const name of readdirSync(dir)) {
+      if (name.startsWith(prefix)) {
         try {
-          const data = JSON.parse(readFileSync(f, "utf-8"));
-          const entries = data.entries || [];
-          const signals = data.signals || [];
-          const docs = data.documents || [];
-          const typeCounts = {};
-          for (const e of entries) {
-            if (e.status === "active") typeCounts[e.type] = (typeCounts[e.type] || 0) + 1;
-          }
-          results.push({
-            blackboard_id: name,
-            task: (data.task || "").slice(0, 200),
-            entries: entries.length,
-            open_signals: signals.filter((s) => s.status === "open").length,
-            documents: docs.map((d) => d.name).slice(0, 10),
-            entry_types: typeCounts,
-            iteration: data.iteration || 0,
-            updated_at: data.updated_at || ""
-          });
+          unlinkSync(join(dir, name));
         } catch {
         }
       }
     }
-  }
-  return results;
-}
-
-// src/logic.ts
-function bbSummary(bb) {
-  const active = bb.entries.filter((e) => e.status === "active");
-  const typeCounts = {};
-  for (const e of active) typeCounts[e.type] = (typeCounts[e.type] || 0) + 1;
-  const openSigs = bb.signals.filter((s) => s.status === "open");
-  return {
-    iteration: bb.iteration,
-    total_entries: bb.entries.length,
-    active_entries: active.length,
-    entry_types: typeCounts,
-    open_signals: openSigs.length,
-    critical_signals: openSigs.filter((s) => s.priority === "critical").length,
-    documents: bb.documents.length,
-    documents_unread: bb.documents.filter((d) => d.read_status === "unread").length
-  };
-}
-function addEntriesToBb(bb, rawEntries, workerId) {
-  const validTypes = /* @__PURE__ */ new Set(["observation", "analysis", "calculation", "strategy", "gap"]);
-  const newEntries = [];
-  const newSignals = [];
-  for (const raw of rawEntries) {
-    if (typeof raw !== "object" || raw === null) continue;
-    const ed = raw;
-    let entryType = String(ed.type || "observation");
-    if (!validTypes.has(entryType)) entryType = "observation";
-    let conf = typeof ed.confidence === "number" ? ed.confidence : 0.7;
-    conf = Math.max(0, Math.min(1, conf));
-    let source = null;
-    if (ed.source && typeof ed.source === "object") {
-      const s = ed.source;
-      source = {
-        document: String(s.document || ""),
-        section: String(s.section || ""),
-        evidence: String(s.evidence || "")
-      };
-    }
-    const strList = (v) => {
-      if (!Array.isArray(v)) return [];
-      return v.filter((x) => typeof x === "string");
-    };
-    const entry = {
-      id: genEntryId(),
-      type: entryType,
-      label: String(ed.label || ""),
-      content: String(ed.content || ""),
-      source,
-      confidence: conf,
-      status: "active",
-      tags: strList(ed.tags),
-      created_by: workerId,
-      iteration: bb.iteration,
-      opens_questions: strList(ed.opens_questions),
-      supports_entries: strList(ed.supports_entries),
-      contradicts_entries: strList(ed.contradicts_entries),
-      supersedes_entries: strList(ed.supersedes_entries),
-      addresses_signals: strList(ed.addresses_signals)
-    };
-    bb.entries.push(entry);
-    newEntries.push(entry);
-    for (const q of entry.opens_questions) {
-      if (!q.trim()) continue;
-      const exists = bb.signals.some(
-        (s) => s.status === "open" && s.content.toLowerCase() === q.toLowerCase()
-      );
-      if (!exists) {
-        const sig = {
-          id: genSignalId(),
-          type: "question",
-          content: q,
-          origin_entry: entry.id,
-          priority: "medium",
-          status: "open",
-          addressed_by: null,
-          iteration_created: bb.iteration
-        };
-        bb.signals.push(sig);
-        newSignals.push(sig);
-      }
-    }
-    for (const cId of entry.contradicts_entries) {
-      const target = bb.entries.find((e) => e.id === cId);
-      if (target && target.status === "active") {
-        target.status = "disputed";
-        target.confidence = Math.max(0, target.confidence - 0.15);
-      }
-    }
-    for (const sId of entry.addresses_signals) {
-      const sig = bb.signals.find((s) => s.id === sId);
-      if (sig && sig.status === "open") {
-        sig.status = "addressed";
-        sig.addressed_by = entry.id;
-      }
-    }
-    for (const sId of entry.supersedes_entries) {
-      const target = bb.entries.find((e) => e.id === sId);
-      if (target) target.status = "superseded";
-    }
-    for (const sId of entry.supports_entries) {
-      const target = bb.entries.find((e) => e.id === sId);
-      if (target && target.status === "active") {
-        target.confidence = Math.min(1, target.confidence + 0.05);
-      }
-    }
-  }
-  return { newEntries, newSignals };
-}
-function entryDict(e) {
-  const d = {
-    id: e.id,
-    type: e.type,
-    content: e.content,
-    confidence: e.confidence,
-    status: e.status,
-    tags: e.tags,
-    created_by: e.created_by,
-    iteration: e.iteration
-  };
-  if (e.label) d.label = e.label;
-  if (e.source) d.source = e.source;
-  if (e.opens_questions.length) d.opens_questions = e.opens_questions;
-  if (e.supports_entries.length) d.supports_entries = e.supports_entries;
-  if (e.contradicts_entries.length) d.contradicts_entries = e.contradicts_entries;
-  if (e.supersedes_entries.length) d.supersedes_entries = e.supersedes_entries;
-  if (e.addresses_signals.length) d.addresses_signals = e.addresses_signals;
-  return d;
-}
-function signalDict(s) {
-  return {
-    id: s.id,
-    type: s.type,
-    content: s.content,
-    origin_entry: s.origin_entry,
-    priority: s.priority,
-    status: s.status,
-    addressed_by: s.addressed_by,
-    iteration_created: s.iteration_created
-  };
-}
-function docDict(d) {
-  return {
-    id: d.id,
-    name: d.name,
-    sections: d.sections,
-    sections_read: d.sections_read,
-    read_status: d.read_status,
-    text_length: d.text.length
-  };
-}
-
-// src/render/fmt.ts
-var TYPE_BADGE = {
-  observation: "OBS",
-  analysis: "ANL",
-  calculation: "CAL",
-  strategy: "STR",
-  gap: "GAP"
-};
-var STATUS_ICON = {
-  active: "\u2713",
-  disputed: "\u2715",
-  superseded: "\u21BB",
-  retracted: "\u21BB"
-};
-var SIG_STATUS_ICON = {
-  open: "\u26A0",
-  addressed: "\u2713",
-  expired: "\u21BB"
-};
-var EDGE_SYM = {
-  supports: "\u21E2",
-  contradicts: "\u21C4",
-  supersedes: "\u21BB",
-  addresses: "\u2713",
-  opens: "?"
-};
-function confidenceDots(c) {
-  const filled = Math.round(c * 5);
-  return "\u25CF".repeat(filled) + "\u25CB".repeat(5 - filled);
-}
-function progressBar(value, max, width = 10) {
-  const pct = max > 0 ? value / max : 0;
-  const filled = Math.round(pct * width);
-  return "\u25B0".repeat(filled) + "\u25B1".repeat(width - filled);
-}
-function pctBar(pct, width = 10) {
-  const clamped = Math.max(0, Math.min(100, pct));
-  const filled = Math.round(clamped / 100 * width);
-  return "\u25B0".repeat(filled) + "\u25B1".repeat(width - filled);
-}
-function badge(type) {
-  return `[${TYPE_BADGE[type] || type.slice(0, 3).toUpperCase()}]`;
-}
-function sIcon(status) {
-  return STATUS_ICON[status] || "?";
-}
-function sigIcon(status) {
-  return SIG_STATUS_ICON[status] || "?";
-}
-function truncate(s, max) {
-  if (s.length <= max) return s;
-  return s.slice(0, max - 1) + "\u2026";
-}
-function edgeStr(e) {
-  const parts = [];
-  if (e.supports_entries.length) parts.push(`${EDGE_SYM.supports} ${e.supports_entries.join(" ")}`);
-  if (e.contradicts_entries.length) parts.push(`${EDGE_SYM.contradicts} ${e.contradicts_entries.join(" ")}`);
-  if (e.supersedes_entries.length) parts.push(`${EDGE_SYM.supersedes} ${e.supersedes_entries.join(" ")}`);
-  if (e.addresses_signals.length) parts.push(`${EDGE_SYM.addresses} ${e.addresses_signals.join(" ")}`);
-  if (e.opens_questions.length) parts.push(`${EDGE_SYM.opens} ${e.opens_questions.length > 1 ? e.opens_questions.length + " questions" : "signal"}`);
-  return parts.join("   ");
-}
-var BOX_W = 76;
-function boxTop(title, tool) {
-  const inner = ` ${title} `;
-  const toolTag = ` ${tool} \u2500`;
-  const fill = BOX_W - 3 - inner.length - toolTag.length;
-  return `\u256D\u2500${inner}${"\u2500".repeat(Math.max(0, fill))}${toolTag}\u256E`;
-}
-function boxMid(title) {
-  const inner = ` ${title} `;
-  const fill = BOX_W - 3 - inner.length;
-  return `\u251C\u2500${inner}${"\u2500".repeat(Math.max(0, fill))}\u2524`;
-}
-function boxBot() {
-  return `\u2570${"\u2500".repeat(BOX_W - 1)}\u256F`;
-}
-function boxLine(text) {
-  const padded = text.length < BOX_W - 4 ? text + " ".repeat(BOX_W - 4 - text.length) : text;
-  return `\u2502 ${padded} \u2502`;
-}
-function convergenceScore(bb) {
-  const openSigs = bb.signals.filter((s) => s.status === "open");
-  const critical = openSigs.filter((s) => s.priority === "critical").length;
-  const high = openSigs.filter((s) => s.priority === "high").length;
-  const disputed = bb.entries.filter((e) => e.status === "disputed").length;
-  const unread = bb.documents.filter((d) => d.read_status === "unread").length;
-  const blockers = [];
-  if (critical) blockers.push(`critical ${critical === 1 ? "signal" : "signals"} ${critical}`);
-  if (disputed) blockers.push(`disputed ${disputed === 1 ? "entry" : "entries"} ${disputed}`);
-  if (unread) blockers.push(`unread ${unread === 1 ? "doc" : "docs"} ${unread}`);
-  const score = Math.max(0, Math.min(100, 100 - critical * 22 - high * 9 - disputed * 7 - unread * 11));
-  const status = blockers.length === 0 ? "\u2713 converged" : "\u26A0 blocked";
-  return { score, status, blockers };
-}
-function miniConvergence(bb) {
-  const { score, status, blockers } = convergenceScore(bb);
-  const openSigs = bb.signals.filter((s) => s.status === "open");
-  const totalSections = bb.documents.reduce((s, d) => s + d.sections.length, 0);
-  const readSections = bb.documents.reduce((s, d) => s + d.sections_read.length, 0);
-  const lines = [
-    boxMid("Mini Convergence"),
-    boxLine(`Overall      ${pctBar(score)} ${score}%  ${status}`),
-    boxLine(`Evidence     ${progressBar(readSections, totalSections || 1)} ${bb.documents.length} docs, ${readSections}/${totalSections} sections read`),
-    boxLine(`Signals      ${progressBar(openSigs.length === 0 ? 1 : 0, 1)} ${openSigs.length} open / ${bb.signals.length} total`),
-    boxLine(`Disputes     ${progressBar(bb.entries.filter((e) => e.status === "disputed").length === 0 ? 1 : 0, 1)} ${bb.entries.filter((e) => e.status === "disputed").length} disputed`)
-  ];
-  if (blockers.length) {
-    lines.push(boxLine(`Blockers     ${blockers.join(", ")}`));
-  }
-  return lines.join("\n");
-}
-function renderCreate(bbId, task, summary) {
-  const lines = [
-    boxTop("Blackboard MCP", "bb_create"),
-    boxLine(`\u2713 Created blackboard ${bbId}`),
-    boxLine(`Task: ${truncate(task, BOX_W - 12)}`),
-    boxMid("State"),
-    boxLine(`Iteration        0`),
-    boxLine(`Entries          0        [OBS] 0  [ANL] 0  [CAL] 0  [STR] 0  [GAP] 0`),
-    boxLine(`Documents        0        unread 0`),
-    boxLine(`Signals          0        critical 0  high 0  medium 0  low 0`),
-    boxLine(`Convergence      ${pctBar(0)} 0%  \u26A0 no evidence yet`),
-    boxMid("Entry Template"),
-    boxLine(`[OBS] content: Concise source-grounded finding.`),
-    boxLine(`      source:  { document: "doc_1", section: "section name" }`),
-    boxLine(`      evidence:"short quote or locator"`),
-    boxLine(`      conf:    ${confidenceDots(0.8)} 0.80`),
-    boxLine(`      edges:   supports []  contradicts []  addresses []  opens []`),
-    boxMid("Next Actions"),
-    boxLine(`1. Register source text with bb_add_document.`),
-    boxLine(`2. Add typed findings with bb_add_entries.`),
-    boxLine(`3. Use relationships: ${EDGE_SYM.supports} support, ${EDGE_SYM.contradicts} contradict, ${EDGE_SYM.addresses} address.`),
-    boxLine(`4. Check bb_convergence before final synthesis.`),
-    boxBot()
-  ];
-  return lines.join("\n");
-}
-function renderList(blackboards2) {
-  const lines = [
-    boxTop("Blackboard MCP", "bb_list"),
-    boxLine(`Project store: .blackboard/`),
-    boxLine(`Found ${blackboards2.length} blackboard${blackboards2.length === 1 ? "" : "s"}`)
-  ];
-  if (blackboards2.length === 0) {
-    lines.push(boxMid("No Blackboards"));
-    lines.push(boxLine("Call bb_create to start a new analysis."));
-  } else {
-    for (const b of blackboards2) {
-      lines.push(boxMid(String(b.blackboard_id)));
-      const task = truncate(String(b.task || ""), BOX_W - 10);
-      lines.push(boxLine(task));
-      const entryTypes = b.entry_types || {};
-      const typeLine = ["OBS", "ANL", "CAL", "STR", "GAP"].map((t) => `[${t}] ${entryTypes[t.toLowerCase().replace("anl", "analysis").replace("obs", "observation").replace("cal", "calculation").replace("str", "strategy")] || 0}`).join("  ");
-      lines.push(boxLine(`Entries ${b.entries || 0}  Docs ${Array.isArray(b.documents) ? b.documents.length : 0}  Open signals ${b.open_signals || 0}  Iter ${b.iteration || 0}`));
-      const openSigs = Number(b.open_signals || 0);
-      const entryCount = Number(b.entries || 0);
-      const health = entryCount === 0 ? "\u26A0 empty" : openSigs === 0 ? "\u2713 stable" : "\u26A0 blocked";
-      const score = entryCount === 0 ? 0 : openSigs === 0 ? 100 : Math.max(0, 100 - openSigs * 15);
-      lines.push(boxLine(`Health ${pctBar(score)} ${health}  updated ${timeAgo(String(b.updated_at || ""))}`));
-    }
-  }
-  lines.push(boxBot());
-  if (blackboards2.length > 0) {
-    lines.push(`Hint: continue with bb_get_state on a relevant blackboard.`);
-  }
-  return lines.join("\n");
-}
-function timeAgo(iso) {
-  if (!iso) return "unknown";
-  try {
-    const ms = Date.now() - new Date(iso).getTime();
-    if (ms < 6e4) return "just now";
-    if (ms < 36e5) return `${Math.floor(ms / 6e4)}m ago`;
-    if (ms < 864e5) return `${Math.floor(ms / 36e5)}h ago`;
-    return `${Math.floor(ms / 864e5)}d ago`;
   } catch {
-    return "unknown";
   }
 }
-function renderAddDocument(docId, name, textLength, sections, allDocs, summary, bb) {
-  const lines = [
-    boxTop("Blackboard MCP", "bb_add_document"),
-    boxLine(`\u2713 Registered document ${docId}`),
-    boxLine(`Name: ${truncate(name, BOX_W - 12)}`),
-    boxLine(`Size: ${textLength.toLocaleString()} chars`),
-    boxMid("Sections")
-  ];
-  if (sections.length === 0) {
-    lines.push(boxLine("(no sections detected)"));
-  } else {
-    for (let i = 0; i < sections.length; i++) {
-      lines.push(boxLine(`${String(i + 1).padStart(2, "0")}  ${truncate(sections[i], BOX_W - 10)}`));
-    }
-  }
-  lines.push(boxMid("Document Coverage"));
-  for (const d of allDocs) {
-    const icon = d.read_status === "fully_read" ? "\u2713" : d.read_status === "partially_read" ? "\u26A0" : "\u26A0";
-    const bar = progressBar(d.sections_read.length, d.sections.length || 1);
-    const secStr = d.sections.length > 0 ? `${d.sections_read.length}/${d.sections.length} sections` : d.read_status;
-    lines.push(boxLine(`${d.id} ${icon} ${truncate(d.name, 30)}  ${bar} ${secStr}`));
-  }
-  lines.push(...miniConvergence(bb).split("\n"));
-  lines.push(boxBot());
-  return lines.join("\n");
-}
-function renderAddEntries(newEntries, newSignals, bb) {
-  const disputedByNew = bb.entries.filter((e) => e.status === "disputed" && newEntries.some((ne) => ne.contradicts_entries.includes(e.id)));
-  const supersededByNew = bb.entries.filter((e) => e.status === "superseded" && newEntries.some((ne) => ne.supersedes_entries.includes(e.id)));
-  const lines = [
-    boxTop("Blackboard MCP", "bb_add_entries"),
-    boxLine(`\u2713 Added ${newEntries.length} entr${newEntries.length === 1 ? "y" : "ies"} by worker: ${newEntries[0]?.created_by || "agent"}`)
-  ];
-  const effects = [];
-  if (newSignals.length) effects.push(`${newSignals.length} signals opened`);
-  if (disputedByNew.length) effects.push(`${disputedByNew.length} entry disputed`);
-  if (supersededByNew.length) effects.push(`${supersededByNew.length} entry superseded`);
-  const addressedSigs = newEntries.flatMap((e) => e.addresses_signals);
-  if (addressedSigs.length) effects.push(`${addressedSigs.length} signal${addressedSigs.length > 1 ? "s" : ""} addressed`);
-  if (effects.length) lines.push(boxLine(`Auto-effects: ${effects.join(", ")}`));
-  lines.push(boxMid("New Entries"));
-  for (const e of newEntries) {
-    lines.push(boxLine(`${e.id} ${badge(e.type)} ${confidenceDots(e.confidence)} ${sIcon(e.status)} ${truncate(e.content, BOX_W - 28)}`));
-    if (e.source) {
-      const src = e.source.section ? `${e.source.document} \u203A ${e.source.section}` : e.source.document;
-      lines.push(boxLine(`     src: ${truncate(src, BOX_W - 14)}`));
-      if (e.source.evidence) {
-        lines.push(boxLine(`     evidence: "${truncate(e.source.evidence, BOX_W - 20)}"`));
+function acquireLock(dir) {
+  const path = join(dir, ".lock");
+  const token = randomUUID();
+  const deadline = Date.now() + LOCK_WAIT_MS;
+  while (Date.now() <= deadline) {
+    try {
+      createExclusiveAtomic(dir, path, JSON.stringify({
+        token,
+        pid: process.pid,
+        hostname: hostname2(),
+        created_at: (/* @__PURE__ */ new Date()).toISOString()
+      }));
+      return { path, token };
+    } catch (error2) {
+      const code = error2 && typeof error2 === "object" && "code" in error2 ? error2.code : "";
+      if (!["EEXIST", "EPERM", "EACCES", "EBUSY"].includes(String(code))) throw error2;
+      if (staleLock(path)) {
+        tryReclaimStaleLock(dir, path);
       }
-    }
-    const edges = edgeStr(e);
-    if (edges) lines.push(boxLine(`     edges: ${edges}`));
-    if (e.tags.length) lines.push(boxLine(`     tags: ${e.tags.join(", ")}`));
-    lines.push(boxLine(""));
-  }
-  if (newSignals.length) {
-    lines.push(boxMid("Signal Changes"));
-    for (const s of newSignals) {
-      lines.push(boxLine(`\u26A0 ${s.id} ${s.type} opened from ${s.origin_entry} priority=${s.priority}`));
-      lines.push(boxLine(`  ${truncate(s.content, BOX_W - 6)}`));
-    }
-    for (const sId of addressedSigs) {
-      const sig = bb.signals.find((s) => s.id === sId);
-      if (sig) {
-        lines.push(boxLine(`\u2713 ${sig.id} ${sig.type} addressed by ${sig.addressed_by}`));
-      }
+      sleep(20);
     }
   }
-  if (disputedByNew.length || supersededByNew.length) {
-    lines.push(boxMid("Status Changes"));
-    for (const e of disputedByNew) {
-      const byWho = newEntries.filter((ne) => ne.contradicts_entries.includes(e.id)).map((ne) => ne.id).join(",");
-      lines.push(boxLine(`\u2715 ${e.id} disputed by ${byWho}  confidence \u2192 ${e.confidence.toFixed(2)}  ${confidenceDots(e.confidence)}`));
+  throw new StoreFailure("lock_timeout", "Timed out waiting for the blackboard lock");
+}
+function releaseLock(lock) {
+  try {
+    const owner = JSON.parse(readFileSync(lock.path, "utf8"));
+    if (owner.token === lock.token) unlinkSync(lock.path);
+  } catch {
+  }
+}
+function withLock(dir, fn) {
+  const lock = acquireLock(dir);
+  try {
+    return fn();
+  } finally {
+    releaseLock(lock);
+  }
+}
+function canonical(value) {
+  if (Array.isArray(value)) return `[${value.map(canonical).join(",")}]`;
+  if (value && typeof value === "object") {
+    const object3 = value;
+    return `{${Object.keys(object3).sort().map((key) => `${JSON.stringify(key)}:${canonical(object3[key])}`).join(",")}}`;
+  }
+  return JSON.stringify(value);
+}
+function requestHash(payload) {
+  return createHash2("sha256").update(canonical(payload)).digest("hex");
+}
+function appendEvent(dir, event) {
+  const fd = openSync(join(dir, "events.jsonl"), "a");
+  try {
+    writeFileSync(fd, `${JSON.stringify(event)}
+`, "utf8");
+    fsyncSync(fd);
+  } finally {
+    closeSync(fd);
+  }
+}
+function atomicWrite(path, text) {
+  const temporary = join(dirname(path), `.${basename(path)}.${process.pid}.${randomUUID()}.tmp`);
+  let renamed = false;
+  try {
+    const fd = openSync(temporary, "wx");
+    try {
+      writeFileSync(fd, text, "utf8");
+      fsyncSync(fd);
+    } finally {
+      closeSync(fd);
     }
-    for (const e of supersededByNew) {
-      const byWho = newEntries.filter((ne) => ne.supersedes_entries.includes(e.id)).map((ne) => ne.id).join(",");
-      lines.push(boxLine(`\u21BB ${e.id} superseded by ${byWho}`));
-    }
-  }
-  lines.push(...miniConvergence(bb).split("\n"));
-  lines.push(boxBot());
-  return lines.join("\n");
-}
-function renderAddSignal(signal, deduped, bb) {
-  const lines = [boxTop("Blackboard MCP", "bb_add_signal")];
-  if (deduped) {
-    lines.push(boxLine("\u2713 Signal deduped"));
-    const existing = bb.signals.find((s) => s.status === "open" && signal && s.content.toLowerCase() === signal.content.toLowerCase());
-    if (existing) {
-      lines.push(boxLine(`Existing open signal: ${existing.id} ${existing.priority} ${existing.type}`));
-      lines.push(boxLine(truncate(existing.content, BOX_W - 4)));
-    }
-  } else if (signal) {
-    lines.push(boxLine(`\u26A0 Opened signal ${signal.id}`));
-    lines.push(boxLine(`Type: ${signal.type}        Priority: ${signal.priority}        Origin: ${signal.origin_entry || "manual"}`));
-    lines.push(boxMid("Signal"));
-    lines.push(boxLine(`${signal.id} ${sigIcon(signal.status)} ${signal.priority} ${signal.type}`));
-    lines.push(boxLine(truncate(signal.content, BOX_W - 4)));
-    lines.push(boxLine(`Created in iteration ${signal.iteration_created}`));
-  }
-  lines.push(...miniConvergence(bb).split("\n"));
-  lines.push(boxBot());
-  return lines.join("\n");
-}
-function renderGetState(bb, entries, signals) {
-  const summary = bbSummaryInternal(bb);
-  const { score, status } = convergenceScore(bb);
-  const totalSections = bb.documents.reduce((s, d) => s + d.sections.length, 0);
-  const readSections = bb.documents.reduce((s, d) => s + d.sections_read.length, 0);
-  const lines = [
-    boxTop("Blackboard MCP", "bb_get_state"),
-    boxLine(`${bb.id}  ${truncate(bb.task, BOX_W - 16)}`),
-    boxLine(`Iteration ${bb.iteration}   Updated ${bb.updated_at}`),
-    boxMid("Executive State"),
-    boxLine(`Entries ${bb.entries.length} total / ${summary.active_entries} active / ${bb.entries.filter((e) => e.status === "disputed").length} disputed / ${bb.entries.filter((e) => e.status === "superseded").length} superseded`)
-  ];
-  const typeLine = ["observation", "analysis", "calculation", "strategy", "gap"].map((t) => `${badge(t)} ${summary.entry_types[t] || 0}`).join("  ");
-  lines.push(boxLine(`Types   ${typeLine}`));
-  lines.push(boxLine(`Docs    ${bb.documents.length} total   ${progressBar(readSections, totalSections || 1)} ${readSections}/${totalSections} sections read`));
-  const openSigs = bb.signals.filter((s) => s.status === "open");
-  const addressedSigs = bb.signals.filter((s) => s.status === "addressed");
-  lines.push(boxLine(`Signals ${bb.signals.length} total   \u2713 ${addressedSigs.length} addressed   \u26A0 ${openSigs.length} open`));
-  lines.push(boxLine(`Health  ${pctBar(score)} ${score}%  ${status}`));
-  lines.push(boxMid("Documents"));
-  for (const d of bb.documents) {
-    const icon = d.read_status === "fully_read" ? "\u2713" : "\u26A0";
-    const bar = progressBar(d.sections_read.length, d.sections.length || 1);
-    const secStr = d.sections.length > 0 ? `${d.sections_read.length}/${d.sections.length}` : d.read_status;
-    lines.push(boxLine(`${d.id} ${icon} ${truncate(d.name, 28)}  ${bar} ${secStr}  ${d.text.length.toLocaleString()} chars`));
-  }
-  lines.push(boxMid("Entries"));
-  for (const e of entries) {
-    lines.push(boxLine(`${e.id.padEnd(4)} ${badge(e.type)} ${confidenceDots(e.confidence)} ${sIcon(e.status)} ${truncate(e.content, BOX_W - 28)}`));
-    const srcParts = [];
-    if (e.source) srcParts.push(`src ${e.source.document}${e.source.section ? " \u203A " + e.source.section : ""}`);
-    const edges = edgeStr(e);
-    if (edges) srcParts.push(`edges ${edges}`);
-    if (srcParts.length) lines.push(boxLine(`     ${srcParts.join("       ")}`));
-  }
-  if (openSigs.length) {
-    lines.push(boxMid("Open Signals"));
-    for (const s of openSigs) {
-      lines.push(boxLine(`${s.id} \u26A0 ${s.priority} ${s.type} from ${s.origin_entry}  ${truncate(s.content, BOX_W - 40)}`));
-    }
-  }
-  lines.push(boxMid("Reasoning Graph"));
-  lines.push(...renderAsciiGraph(bb, entries).split("\n"));
-  lines.push(boxBot());
-  return lines.join("\n");
-}
-function bbSummaryInternal(bb) {
-  const active = bb.entries.filter((e) => e.status === "active");
-  const typeCounts = {};
-  for (const e of active) typeCounts[e.type] = (typeCounts[e.type] || 0) + 1;
-  const openSigs = bb.signals.filter((s) => s.status === "open");
-  return {
-    iteration: bb.iteration,
-    total_entries: bb.entries.length,
-    active_entries: active.length,
-    entry_types: typeCounts,
-    open_signals: openSigs.length,
-    critical_signals: openSigs.filter((s) => s.priority === "critical").length,
-    documents: bb.documents.length,
-    documents_unread: bb.documents.filter((d) => d.read_status === "unread").length
-  };
-}
-function renderMarkRead(doc, newSections, bb) {
-  const lines = [
-    boxTop("Blackboard MCP", "bb_mark_read"),
-    boxLine(`\u2713 Updated reading coverage for ${doc.id} ${truncate(doc.name, BOX_W - 40)}`)
-  ];
-  if (newSections) {
-    lines.push(boxLine(`Marked: ${newSections.join(", ")}`));
-  } else {
-    lines.push(boxLine("Marked: entire document"));
-  }
-  lines.push(boxMid("Document Coverage"));
-  const bar = progressBar(doc.sections_read.length, doc.sections.length || 1);
-  const secStr = doc.sections.length > 0 ? `${doc.sections_read.length}/${doc.sections.length} sections` : doc.read_status;
-  lines.push(boxLine(`${doc.read_status === "fully_read" ? "\u2713" : "\u26A0"} ${doc.read_status.replace(/_/g, " ")}  ${bar} ${secStr}`));
-  lines.push(...miniConvergence(bb).split("\n"));
-  lines.push(boxBot());
-  return lines.join("\n");
-}
-function renderSearch(query, docResults, entryResults) {
-  const total = docResults.length + entryResults.length;
-  const lines = [
-    boxTop("Blackboard MCP", "bb_search"),
-    boxLine(`Query: "${truncate(query, BOX_W - 14)}"`),
-    boxLine(`Scope: documents + entries     Results: ${total} total (${docResults.length} docs, ${entryResults.length} entries)`),
-    boxMid("Top Matches")
-  ];
-  let rank = 1;
-  const highlightPattern = new RegExp(`(${query.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")})`, "gi");
-  for (const r of docResults.slice(0, 10)) {
-    const snippet = r.snippet.replace(highlightPattern, "\u27E6$1\u27E7");
-    lines.push(boxLine(`${rank}. ${r.doc_id} ${truncate(r.name, 40)}  chars ${r.start}-${r.end}`));
-    const snippetLines = snippet.split("\n").slice(0, 3);
-    for (const sl of snippetLines) {
-      lines.push(boxLine(`   ${truncate(sl.trim(), BOX_W - 8)}`));
-    }
-    lines.push(boxLine(""));
-    rank++;
-  }
-  for (const r of entryResults.slice(0, 10)) {
-    const content = r.content.replace(highlightPattern, "\u27E6$1\u27E7");
-    lines.push(boxLine(`${rank}. ${r.entry_id} ${badge(r.type)} ${confidenceDots(r.confidence)} ${sIcon(r.status)}`));
-    lines.push(boxLine(`   ${truncate(content, BOX_W - 8)}`));
-    lines.push(boxLine(""));
-    rank++;
-  }
-  lines.push(boxBot());
-  return lines.join("\n");
-}
-function renderConvergence(bb) {
-  const { score, status, blockers } = convergenceScore(bb);
-  const openSigs = bb.signals.filter((s) => s.status === "open");
-  const critical = openSigs.filter((s) => s.priority === "critical");
-  const high = openSigs.filter((s) => s.priority === "high");
-  const disputed = bb.entries.filter((e) => e.status === "disputed");
-  const unread = bb.documents.filter((d) => d.read_status === "unread");
-  const partial2 = bb.documents.filter((d) => d.read_status === "partially_read");
-  const converged = blockers.length === 0;
-  const lines = [
-    boxTop("Blackboard MCP", "bb_convergence"),
-    boxLine(`${converged ? "\u2713 Converged" : "\u26A0 Not converged"}`),
-    boxLine(`Overall ${pctBar(score)} ${score}%`)
-  ];
-  if (!converged) {
-    lines.push(boxMid("Blockers"));
-    let bNum = 1;
-    for (const s of critical) {
-      lines.push(boxLine(`${bNum}. \u26A0 critical signal ${s.id} unresolved`));
-      lines.push(boxLine(`   ${truncate(s.content, BOX_W - 8)}`));
-      lines.push(boxLine(`   origin: ${s.origin_entry} ${badge(bb.entries.find((e) => e.id === s.origin_entry)?.type || "gap")}`));
-      bNum++;
-    }
-    for (const e of disputed) {
-      lines.push(boxLine(`${bNum}. \u2715 disputed entry ${e.id} still present`));
-      lines.push(boxLine(`   ${truncate(e.content, BOX_W - 8)}`));
-      const contradictedBy = bb.entries.filter((x) => x.contradicts_entries.includes(e.id)).map((x) => x.id);
-      if (contradictedBy.length) lines.push(boxLine(`   contradicted by: ${contradictedBy.join(", ")}`));
-      bNum++;
-    }
-    for (const d of unread) {
-      lines.push(boxLine(`${bNum}. \u26A0 unread document ${d.id} ${truncate(d.name, BOX_W - 30)}`));
-      bNum++;
-    }
-    if (high.length || partial2.length) {
-      lines.push(boxMid("Non-Blocking Warnings"));
-      for (const s of high) {
-        lines.push(boxLine(`\u26A0 ${s.id} high ${s.type}: ${truncate(s.content, BOX_W - 25)}`));
-      }
-      for (const d of partial2) {
-        lines.push(boxLine(`\u26A0 ${d.id} partially read: ${truncate(d.name, BOX_W - 28)}`));
-      }
-    }
-  } else {
-    lines.push(boxMid("Cleared Gates"));
-    lines.push(boxLine("\u2713 critical signals 0 open"));
-    lines.push(boxLine("\u2713 disputed entries 0 active"));
-    lines.push(boxLine("\u2713 unread documents 0"));
-    lines.push(boxLine("\u2713 partial documents 0"));
-  }
-  const totalSections = bb.documents.reduce((s, d) => s + d.sections.length, 0);
-  const readSections = bb.documents.reduce((s, d) => s + d.sections_read.length, 0);
-  const docPct = totalSections > 0 ? Math.round(readSections / totalSections * 100) : bb.documents.length > 0 ? 100 : 0;
-  const sigTotal = bb.signals.length || 1;
-  const sigAddressed = bb.signals.filter((s) => s.status !== "open").length;
-  const sigPct = Math.round(sigAddressed / sigTotal * 100);
-  const dispPct = bb.entries.length > 0 ? Math.round((bb.entries.length - disputed.length) / bb.entries.length * 100) : 100;
-  lines.push(boxMid("Readiness by Dimension"));
-  lines.push(boxLine(`Documents      ${docPct === 100 ? "\u2713" : "\u26A0"} ${pctBar(docPct)} ${docPct}%`));
-  lines.push(boxLine(`Signals        ${sigPct === 100 ? "\u2713" : "\u26A0"} ${pctBar(sigPct)} ${sigPct}%`));
-  lines.push(boxLine(`Contradictions ${dispPct === 100 ? "\u2713" : "\u2715"} ${pctBar(dispPct)} ${dispPct}%`));
-  if (!converged) {
-    lines.push(boxMid("Next Actions"));
-    for (const s of critical) {
-      lines.push(boxLine(`\u2022 Add observation addressing ${s.id}.`));
-    }
-    for (const e of disputed) {
-      lines.push(boxLine(`\u2022 Supersede or retract ${e.id}.`));
-    }
-    for (const d of unread) {
-      lines.push(boxLine(`\u2022 Read and mark ${d.id} ${d.name}.`));
-    }
-  }
-  lines.push(boxBot());
-  return lines.join("\n");
-}
-function renderSynthesis(bb) {
-  const active = bb.entries.filter((e) => e.status === "active");
-  const highConf = active.filter((e) => e.confidence >= 0.6);
-  const disputed = bb.entries.filter((e) => e.status === "disputed");
-  const openSigs = bb.signals.filter((s) => s.status === "open");
-  const addressedSigs = bb.signals.filter((s) => s.status === "addressed");
-  const { score, status } = convergenceScore(bb);
-  const lines = [
-    boxTop("Blackboard MCP", "bb_synthesis"),
-    boxLine("Final Intelligence Brief"),
-    boxLine(`Task: ${truncate(bb.task, BOX_W - 10)}`),
-    boxLine(`Status: ${status}     Iteration: ${bb.iteration}     Evidence: ${bb.documents.length} docs`)
-  ];
-  lines.push(boxMid("Must-Include Evidence"));
-  for (const e of highConf) {
-    lines.push(boxLine(`${e.id.padEnd(4)} ${badge(e.type)} ${confidenceDots(e.confidence)} ${truncate(e.content, BOX_W - 24)}`));
-  }
-  if (disputed.length) {
-    lines.push(boxMid("Disputed (Resolve Before Citing)"));
-    for (const e of disputed) {
-      lines.push(boxLine(`${e.id.padEnd(4)} ${badge(e.type)} ${confidenceDots(e.confidence)} \u2715 ${truncate(e.content, BOX_W - 26)}`));
-      const contradictedBy = bb.entries.filter((x) => x.contradicts_entries.includes(e.id)).map((x) => x.id);
-      if (contradictedBy.length) lines.push(boxLine(`     contradicted by: ${contradictedBy.join(", ")}`));
-    }
-  }
-  if (addressedSigs.length) {
-    lines.push(boxMid("Contradiction Handling"));
-    for (const s of addressedSigs) {
-      lines.push(boxLine(`\u2713 ${s.id} ${s.type} addressed by ${s.addressed_by}: ${truncate(s.content, BOX_W - 40)}`));
-    }
-  }
-  if (openSigs.length) {
-    lines.push(boxMid("Open Signals"));
-    for (const s of openSigs) {
-      lines.push(boxLine(`\u26A0 ${s.id} ${s.priority} ${s.type}: ${truncate(s.content, BOX_W - 30)}`));
-    }
-  } else {
-    lines.push(boxMid("Open Signals"));
-    lines.push(boxLine("none"));
-  }
-  lines.push(boxMid("Document Coverage"));
-  for (const d of bb.documents) {
-    lines.push(boxLine(`${d.read_status === "fully_read" ? "\u2713" : "\u26A0"} ${truncate(d.name, 40)} \u2014 ${d.read_status.replace(/_/g, " ")}`));
-  }
-  lines.push(boxBot());
-  return lines.join("\n");
-}
-function renderIterate(bb, prevIteration, expired) {
-  const { score, status } = convergenceScore(bb);
-  const lines = [
-    boxTop("Blackboard MCP", "bb_iterate"),
-    boxLine(`\u21BB Advanced blackboard ${bb.id}`),
-    boxLine(`Iteration ${prevIteration} \u2192 ${bb.iteration}`)
-  ];
-  if (expired.length) {
-    lines.push(boxMid("Signal Aging"));
-    for (const s of expired) {
-      lines.push(boxLine(`\u21BB ${s.id} expired  ${s.priority} ${s.type}`));
-      lines.push(boxLine(`  ${truncate(s.content, BOX_W - 6)}`));
-    }
-  } else {
-    lines.push(boxMid("Signal Aging"));
-    lines.push(boxLine("No signals expired this iteration."));
-  }
-  lines.push(...miniConvergence(bb).split("\n"));
-  lines.push(boxBot());
-  return lines.join("\n");
-}
-function renderSnapshot(path, bb) {
-  const { score, status } = convergenceScore(bb);
-  const lines = [
-    boxTop("Blackboard MCP", "bb_snapshot"),
-    boxLine("\u2713 Snapshot written"),
-    boxLine(`Path: ${path}`),
-    boxMid("Captured State"),
-    boxLine(`Iteration ${bb.iteration}`),
-    boxLine(`Entries   ${bb.entries.length} total / ${bb.entries.filter((e) => e.status === "active").length} active / ${bb.entries.filter((e) => e.status === "disputed").length} disputed / ${bb.entries.filter((e) => e.status === "superseded").length} superseded`),
-    boxLine(`Documents ${bb.documents.length} total / ${bb.documents.filter((d) => d.read_status === "fully_read").length} fully read`),
-    boxLine(`Signals   ${bb.signals.length} total / ${bb.signals.filter((s) => s.status === "addressed").length} addressed / ${bb.signals.filter((s) => s.status === "expired").length} expired / ${bb.signals.filter((s) => s.status === "open").length} open`),
-    boxLine(`Health    ${pctBar(score)} ${score}% ${status}`),
-    boxBot()
-  ];
-  return lines.join("\n");
-}
-function renderExportConfirmation(path, bb, nodeCount, edgeCount) {
-  const { score, status } = convergenceScore(bb);
-  const lines = [
-    boxTop("Blackboard MCP", "bb_export"),
-    boxLine("\u2713 HTML export created"),
-    boxLine(`Blackboard: ${bb.id}`),
-    boxMid("Written File"),
-    boxLine(`\u2713 ${path}`),
-    boxMid("Export Contents"),
-    boxLine(`Nodes   ${nodeCount} entries, ${bb.signals.length} signals`),
-    boxLine(`Edges   ${edgeCount} relationships`),
-    boxLine(`Docs    ${bb.documents.length} documents (evidence snippets only)`),
-    boxLine(`Mode    self-contained, no server required`),
-    boxMid("Final State"),
-    boxLine(`Iteration ${bb.iteration}   Health ${pctBar(score)} ${score}% ${status}`),
-    boxLine(`Entries ${bb.entries.length}    Signals open ${bb.signals.filter((s) => s.status === "open").length}    Documents read ${bb.documents.filter((d) => d.read_status === "fully_read").length}/${bb.documents.length}`),
-    boxBot()
-  ];
-  return lines.join("\n");
-}
-function renderDiagramConfirmation(nodeCount, edgeCount) {
-  const lines = [
-    boxTop("Blackboard MCP", "bb_diagram"),
-    boxLine("\u2713 Mermaid diagram generated"),
-    boxLine(`Scope: entries + signals + documents     Nodes: ${nodeCount}     Edges: ${edgeCount}`),
-    boxLine("Copy everything between the fences into any Mermaid renderer."),
-    boxBot()
-  ];
-  return lines.join("\n");
-}
-function renderAsciiGraph(bb, entries) {
-  if (entries.length === 0) return "\u2502 (no entries to graph)";
-  const maxNodes = 40;
-  const shown = entries.slice(0, maxNodes);
-  const shownIds = new Set(shown.map((e) => e.id));
-  const lines = [];
-  const byDoc = /* @__PURE__ */ new Map();
-  const noDoc = [];
-  for (const e of shown) {
-    if (e.source?.document) {
-      const docId = e.source.document;
-      if (!byDoc.has(docId)) byDoc.set(docId, []);
-      byDoc.get(docId).push(e);
-    } else {
-      noDoc.push(e);
-    }
-  }
-  for (const [docId, docEntries] of byDoc) {
-    const doc = bb.documents.find((d) => d.id === docId);
-    const docName = doc ? truncate(doc.name, 30) : docId;
-    lines.push(`\u2502 ${docId} ${docName}`);
-    for (const e of docEntries) {
-      const node = `[${e.id} ${badge(e.type).slice(1, -1)} ${confidenceDots(e.confidence)}]`;
-      const label = truncate(e.content, BOX_W - node.length - 10);
-      lines.push(`\u2502   \u251C\u2500\u2500src\u2500\u2500\u25B6 ${node} ${label}`);
-      for (const tId of e.supports_entries) {
-        if (shownIds.has(tId)) {
-          const t = shown.find((x) => x.id === tId);
-          lines.push(`\u2502   \u2502         \u2514\u2500\u2500\u21E2\u2500\u2500\u25B6 [${tId} ${badge(t.type).slice(1, -1)}]`);
-        }
-      }
-      for (const tId of e.contradicts_entries) {
-        if (shownIds.has(tId)) {
-          lines.push(`\u2502   \u2502         \u2514\u2500\u2500\u21C4\u2500\u2500\u25B6 [${tId}] \u2715`);
-        }
-      }
-      for (const tId of e.supersedes_entries) {
-        if (shownIds.has(tId)) {
-          lines.push(`\u2502   \u2502         \u2514\u2500\u2500\u21BB\u2500\u2500\u25B6 [${tId}]`);
-        }
-      }
-      for (const q of e.opens_questions) {
-        const sig = bb.signals.find((s) => s.content.toLowerCase() === q.toLowerCase());
-        if (sig) {
-          lines.push(`\u2502   \u2502         \u2514\u2500\u2500?\u2500\u2500\u25B6 ${sig.id} ${sigIcon(sig.status)} ${sig.priority}`);
-        }
-      }
-      for (const sId of e.addresses_signals) {
-        const sig = bb.signals.find((s) => s.id === sId);
-        if (sig) {
-          lines.push(`\u2502   \u2502         \u2514\u2500\u2500\u2713\u2500\u2500\u25B6 ${sig.id} \u2713 addressed`);
-        }
-      }
-    }
-    lines.push("\u2502");
-  }
-  if (noDoc.length) {
-    lines.push("\u2502 (no source document)");
-    for (const e of noDoc) {
-      const node = `[${e.id} ${badge(e.type).slice(1, -1)} ${confidenceDots(e.confidence)}]`;
-      lines.push(`\u2502   ${node} ${truncate(e.content, BOX_W - node.length - 8)}`);
-    }
-  }
-  if (entries.length > maxNodes) {
-    lines.push(`\u2502 Graph truncated: ${maxNodes} of ${entries.length} nodes shown`);
-  }
-  return lines.join("\n");
-}
-
-// src/render/mermaid.ts
-function mermaidEsc(s) {
-  return s.replace(/&/g, "&amp;").replace(/"/g, "&quot;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
-}
-function confidenceDots2(c) {
-  const filled = Math.round(c * 5);
-  return "\u25CF".repeat(filled) + "\u25CB".repeat(5 - filled);
-}
-function truncLabel(s, max = 40) {
-  if (s.length <= max) return s;
-  return s.slice(0, max - 1) + "\u2026";
-}
-var TYPE_BADGE2 = {
-  observation: "OBS",
-  analysis: "ANL",
-  calculation: "CAL",
-  strategy: "STR",
-  gap: "GAP"
-};
-function renderMermaidDiagram(bb, opts = {}) {
-  const maxEntries = opts.maxEntries || 100;
-  const includeSignals = opts.includeSignals !== false;
-  const direction = opts.direction || "TD";
-  const statusFilter = opts.entryStatus || /* @__PURE__ */ new Set(["active", "disputed"]);
-  const entries = bb.entries.filter((e) => statusFilter.has(e.status)).slice(0, maxEntries);
-  const entryIds = new Set(entries.map((e) => e.id));
-  let edgeCount = 0;
-  const lines = [`graph ${direction}`];
-  for (const d of bb.documents) {
-    lines.push(`  doc_${d.id.replace(/[^a-zA-Z0-9_]/g, "")}[/"${mermaidEsc(d.id)}<br/>${mermaidEsc(truncLabel(d.name, 30))}"/]`);
-  }
-  lines.push("");
-  for (const e of entries) {
-    const badge2 = TYPE_BADGE2[e.type] || e.type.slice(0, 3).toUpperCase();
-    const content = mermaidEsc(truncLabel(e.content, 35));
-    const dots = confidenceDots2(e.confidence);
-    const nodeId = e.id.replace(/[^a-zA-Z0-9_]/g, "");
-    lines.push(`  ${nodeId}["${mermaidEsc(e.id)} [${badge2}] ${dots}<br/>${content}"]`);
-  }
-  lines.push("");
-  const signalIds = /* @__PURE__ */ new Set();
-  if (includeSignals) {
-    for (const s of bb.signals) {
-      const icon = s.status === "open" ? "\u26A0" : s.status === "addressed" ? "\u2713" : "\u21BB";
-      const nodeId = s.id.replace(/[^a-zA-Z0-9_]/g, "");
-      lines.push(`  ${nodeId}(("${mermaidEsc(s.id)} ${icon}<br/>${mermaidEsc(truncLabel(s.content, 25))}"))`);
-      signalIds.add(s.id);
-    }
-    lines.push("");
-  }
-  for (const e of entries) {
-    if (e.source?.document) {
-      const doc = bb.documents.find((d) => d.id === e.source.document || d.name === e.source.document);
-      if (doc) {
-        const docNodeId = `doc_${doc.id.replace(/[^a-zA-Z0-9_]/g, "")}`;
-        const entryNodeId = e.id.replace(/[^a-zA-Z0-9_]/g, "");
-        lines.push(`  ${docNodeId} -->|source| ${entryNodeId}`);
-        edgeCount++;
-      }
-    }
-  }
-  lines.push("");
-  for (const e of entries) {
-    const fromId = e.id.replace(/[^a-zA-Z0-9_]/g, "");
-    for (const tId of e.supports_entries) {
-      if (entryIds.has(tId)) {
-        lines.push(`  ${fromId} -->|supports| ${tId.replace(/[^a-zA-Z0-9_]/g, "")}`);
-        edgeCount++;
-      }
-    }
-    for (const tId of e.contradicts_entries) {
-      if (entryIds.has(tId)) {
-        lines.push(`  ${fromId} -. contradicts .-> ${tId.replace(/[^a-zA-Z0-9_]/g, "")}`);
-        edgeCount++;
-      }
-    }
-    for (const tId of e.supersedes_entries) {
-      if (entryIds.has(tId)) {
-        lines.push(`  ${fromId} == supersedes ==> ${tId.replace(/[^a-zA-Z0-9_]/g, "")}`);
-        edgeCount++;
-      }
-    }
-    if (includeSignals) {
-      for (const sId of e.addresses_signals) {
-        if (signalIds.has(sId)) {
-          lines.push(`  ${fromId} -->|addresses| ${sId.replace(/[^a-zA-Z0-9_]/g, "")}`);
-          edgeCount++;
-        }
-      }
-    }
-  }
-  lines.push("");
-  lines.push("  classDef observation fill:#123b5d,stroke:#67b7dc,color:#ffffff");
-  lines.push("  classDef analysis fill:#3c2f6f,stroke:#b69cff,color:#ffffff");
-  lines.push("  classDef calculation fill:#4b3b08,stroke:#ffd166,color:#ffffff");
-  lines.push("  classDef strategy fill:#0f5132,stroke:#75dd9b,color:#ffffff");
-  lines.push("  classDef gap fill:#5c1f1f,stroke:#ff8a8a,color:#ffffff");
-  lines.push("  classDef disputed fill:#3a1a1a,stroke:#ff4d4d,color:#ffffff,stroke-width:3px");
-  lines.push("  classDef signalOpen fill:#5c1f1f,stroke:#ff8a8a,color:#ffffff");
-  lines.push("  classDef signalDone fill:#1f4d2e,stroke:#75dd9b,color:#ffffff");
-  lines.push("  classDef signalExpired fill:#3a3a3a,stroke:#aaaaaa,color:#ffffff");
-  lines.push("  classDef document fill:#1f2937,stroke:#9ca3af,color:#ffffff");
-  lines.push("");
-  const docNodes = bb.documents.map((d) => `doc_${d.id.replace(/[^a-zA-Z0-9_]/g, "")}`);
-  if (docNodes.length) lines.push(`  class ${docNodes.join(",")} document`);
-  const byType = {};
-  for (const e of entries) {
-    const cls = e.status === "disputed" ? "disputed" : e.type;
-    if (!byType[cls]) byType[cls] = [];
-    byType[cls].push(e.id.replace(/[^a-zA-Z0-9_]/g, ""));
-  }
-  for (const [cls, ids] of Object.entries(byType)) {
-    lines.push(`  class ${ids.join(",")} ${cls}`);
-  }
-  if (includeSignals) {
-    const sigByStatus = {};
-    for (const s of bb.signals) {
-      const cls = s.status === "open" ? "signalOpen" : s.status === "addressed" ? "signalDone" : "signalExpired";
-      if (!sigByStatus[cls]) sigByStatus[cls] = [];
-      sigByStatus[cls].push(s.id.replace(/[^a-zA-Z0-9_]/g, ""));
-    }
-    for (const [cls, ids] of Object.entries(sigByStatus)) {
-      lines.push(`  class ${ids.join(",")} ${cls}`);
-    }
-  }
-  const nodeCount = entries.length + bb.documents.length + (includeSignals ? bb.signals.length : 0);
-  return {
-    mermaid: lines.join("\n"),
-    counts: { nodes: nodeCount, edges: edgeCount }
-  };
-}
-
-// src/render/html.ts
-function esc2(s) {
-  return String(s ?? "").replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;").replace(/'/g, "&#39;");
-}
-function renderBlackboardExportHtml(bb) {
-  const viewModel = {
-    id: bb.id,
-    task: bb.task,
-    iteration: bb.iteration,
-    entries: bb.entries,
-    signals: bb.signals,
-    documents: bb.documents.map(({ text, ...d }) => d),
-    created_at: bb.created_at,
-    updated_at: bb.updated_at
-  };
-  const stateJson = JSON.stringify(viewModel).replace(/</g, "\\u003c").replace(/>/g, "\\u003e");
-  const entries = bb.entries;
-  const signals = bb.signals;
-  const edges = [];
-  for (const e of entries) {
-    for (const t of e.supports_entries) edges.push({ s: e.id, t, k: "supports" });
-    for (const t of e.contradicts_entries) edges.push({ s: e.id, t, k: "contradicts" });
-    for (const t of e.supersedes_entries) edges.push({ s: e.id, t, k: "supersedes" });
-  }
-  const activeEntries = entries.filter((e) => e.status === "active").length;
-  const disputedEntries = entries.filter((e) => e.status === "disputed").length;
-  const openSignals = signals.filter((s) => s.status === "open").length;
-  const avgConf = entries.length ? entries.reduce((s, e) => s + (e.confidence || 0), 0) / entries.length : 0;
-  const html = `<!doctype html>
-<html lang="en">
-<head>
-<meta charset="utf-8">
-<meta name="viewport" content="width=device-width,initial-scale=1">
-<meta name="color-scheme" content="dark">
-<link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'><rect width='32' height='32' rx='6' fill='%2306070a'/><circle cx='10' cy='12' r='3' fill='%2348d7ff'/><circle cx='22' cy='10' r='3' fill='%23c792ea'/><circle cx='16' cy='22' r='3' fill='%2369f0ae'/><line x1='10' y1='12' x2='22' y2='10' stroke='%2348d7ff' stroke-width='1' opacity='.5'/><line x1='22' y1='10' x2='16' y2='22' stroke='%23c792ea' stroke-width='1' opacity='.5'/><line x1='16' y1='22' x2='10' y2='12' stroke='%2369f0ae' stroke-width='1' opacity='.5'/></svg>">
-<title>${esc2(bb.task)} \u2014 Blackboard MCP</title>
-<meta name="description" content="${entries.length} findings from ${bb.documents.length} source${bb.documents.length !== 1 ? "s" : ""} with ${edges.length} connections \u2014 interactive knowledge map by Blackboard MCP.">
-<meta property="og:title" content="${esc2(bb.task)}">
-<meta property="og:description" content="${entries.length} findings, ${edges.length} connections across ${bb.documents.length} source${bb.documents.length !== 1 ? "s" : ""}. ${activeEntries} active, ${disputedEntries > 0 ? disputedEntries + " disputed, " : ""}avg ${Math.round(avgConf * 100)}% confidence. Interactive knowledge map.">
-<meta property="og:type" content="article">
-<meta name="twitter:card" content="summary_large_image">
-<meta name="twitter:title" content="${esc2(bb.task)}">
-<meta name="twitter:description" content="${entries.length} findings with ${edges.length} connections \u2014 interactive AI knowledge map.">
-<style>
-:root{
-  --bg:#06070a;--panel:rgba(13,17,25,.88);--panel2:rgba(18,24,35,.94);
-  --line:rgba(155,176,210,.16);--strong:rgba(195,212,240,.32);
-  --text:#edf3ff;--muted:#8d9bb3;--soft:#c1cbe0;--accent:#48d7ff;
-  --good:#69f0ae;--warn:#ffc857;--bad:#ff5c7a;
-  --obs:#6dd6ff;--anl:#c792ea;--calc:#ffd166;--str:#7ee787;--gap:#ff7b72;
-  --radius:8px;--mono:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;
-  --sans:Inter,ui-sans-serif,system-ui,-apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif;
-}
-*{box-sizing:border-box;margin:0}html,body{width:100%;height:100%;overflow:hidden}
-body{font-family:var(--sans);color:var(--text);background:
-  radial-gradient(circle at 25% 0%,rgba(72,215,255,.16),transparent 34%),
-  radial-gradient(circle at 76% 18%,rgba(199,146,234,.13),transparent 32%),
-  linear-gradient(135deg,#050609,#0a0d13 48%,#050609)}
-.shell{display:grid;grid-template-rows:60px minmax(0,1fr) 54px;grid-template-columns:minmax(0,1fr);height:100vh;overflow:hidden}
-.topbar{display:flex;justify-content:space-between;align-items:center;padding:0 16px;min-width:0;
-  border-bottom:1px solid var(--line);background:rgba(6,7,10,.82);backdrop-filter:blur(18px);z-index:5}
-.title{min-width:0;overflow:hidden}
-.title h1{font-size:17px;line-height:1.2;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
-.meta{display:flex;gap:6px;margin-top:4px;color:var(--muted);font-size:11px}
-.chip{display:inline-flex;align-items:center;padding:2px 7px;border:1px solid var(--line);border-radius:999px;background:rgba(255,255,255,.04);font-size:11px}
-.actions{display:flex;gap:6px;align-items:center}
-.actions button{padding:6px 12px;font-size:12px}
-.workspace{display:grid;grid-template-columns:280px minmax(0,1fr) 380px;min-height:0;overflow:hidden;max-width:100vw}
-aside{overflow-y:auto;scrollbar-width:thin;scrollbar-color:var(--line) transparent;background:linear-gradient(180deg,rgba(9,12,18,.96),rgba(7,9,14,.92))}
-.left{border-right:1px solid var(--line)}.right{border-left:1px solid var(--line);overflow-x:hidden;word-wrap:break-word;overflow-wrap:break-word}
-.panel{padding:12px;border-bottom:1px solid var(--line);min-width:0;overflow-wrap:break-word}
-.panel h2{margin:0 0 4px;color:var(--soft);font-size:10px;text-transform:uppercase;letter-spacing:.08em}
-.panel-desc{color:var(--muted);font-size:10.5px;line-height:1.35;margin-bottom:8px}
-.search{width:100%;height:34px;padding:0 10px;color:var(--text);background:rgba(0,0,0,.26);border:1px solid var(--line);border-radius:var(--radius);outline:none;font-size:13px}
-.search:focus{border-color:var(--accent)}
-input[type=range]{width:100%;margin:8px 0;accent-color:var(--accent)}
-.filter-row{display:flex;flex-wrap:wrap;gap:5px}
-button{color:var(--text);background:rgba(255,255,255,.05);border:1px solid var(--line);border-radius:var(--radius);cursor:pointer;transition:.12s}
-button:hover,button.on{border-color:var(--accent);background:rgba(72,215,255,.12)}
-.mg{display:grid;grid-template-columns:1fr 1fr;gap:6px}
-.mc{padding:8px;border:1px solid var(--line);border-radius:var(--radius);background:rgba(255,255,255,.035)}
-.mc b{display:block;font-size:22px;line-height:1}.mc span{display:block;margin-top:4px;color:var(--muted);font-size:11px}
-.hist{display:grid;grid-template-columns:repeat(10,1fr);gap:3px;align-items:end;height:70px}
-.hist i{display:block;min-height:2px;border-radius:3px 3px 0 0;background:linear-gradient(180deg,var(--accent),rgba(72,215,255,.22))}
-.stage{position:relative;min-width:0;min-height:0;background-size:32px 32px;background-image:
-  linear-gradient(rgba(255,255,255,.03) 1px,transparent 1px),linear-gradient(90deg,rgba(255,255,255,.03) 1px,transparent 1px)}
-#graph{position:absolute;inset:0;width:100%;height:100%}
-.hud{position:absolute;top:12px;left:12px;padding:6px 10px;border:1px solid var(--strong);border-radius:var(--radius);
-  background:rgba(6,7,10,.74);backdrop-filter:blur(14px);color:var(--muted);font:11px var(--mono);pointer-events:none}
-.tooltip{display:none;position:absolute;max-width:340px;padding:10px;border:1px solid var(--strong);border-radius:var(--radius);
-  background:rgba(6,7,10,.88);backdrop-filter:blur(14px);color:var(--soft);font-size:12px;line-height:1.4;z-index:4;pointer-events:none;
-  box-shadow:0 16px 48px rgba(0,0,0,.5)}
-.minimap{position:absolute;right:12px;bottom:12px;width:160px;height:110px;border:1px solid var(--strong);border-radius:var(--radius);
-  background:rgba(6,7,10,.74);backdrop-filter:blur(14px);overflow:hidden}
-.minimap canvas{width:100%;height:100%}
-.timeline{display:grid;grid-template-columns:auto minmax(0,1fr) auto;gap:10px;align-items:center;padding:8px 16px;min-width:0;
-  border-top:1px solid var(--line);background:rgba(6,7,10,.88);backdrop-filter:blur(18px);z-index:5}
-.stamp{color:var(--muted);font:11px var(--mono);text-align:right}
-.item{display:block;width:100%;text-align:left;padding:8px;border:1px solid var(--line);border-radius:var(--radius);
-  background:rgba(255,255,255,.035);margin-bottom:6px;cursor:pointer;transition:.12s}
-.item:hover{border-color:var(--accent);background:rgba(72,215,255,.06)}
-.item b{font-size:11px}.item p{margin:3px 0 0;color:var(--muted);font-size:11px;line-height:1.35}
-.bar{height:6px;overflow:hidden;border-radius:999px;background:rgba(255,255,255,.08);margin-top:6px}
-.bar>i{display:block;height:100%;border-radius:999px;transition:width .3s}
-.bar-good>i{background:linear-gradient(90deg,var(--good),rgba(105,240,174,.6))}
-.bar-conv>i{background:linear-gradient(90deg,var(--bad),var(--warn),var(--good))}
-.kv{display:grid;grid-template-columns:100px minmax(0,1fr);gap:4px 8px;margin-top:8px;font-size:11px;overflow-wrap:break-word;word-break:break-word}
-.kv div:nth-child(odd){color:var(--muted)}
-.evidence{margin-top:10px;padding:8px;border-left:3px solid var(--accent);background:rgba(72,215,255,.06);color:var(--soft);font-size:11px;line-height:1.4;border-radius:0 var(--radius) var(--radius) 0;overflow-wrap:break-word;word-break:break-word}
-.footer-note{color:var(--muted);font-size:10px;text-align:center}
-.workspace.briefing-wide{grid-template-columns:220px minmax(0,1fr) 520px;transition:grid-template-columns .25s ease}
-.briefing-nav{position:sticky;top:0;z-index:3;display:flex;gap:4px;padding:8px 12px;flex-wrap:wrap;
-  background:rgba(6,7,10,.92);backdrop-filter:blur(12px);border-bottom:1px solid var(--line);margin:-0px -0px 0}
-.briefing-nav a{font-size:10px;color:var(--muted);text-decoration:none;padding:3px 8px;border-radius:var(--radius);
-  border:1px solid transparent;transition:.12s;white-space:nowrap}
-.briefing-nav a:hover,.briefing-nav a.active{color:var(--accent);border-color:var(--accent);background:rgba(72,215,255,.08)}
-.right{scroll-behavior:smooth}
-#tabBriefing .panel{margin-bottom:2px;border-bottom:none;border-top:1px solid rgba(155,176,210,.08)}
-#tabBriefing .panel:first-child{border-top:none}
-#tabBriefing .panel h2{font-size:11px;margin-bottom:6px;letter-spacing:.06em}
-#tabBriefing .item{margin-bottom:8px;padding:10px;border-radius:var(--radius)}
-.footer-note a{color:var(--accent);text-decoration:none}
-
-/* Guide overlay \u2014 hidden by default for poster-view first screenshot */
-.guide-overlay{position:fixed;inset:0;z-index:100;display:none;align-items:center;justify-content:center;
-  background:rgba(4,5,8,.88);backdrop-filter:blur(24px);animation:fadeIn .3s ease}
-.guide-overlay.show{display:flex}
-.guide-card{max-width:560px;width:90%;padding:32px;border:1px solid var(--strong);border-radius:16px;
-  background:linear-gradient(135deg,rgba(13,17,25,.97),rgba(18,24,35,.97));
-  box-shadow:0 24px 80px rgba(0,0,0,.6),0 0 120px rgba(72,215,255,.08)}
-.guide-card h2{font-size:22px;margin-bottom:6px;background:linear-gradient(135deg,var(--accent),#c792ea);
-  -webkit-background-clip:text;-webkit-text-fill-color:transparent;background-clip:text}
-.guide-card .subtitle{color:var(--muted);font-size:13px;margin-bottom:20px;line-height:1.5}
-.guide-steps{list-style:none;padding:0;margin:0 0 24px}
-.guide-steps li{display:flex;gap:12px;padding:10px 0;border-bottom:1px solid var(--line);font-size:13px;line-height:1.45;color:var(--soft)}
-.guide-steps li:last-child{border-bottom:none}
-.guide-steps .step-icon{flex-shrink:0;width:32px;height:32px;display:flex;align-items:center;justify-content:center;
-  border-radius:8px;font-size:16px;background:rgba(72,215,255,.1);border:1px solid rgba(72,215,255,.2)}
-.guide-steps .step-text b{color:var(--text);display:block;margin-bottom:2px}
-.guide-btn{display:block;width:100%;padding:12px;font-size:14px;font-weight:600;color:var(--bg);
-  background:linear-gradient(135deg,var(--accent),#a78bfa);border:none;border-radius:var(--radius);cursor:pointer;
-  transition:.15s;letter-spacing:.02em}
-.guide-btn:hover{transform:translateY(-1px);box-shadow:0 8px 24px rgba(72,215,255,.3)}
-
-/* Legend overlay */
-.legend{position:absolute;bottom:12px;left:12px;padding:12px 14px;border:1px solid var(--strong);border-radius:var(--radius);
-  background:rgba(6,7,10,.82);backdrop-filter:blur(14px);z-index:3;font-size:11px;max-width:220px}
-.legend.hidden{display:none}
-.legend h3{font-size:10px;text-transform:uppercase;letter-spacing:.08em;color:var(--soft);margin-bottom:8px}
-.legend-item{display:flex;align-items:center;gap:8px;margin-bottom:5px;color:var(--soft)}
-.legend-dot{width:10px;height:10px;border-radius:50%;flex-shrink:0}
-.legend-line{width:20px;height:0;flex-shrink:0;border-top:2px solid}
-.legend-line.dashed{border-top-style:dashed}
-.legend-line.thick{border-top-width:3px}
-.legend-sep{height:1px;background:var(--line);margin:8px 0}
-.legend-toggle{position:absolute;bottom:134px;left:12px;padding:5px 10px;font-size:11px;z-index:3;
-  border:1px solid var(--strong);border-radius:var(--radius);background:rgba(6,7,10,.74);backdrop-filter:blur(14px);color:var(--muted);cursor:pointer}
-
-.help-btn{width:32px;height:32px;border-radius:50%;font-size:15px;font-weight:700;display:flex;align-items:center;
-  justify-content:center;border:1px solid var(--accent);color:var(--accent);background:rgba(72,215,255,.08);cursor:pointer}
-.help-btn:hover{background:rgba(72,215,255,.2)}
-
-.mob-brief-btn{display:none;position:fixed;bottom:62px;right:12px;z-index:7;padding:10px 16px;font-size:13px;font-weight:600;
-  color:var(--bg);background:linear-gradient(135deg,var(--accent),#a78bfa);border:none;border-radius:24px;cursor:pointer;
-  box-shadow:0 4px 20px rgba(72,215,255,.35);transition:.15s;gap:6px;align-items:center}
-.mob-brief-btn:hover{transform:translateY(-2px);box-shadow:0 8px 28px rgba(72,215,255,.4)}
-.mob-brief-btn svg{width:16px;height:16px;fill:currentColor}
-.mob-backdrop{display:none;position:fixed;inset:0;z-index:5;background:rgba(0,0,0,.5);backdrop-filter:blur(4px)}
-.mob-backdrop.show{display:block}
-.right .close-drawer{display:none;position:absolute;top:8px;right:12px;z-index:8;width:28px;height:28px;border-radius:50%;
-  font-size:16px;border:1px solid var(--line);background:rgba(0,0,0,.4);color:var(--muted);cursor:pointer;align-items:center;justify-content:center}
-@media(max-width:1100px){.right .close-drawer{display:flex}}
-
-.narrative{padding:14px;background:linear-gradient(135deg,rgba(72,215,255,.06),rgba(199,146,234,.04));
-  border:1px solid rgba(72,215,255,.15);border-radius:var(--radius);margin-bottom:10px;font-size:12px;line-height:1.5;color:var(--soft)}
-.narrative strong{color:var(--text)}
-
-/* Insight strip */
-.insight-strip{position:absolute;top:12px;left:50%;transform:translateX(-50%);display:flex;gap:8px;z-index:3;pointer-events:auto;
-  max-width:calc(100% - 24px);flex-wrap:wrap;justify-content:center}
-.insight-card{padding:8px 12px;border:1px solid var(--strong);border-radius:var(--radius);
-  background:rgba(6,7,10,.82);backdrop-filter:blur(14px);cursor:pointer;transition:.15s;min-width:min(140px,calc(50% - 8px));max-width:200px}
-.insight-card:hover{border-color:var(--accent);background:rgba(72,215,255,.08)}
-.insight-card .ic-label{font-size:9px;text-transform:uppercase;letter-spacing:.06em;color:var(--muted);margin-bottom:3px}
-.insight-card .ic-value{font-size:12px;color:var(--text);line-height:1.3;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden}
-.insight-card .ic-sub{font-size:10px;color:var(--muted);margin-top:2px}
-
-.xref{display:inline-block;padding:1px 6px;margin:1px 2px;font-size:10px;color:var(--accent);background:rgba(72,215,255,.08);max-width:200px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;vertical-align:middle;
-  border:1px solid rgba(72,215,255,.25);border-radius:4px;cursor:pointer;transition:.12s;font-family:var(--mono)}
-.xref:hover{background:rgba(72,215,255,.2);border-color:var(--accent)}
-.exp-toggle{color:var(--accent);cursor:pointer;font-size:10px;border:none;background:none;padding:0;margin-left:4px;font-family:var(--mono)}
-.exp-toggle:hover{text-decoration:underline}
-.exp-full{display:none}.exp-full.open{display:inline}
-
-.tab-bar{display:flex;gap:0;border-bottom:1px solid var(--line);background:rgba(0,0,0,.2)}
-.tab-btn{flex:1;padding:8px 4px;font-size:11px;text-align:center;color:var(--muted);background:none;border:none;
-  border-bottom:2px solid transparent;cursor:pointer;transition:.12s;border-radius:0}
-.tab-btn:hover{color:var(--soft);background:rgba(255,255,255,.03)}
-.tab-btn.active{color:var(--accent);border-bottom-color:var(--accent);background:rgba(72,215,255,.04)}
-.tab-content{display:none}.tab-content.active{display:block}
-
-.findings-list{max-height:300px;overflow-y:auto;scrollbar-width:thin;scrollbar-color:var(--line) transparent}
-.finding-row{display:flex;align-items:center;gap:8px;padding:6px 8px;border:1px solid var(--line);border-radius:var(--radius);
-  background:rgba(255,255,255,.025);margin-bottom:4px;cursor:pointer;transition:.12s;font-size:11px}
-.finding-row:hover{border-color:var(--accent);background:rgba(72,215,255,.06)}
-.finding-row.selected{border-color:var(--accent);background:rgba(72,215,255,.1)}
-.finding-dot{width:8px;height:8px;border-radius:50%;flex-shrink:0}
-.finding-content{flex:1;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;color:var(--soft)}
-.finding-conf{flex-shrink:0;font-family:var(--mono);font-size:10px;color:var(--muted)}
-.finding-sort{display:flex;gap:4px;margin-bottom:6px}
-.finding-sort button{font-size:10px;padding:2px 6px}
-
-.view-toggle{display:flex;gap:0;margin-left:8px}
-.view-toggle button{padding:4px 10px;font-size:11px;border-radius:0;border-right:none}
-.view-toggle button:first-child{border-radius:var(--radius) 0 0 var(--radius)}
-.view-toggle button:last-child{border-radius:0 var(--radius) var(--radius) 0;border-right:1px solid var(--line)}
-.view-toggle button.active{background:rgba(72,215,255,.15);border-color:var(--accent);color:var(--accent)}
-
-.list-view{position:absolute;inset:0;overflow-y:auto;padding:12px;background:rgba(6,7,10,.95);z-index:2;scrollbar-width:thin;scrollbar-color:var(--line) transparent}
-.list-view.hidden{display:none}
-.list-view table{width:100%;border-collapse:collapse;font-size:12px}
-.list-view th{position:sticky;top:0;background:rgba(6,7,10,.98);text-align:left;padding:8px 6px;color:var(--muted);
-  font-size:10px;text-transform:uppercase;letter-spacing:.06em;border-bottom:1px solid var(--strong);cursor:pointer;user-select:none}
-.list-view th:hover{color:var(--accent)}
-.list-view th.sorted{color:var(--accent)}
-.list-view th.sorted::after{content:" \\25BC";font-size:8px}
-.list-view th.sorted.asc::after{content:" \\25B2"}
-.list-view td{padding:6px;border-bottom:1px solid var(--line);color:var(--soft);cursor:pointer}
-.list-view tr:hover td{background:rgba(72,215,255,.04)}
-
-/* Progression narration bar */
-.narration{position:absolute;bottom:8px;left:50%;transform:translateX(-50%);max-width:600px;width:90%;padding:8px 14px;
-  border:1px solid var(--strong);border-radius:var(--radius);background:rgba(6,7,10,.86);backdrop-filter:blur(14px);
-  color:var(--soft);font-size:12px;line-height:1.4;z-index:3;text-align:center;pointer-events:none;
-  transition:opacity .3s;opacity:0}
-.narration.show{opacity:1}
-
-/* Convergence sparkline */
-.sparkline{display:flex;align-items:end;gap:2px;height:40px;margin-top:8px}
-.sparkline i{display:block;min-width:4px;flex:1;border-radius:2px 2px 0 0;transition:height .2s}
-
-.kbd-hint{position:absolute;bottom:12px;right:180px;padding:4px 8px;border:1px solid var(--strong);border-radius:var(--radius);
-  background:rgba(6,7,10,.74);backdrop-filter:blur(14px);color:var(--muted);font:10px var(--mono);z-index:3;pointer-events:none}
-
-.trust-card{padding:10px 12px;border:1px solid var(--strong);border-radius:var(--radius);background:rgba(255,255,255,.025);margin-bottom:6px}
-.trust-card .tc-label{font-size:9px;text-transform:uppercase;letter-spacing:.06em;color:var(--muted);margin-bottom:3px}
-.trust-card .tc-value{font-size:14px;font-weight:700;color:var(--text)}
-.trust-card .tc-sub{font-size:10px;color:var(--muted);margin-top:2px}
-.trust-metric{display:grid;grid-template-columns:1fr 1fr;gap:6px;margin-bottom:10px}
-.collapse-bar{display:flex;align-items:center;gap:8px;padding:8px 10px;border:1px solid var(--line);border-radius:var(--radius);
-  background:rgba(255,255,255,.02);margin-bottom:6px;cursor:pointer;transition:.15s}
-.collapse-bar:hover{border-color:var(--accent);background:rgba(72,215,255,.04)}
-.collapse-bar.active{border-color:var(--accent);background:rgba(72,215,255,.08)}
-.collapse-bar .cb-name{flex:1;font-size:11px;color:var(--soft);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
-.collapse-bar .cb-impact{display:flex;gap:4px;flex-shrink:0}
-.skeptic-btn{padding:4px 10px;font-size:11px;border-radius:var(--radius);transition:.15s}
-.skeptic-btn.active{background:rgba(255,92,122,.15);border-color:var(--bad);color:var(--bad)}
-.audit-badge{display:inline-flex;align-items:center;gap:4px;padding:3px 8px;border-radius:999px;font-size:10px;font-weight:600}
-.audit-ready{background:rgba(105,240,174,.12);color:var(--good);border:1px solid rgba(105,240,174,.3)}
-.audit-partial{background:rgba(255,200,87,.12);color:var(--warn);border:1px solid rgba(255,200,87,.3)}
-.audit-sparse{background:rgba(255,92,122,.12);color:var(--bad);border:1px solid rgba(255,92,122,.3)}
-@keyframes fadeIn{from{opacity:0}to{opacity:1}}
-@media(max-width:1100px){.workspace,.workspace.briefing-wide{grid-template-columns:260px minmax(0,1fr)}.right{position:absolute;right:0;top:60px;bottom:54px;width:min(420px,90vw);
-  transform:translateX(calc(100% + 4px));transition:.2s ease;z-index:6;box-shadow:-8px 0 32px rgba(0,0,0,.4)}.right.open{transform:translateX(0)}
-  .mob-brief-btn{display:flex}}
-@media(max-width:900px){.workspace,.workspace.briefing-wide{grid-template-columns:1fr}.left{display:none}}
-@media(max-width:720px){.shell{grid-template-rows:auto minmax(0,1fr) 48px}.title h1{font-size:15px;white-space:normal}
-  .guide-card{padding:20px}.guide-card h2{font-size:18px}.insight-strip{display:none!important}
-  .right.open{width:100vw;border-radius:16px 16px 0 0;top:15vh;bottom:0;border-top:1px solid var(--accent)}
-  .hud,.legend,.legend-toggle,.minimap,.kbd-hint{display:none!important}
-  .stamp{display:none}}
-@media print{
-  .shell{display:block;height:auto}.topbar{position:static;background:#fff;border-bottom:2px solid #ccc;backdrop-filter:none}
-  .workspace,.workspace.briefing-wide{display:block}.left,.stage,.timeline,.guide-overlay,.minimap,.legend,.hud,.actions,.tooltip,.briefing-nav button{display:none!important}
-  .right{border:none;width:100%;max-width:none;overflow:visible}
-  .tab-content{display:block!important}.tab-content:not(#tabBriefing){display:none!important}
-  *{color:#222!important;background:transparent!important;border-color:#ddd!important;box-shadow:none!important;backdrop-filter:none!important}
-  .panel{break-inside:avoid;border-bottom:1px solid #ddd;padding:16px 0}
-  .chip{border:1px solid #aaa;background:#f5f5f5!important}
-  h1,h2{color:#000!important}.title h1{white-space:normal}
-  .item{border:1px solid #ddd;background:#fafafa!important}
-  .mc{border:1px solid #ddd;background:#f9f9f9!important}
-  .mc b{color:#000!important}
-  a{color:#0066cc!important}
-  .footer-note{margin-top:24px}
-}
-</style>
-</head>
-<body>
-<script id="bb-state" type="application/json">${stateJson}</script>
-
-<!-- Guide overlay \u2014 hidden by default for poster-view first screenshot -->
-<div id="guide" class="guide-overlay">
-  <div class="guide-card">
-    <h2>Knowledge Map</h2>
-    <p class="subtitle">An AI analyzed <strong>"${esc2(bb.task)}"</strong> and produced <strong>${activeEntries} findings</strong> with ${edges.length} connections. This is the full reasoning trace.</p>
-    <ul class="guide-steps">
-      <li>
-        <div class="step-icon">&#x1f4d6;</div>
-        <div class="step-text"><b>Briefing (right panel)</b>Start here. The briefing gives you the 3 most important findings, evidence chains, cross-topic connections, disputes, and knowledge gaps. Use the section nav to jump between sections. Click Copy to share as markdown.</div>
-      </li>
-      <li>
-        <div class="step-icon">&#x1f4ca;</div>
-        <div class="step-text"><b>Knowledge Graph (center)</b>Every dot is a finding. Colors = type: blue = observation, purple = analysis, yellow = calculation, green = strategy, red = gap. Clusters show topic groups. Drag to rearrange, scroll to zoom.</div>
-      </li>
-      <li>
-        <div class="step-icon">&#x1f50d;</div>
-        <div class="step-text"><b>Findings Index (left)</b>All findings ranked by influence. Click any row to inspect it on the graph. Use search and type/status filters to narrow down.</div>
-      </li>
-      <li>
-        <div class="step-icon">&#x2328;</div>
-        <div class="step-text"><b>Navigate</b><b>1-4</b> switch tabs. <b>Tab</b>/<b>Shift+Tab</b> cycle findings. <b>F</b> fit view. <b>L</b> list mode. <b>Esc</b> deselect. Click any finding in the briefing to jump to it on the graph.</div>
-      </li>
-    </ul>
-    <button class="guide-btn" id="guideClose">Got it</button>
-  </div>
-</div>
-
-<div class="shell">
-  <header class="topbar">
-    <div class="title">
-      <h1>${esc2(bb.task)}</h1>
-      <div class="meta">
-        <span class="chip">${entries.length} findings</span>
-        <span class="chip">${signals.length} signals</span>
-        <span class="chip">Iteration ${bb.iteration}</span>
-        <span class="chip">${bb.documents.length} sources</span>
-      </div>
-    </div>
-    <div class="actions">
-      <div class="view-toggle">
-        <button id="viewGraph" class="active" title="Graph view">Graph</button>
-        <button id="viewList" title="Table view">List</button>
-      </div>
-      <button id="skepticBtn" class="skeptic-btn" title="Skeptic lens: highlight fragile claims (S)">Skeptic</button>
-      <button id="resetBtn" title="Reset all views (R)">Reset</button>
-      <button id="fitBtn" title="Fit all nodes (F)">Fit</button>
-      <button id="shotBtn" title="Download PNG">PNG</button>
-      <button class="help-btn" id="helpBtn" title="Show guide (?)">?</button>
-    </div>
-  </header>
-
-  <div class="workspace briefing-wide">
-    <aside class="left">
-      <section class="panel">
-        <h2>Search</h2>
-        <p class="panel-desc">Find findings by content, tags, or source</p>
-        <input id="search" class="search" type="search" placeholder="Type to filter findings...">
-      </section>
-      <section class="panel">
-        <h2>Confidence Filter</h2>
-        <p class="panel-desc">Show only findings above this confidence level</p>
-        <input id="conf" type="range" min="0" max="100" value="0"><span id="confLbl" class="chip">0%</span>
-      </section>
-      <section class="panel">
-        <h2>Finding Types</h2>
-        <div id="typeF" class="filter-row"></div>
-      </section>
-      <section class="panel">
-        <h2>Status</h2>
-        <div id="statusF" class="filter-row"></div>
-      </section>
-      <section class="panel">
-        <h2>Findings Index</h2>
-        <p class="panel-desc">All findings ranked. Click to jump.</p>
-        <div class="finding-sort">
-          <button class="on" data-sort="influence">Influence</button>
-          <button data-sort="confidence">Confidence</button>
-          <button data-sort="iteration">Newest</button>
-        </div>
-        <div id="findingsIndex" class="findings-list"></div>
-      </section>
-      <section class="panel">
-        <h2>Analysis Overview</h2>
-        <div id="stats" class="mg"></div>
-      </section>
-      <section class="panel">
-        <h2>Confidence Distribution</h2>
-        <p class="panel-desc">Left = low, right = high</p>
-        <div id="hist" class="hist"></div>
-      </section>
-      <section class="panel" style="background:linear-gradient(135deg,rgba(72,215,255,.04),rgba(199,146,234,.03));border:1px solid rgba(72,215,255,.12);border-radius:var(--radius);margin:8px">
-        <p class="footer-note" style="font-size:11px;line-height:1.6">
-          Made with <a href="https://github.com/iqidis/ant-irys/tree/master/packages/blackboard-mcp" target="_blank" style="font-weight:600">Blackboard MCP</a> &mdash; persistent structured reasoning for AI agents
-        </p>
-        <p class="footer-note" style="margin-top:4px"><code style="font-size:10px;padding:2px 6px;background:rgba(255,255,255,.06);border-radius:4px;color:var(--accent)">npx @irys/blackboard-mcp</code></p>
-      </section>
-    </aside>
-
-    <main class="stage">
-      <canvas id="graph"></canvas>
-      <div class="hud"><span id="nVis">0</span> nodes &middot; <span id="nEdge">0</span> edges &middot; <span id="zLbl">100%</span></div>
-      <div id="insightStrip" class="insight-strip"></div>
-      <div id="tip" class="tooltip"></div>
-      <button id="legendToggle" class="legend-toggle">Legend</button>
-      <div id="legend" class="legend hidden">
-        <h3>Node Colors</h3>
-        <div class="legend-item"><span class="legend-dot" style="background:#6dd6ff"></span> Observation</div>
-        <div class="legend-item"><span class="legend-dot" style="background:#c792ea"></span> Analysis</div>
-        <div class="legend-item"><span class="legend-dot" style="background:#ffd166"></span> Calculation</div>
-        <div class="legend-item"><span class="legend-dot" style="background:#7ee787"></span> Strategy</div>
-        <div class="legend-item"><span class="legend-dot" style="background:#ff7b72"></span> Gap</div>
-        <div class="legend-sep"></div>
-        <h3>Connections</h3>
-        <div class="legend-item"><span class="legend-line" style="border-color:rgba(150,210,255,.56)"></span> Supports</div>
-        <div class="legend-item"><span class="legend-line dashed" style="border-color:#ff5c7a"></span> Contradicts</div>
-        <div class="legend-item"><span class="legend-line thick" style="border-color:#ffc857"></span> Supersedes</div>
-        <div class="legend-sep"></div>
-        <div class="legend-item" style="color:var(--muted)">Larger = higher confidence</div>
-        <div class="legend-item" style="color:var(--muted)">Dashed ring = disputed</div>
-      </div>
-      <div id="listView" class="list-view hidden"></div>
-      <div id="narration" class="narration"></div>
-      <div class="kbd-hint">Tab: next &middot; R: reset &middot; F: fit &middot; L: list &middot; S: skeptic &middot; 1-4: tabs &middot; Space: play</div>
-      <div class="minimap"><canvas id="mini"></canvas></div>
-    </main>
-
-    <div id="mobBackdrop" class="mob-backdrop"></div>
-    <button id="mobBriefBtn" class="mob-brief-btn"><svg viewBox="0 0 24 24"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8l-6-6zm-1 2l5 5h-5V4zM6 20V4h5v7h7v9H6z"/><path d="M8 13h8v1.5H8zm0 3h5v1.5H8z"/></svg> Briefing</button>
-
-    <aside id="dp" class="right">
-      <button class="close-drawer" id="closeDrawer">&times;</button>
-      <div class="tab-bar">
-        <button class="tab-btn active" data-tab="briefing">Briefing</button>
-        <button class="tab-btn" data-tab="detail">Detail</button>
-        <button class="tab-btn" data-tab="insights">Insights</button>
-        <button class="tab-btn" data-tab="sources">Sources</button>
-      </div>
-
-      <div id="tabBriefing" class="tab-content active">
-        <div id="briefing"></div>
-      </div>
-
-      <div id="tabDetail" class="tab-content">
-        <section class="panel" id="detail">
-          <h2>Finding Details</h2>
-          <p class="panel-desc">Click any node or row in the findings index to inspect it.</p>
-          <div class="narrative">
-            <strong>Quick summary:</strong> ${entries.length} findings across ${bb.documents.length} source${bb.documents.length !== 1 ? "s" : ""}.
-            ${activeEntries > 0 ? `${activeEntries} active` : ""}${disputedEntries > 0 ? `, ${disputedEntries} disputed` : ""}.
-            Avg confidence: ${Math.round(avgConf * 100)}%.
-            ${openSignals > 0 ? `${openSignals} unresolved question${openSignals !== 1 ? "s" : ""}.` : "All questions resolved."}
-          </div>
-        </section>
-      </div>
-
-      <div id="tabInsights" class="tab-content">
-        <section class="panel">
-          <h2>Analysis Readiness</h2>
-          <p class="panel-desc">How complete the analysis is. Drops for disputes, open questions, unread sources.</p>
-          <div id="conv"></div>
-        </section>
-        <section class="panel">
-          <h2>Coverage Pressure</h2>
-          <p class="panel-desc">Findings vs open questions and contradictions over time</p>
-          <div id="convTrajectory"></div>
-        </section>
-        <section class="panel">
-          <h2>Conflicting Findings</h2>
-          <p class="panel-desc">Findings that disagree. Click to inspect.</p>
-          <div id="contras"></div>
-        </section>
-        <section class="panel">
-          <h2>Reasoning Depth</h2>
-          <p class="panel-desc">How many layers deep the reasoning chains go</p>
-          <div id="depth"></div>
-        </section>
-        <section class="panel">
-          <h2>Unresolved Questions</h2>
-          <p class="panel-desc">Questions flagged as needing investigation</p>
-          <div id="qs"></div>
-        </section>
-      </div>
-
-      <div id="tabSources" class="tab-content">
-        <section class="panel">
-          <h2>Source Fragility</h2>
-          <p class="panel-desc">What breaks if you remove a source? Click to highlight affected conclusions.</p>
-          <div id="collapseTest"></div>
-        </section>
-        <section class="panel">
-          <h2>Source Documents</h2>
-          <p class="panel-desc">How much of each source has been analyzed</p>
-          <div id="cov"></div>
-        </section>
-        <section class="panel">
-          <h2>Source Dependency</h2>
-          <p class="panel-desc">Which sources produced the most findings and where disputes originate</p>
-          <div id="srcDep"></div>
-        </section>
-        <section class="panel">
-          <h2>Progression</h2>
-          <p class="panel-desc">What changed at each iteration of analysis</p>
-          <div id="progression"></div>
-        </section>
-      </div>
-    </aside>
-  </div>
-
-  <footer class="timeline">
-    <button id="playBtn" title="Replay analysis progression (Space)">Play</button>
-    <input id="iterSlider" type="range" min="0" max="${bb.iteration}" value="${bb.iteration}" title="Drag to replay analysis at any iteration">
-    <div id="iterLbl" class="stamp">iteration ${bb.iteration}</div>
-  </footer>
-</div>
-
-<script>
-(function(){
-"use strict";
-var bb=JSON.parse(document.getElementById("bb-state").textContent);
-var entries=bb.entries||[],signals=bb.signals||[],docs=bb.documents||[];
-var colors={observation:"#6dd6ff",analysis:"#c792ea",calculation:"#ffd166",strategy:"#7ee787",gap:"#ff7b72"};
-var typeLabels={observation:"Observation",analysis:"Analysis",calculation:"Calculation",strategy:"Strategy",gap:"Gap"};
-var types=["observation","analysis","calculation","strategy","gap"];
-var statuses=["active","disputed","superseded","retracted"];
-var statusLabels={active:"Active",disputed:"Disputed",superseded:"Superseded",retracted:"Retracted"};
-var $=function(id){return document.querySelector(id)};
-var esc=function(s){return String(s==null?"":s).replace(/[&<>"']/g,function(c){return({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"})[c]})};
-var _expId=0;
-function expandable(text,limit){
-  if(!text||text.length<=limit)return esc(text||"");
-  var id="exp"+(_expId++);
-  return esc(text.slice(0,limit))+'<span id="'+id+'" class="exp-full">'+esc(text.slice(limit))+'</span>'
-    +'<span class="exp-toggle" data-exp="'+id+'">show more</span>';
-}
-var labelMap=new Map();
-function shortLabel(e){
-  if(labelMap.has(e.id))return labelMap.get(e.id);
-  if(e.label){labelMap.set(e.id,e.label);return e.label}
-  var c=e.content||"";
-  var w=c.split(/[s,.:;!?()]+/).filter(function(x){return x.length>2});
-  var label=w.slice(0,5).join(" ");
-  if(label.length>40)label=label.slice(0,37)+"...";
-  if(!label)label=e.type;
-  labelMap.set(e.id,label);return label;
-}
-
-// Guide overlay
-var guideEl=$("#guide");
-var guideKey="bb-guide-seen-"+bb.id;
-function dismissGuide(){guideEl.classList.remove("show");try{localStorage.setItem(guideKey,"1")}catch(e){}}
-$("#guideClose").onclick=dismissGuide;
-$("#helpBtn").onclick=function(){guideEl.classList.add("show")};
-var skipGuide=location.hash.indexOf("no-guide")!==-1;
-try{if(!skipGuide&&!localStorage.getItem(guideKey)){guideEl.classList.add("show");setTimeout(dismissGuide,12000)}}catch(e){}
-
-// Legend toggle
-$("#legendToggle").onclick=function(){$("#legend").classList.toggle("hidden")};
-
-// Right panel tabs
-var tabBtns=document.querySelectorAll(".tab-btn");
-var tabContents=document.querySelectorAll(".tab-content");
-var workspace=document.querySelector(".workspace");
-function switchTab(name){
-  tabBtns.forEach(function(b){b.classList.remove("active");if(b.dataset.tab===name)b.classList.add("active")});
-  tabContents.forEach(function(c){c.classList.remove("active")});
-  var t=document.getElementById("tab"+name.charAt(0).toUpperCase()+name.slice(1));
-  if(t)t.classList.add("active");
-  if(workspace){
-    if(name==="briefing")workspace.classList.add("briefing-wide");
-    else workspace.classList.remove("briefing-wide");
-  }
-}
-tabBtns.forEach(function(btn){btn.onclick=function(){switchTab(btn.dataset.tab)}});
-
-// Cluster nodes by source section for topic grouping
-var clusterMap=new Map();
-entries.forEach(function(e){
-  var sec=(e.source&&e.source.section)?e.source.section:"";
-  if(sec&&!clusterMap.has(sec))clusterMap.set(sec,clusterMap.size);
-});
-var clusterCount=Math.max(1,clusterMap.size);
-var clusterColors=["rgba(72,215,255,.08)","rgba(199,146,234,.08)","rgba(126,231,135,.08)","rgba(255,209,102,.08)","rgba(255,123,114,.08)","rgba(105,240,174,.08)","rgba(130,170,255,.08)","rgba(255,200,87,.08)"];
-var nodes=entries.map(function(e,i){
-  var sec=(e.source&&e.source.section)?e.source.section:"";
-  var ci=clusterMap.has(sec)?clusterMap.get(sec):0;
-  var ca=ci*(2*Math.PI/clusterCount),cr=180+60*Math.floor(ci/8);
-  var jitter=i*2.399963,jr=30+6*Math.sqrt(i%20);
-  return{id:e.id,e:e,idx:i,x:Math.cos(ca)*cr+Math.cos(jitter)*jr,y:Math.sin(ca)*cr+Math.sin(jitter)*jr,vx:0,vy:0,r:4+(e.confidence||0)*8,vis:true,cluster:ci,clusterKey:sec};
-});
-var byId=new Map(nodes.map(function(n){return[n.id,n]}));
-var edges=[];
-entries.forEach(function(e){
-  (e.supports_entries||[]).forEach(function(t){if(byId.has(t))edges.push({s:e.id,t:t,k:"supports"})});
-  (e.contradicts_entries||[]).forEach(function(t){if(byId.has(t))edges.push({s:e.id,t:t,k:"contradicts"})});
-  (e.supersedes_entries||[]).forEach(function(t){if(byId.has(t))edges.push({s:e.id,t:t,k:"supersedes"})});
-});
-var fil={types:new Set(types),statuses:new Set(statuses),min:0,q:"",iter:Math.max(bb.iteration||0)};
-entries.forEach(function(e){if((e.iteration||0)>fil.iter)fil.iter=e.iteration});
-
-// Influence scores (indexed for O(entries + edges) instead of O(entries * edges))
-var influence=new Map();
-var _inD=new Map(),_outD=new Map(),_contradD=new Map();
-edges.forEach(function(ed){
-  _inD.set(ed.t,(_inD.get(ed.t)||0)+1);
-  _outD.set(ed.s,(_outD.get(ed.s)||0)+1);
-  if(ed.k==="contradicts"){_contradD.set(ed.s,(_contradD.get(ed.s)||0)+1);_contradD.set(ed.t,(_contradD.get(ed.t)||0)+1)}
-});
-entries.forEach(function(e){
-  var inD=_inD.get(e.id)||0,outD=_outD.get(e.id)||0,contrad=_contradD.get(e.id)||0;
-  var score=inD*2+outD+(e.addresses_signals||[]).length*3+(e.opens_questions||[]).length;
-  influence.set(e.id,{score:score,inD:inD,outD:outD,contrad:contrad});
-});
-
-// Support graph (IIFE-scope for collapse test + detail + tooltip)
-var supportedBy=new Map();
-var supportsWhat=new Map();
-edges.forEach(function(e){
-  if(e.k==="supports"){
-    if(!supportedBy.has(e.t))supportedBy.set(e.t,[]);
-    supportedBy.get(e.t).push(e.s);
-    if(!supportsWhat.has(e.s))supportsWhat.set(e.s,[]);
-    supportsWhat.get(e.s).push(e.t);
-  }
-});
-
-// Collapse test: source docs reachable through support chains
-var entrySourceDocs=new Map();
-entries.forEach(function(e){
-  var s=new Set();
-  if(e.source&&e.source.document)s.add(e.source.document);
-  entrySourceDocs.set(e.id,s);
-});
-var _changed=true,_rounds=20;
-while(_changed&&_rounds-->0){
-  _changed=false;
-  edges.forEach(function(e){
-    if(e.k!=="supports")return;
-    var ss=entrySourceDocs.get(e.s),ts=entrySourceDocs.get(e.t);
-    if(!ss||!ts)return;
-    ss.forEach(function(doc){if(!ts.has(doc)){ts.add(doc);_changed=true}});
-  });
-}
-var allContradictEdges=edges.filter(function(e){return e.k==="contradicts"});
-var importance=[];
-var conclusions=entries.filter(function(e){
-  return e.status==="active"&&(e.type==="analysis"||e.type==="strategy"||e.type==="calculation");
-});
-var _contrasByDoc=new Map();
-allContradictEdges.forEach(function(ce){
-  var a=byId.get(ce.s),b=byId.get(ce.t);
-  if(!a||!b)return;
-  if(a.e.source&&a.e.source.document){var ad=a.e.source.document;if(!_contrasByDoc.has(ad))_contrasByDoc.set(ad,[]);_contrasByDoc.get(ad).push(ce)}
-  if(b.e.source&&b.e.source.document){var bd=b.e.source.document;if(bd!==(a.e.source&&a.e.source.document)){if(!_contrasByDoc.has(bd))_contrasByDoc.set(bd,[]);_contrasByDoc.get(bd).push(ce)}}
-});
-var docImpact=new Map();
-docs.forEach(function(d){
-  var did=d.id||d.doc_id;
-  var broken=[],weakened=[],robust=[];
-  conclusions.forEach(function(c){
-    var sd=entrySourceDocs.get(c.id);
-    if(!sd||sd.size===0)return;
-    if(!sd.has(did)){robust.push(c);return}
-    if(sd.size===1)broken.push(c);else weakened.push(c);
-  });
-  var hiddenContras=_contrasByDoc.get(did)||[];
-  docImpact.set(did,{doc:d,broken:broken,weakened:weakened,robust:robust,
-    hiddenContras:hiddenContras,score:broken.length*10+weakened.length*3+hiddenContras.length*2});
-});
-var fragileConclusions=conclusions.filter(function(c){
-  var sd=entrySourceDocs.get(c.id);return sd&&sd.size===1;
-});
-var loadBearingDoc=null,maxImpactScore=-1;
-docImpact.forEach(function(imp){if(imp.score>maxImpactScore){maxImpactScore=imp.score;loadBearingDoc=imp}});
-var hasProvenance=entries.filter(function(e){return e.source&&e.source.document}).length;
-var hasSupportEdgeCount=edges.filter(function(e){return e.k==="supports"}).length;
-var nonDefaultConf=entries.filter(function(e){return e.confidence!==undefined&&e.confidence!==0.5&&e.confidence!==0}).length;
-var auditLevel=(hasProvenance>=entries.length*0.4&&hasSupportEdgeCount>=3&&nonDefaultConf>=entries.length*0.3)?"ready":
-  (hasProvenance>=entries.length*0.15||hasSupportEdgeCount>=1)?"partial":"sparse";
-var skepticMode=false;
-var collapseHighlight=null;
-
-// Progression narration \u2014 auto-generate per-iteration summaries
-var maxIter=Math.max(bb.iteration||0);
-entries.forEach(function(e){maxIter=Math.max(maxIter,e.iteration||0)});
-signals.forEach(function(s){maxIter=Math.max(maxIter,s.iteration_created||0)});
-var iterNarration=[];
-for(var ni=0;ni<=maxIter;ni++){
-  var iEntries=entries.filter(function(e){return(e.iteration||0)===ni});
-  var iSignals=signals.filter(function(s){return(s.iteration_created||0)===ni});
-  var iTypes={};iEntries.forEach(function(e){iTypes[e.type]=(iTypes[e.type]||0)+1});
-  var iContrad=0;iEntries.forEach(function(e){iContrad+=(e.contradicts_entries||[]).length});
-  var iResolved=iEntries.filter(function(e){return(e.addresses_signals||[]).length>0}).length;
-  var parts=[];
-  if(ni===0){
-    if(iTypes.observation)parts.push("Started with "+iTypes.observation+" observation"+(iTypes.observation>1?"s":""));
-    if(iTypes.analysis)parts.push(iTypes.analysis+" analysis finding"+(iTypes.analysis>1?"s":""));
-    if(!parts.length)parts.push(iEntries.length+" initial findings");
-  }else{
-    if(iEntries.length)parts.push("Added "+iEntries.length+" finding"+(iEntries.length>1?"s":""));
-    if(iTypes.analysis)parts.push(iTypes.analysis+" new analys"+(iTypes.analysis>1?"es":"is"));
-    if(iTypes.calculation)parts.push(iTypes.calculation+" calculation"+(iTypes.calculation>1?"s":""));
-    if(iContrad)parts.push("discovered "+iContrad+" contradiction"+(iContrad>1?"s":""));
-    if(iResolved)parts.push("resolved "+iResolved+" question"+(iResolved>1?"s":""));
-  }
-  if(iSignals.length)parts.push(iSignals.length+" new signal"+(iSignals.length>1?"s":"")+" raised");
-  // Name the most important finding per iteration
-  var topIterEntry=iEntries.slice().sort(function(a,b){return(influence.get(b.id)||{score:0}).score-(influence.get(a.id)||{score:0}).score})[0];
-  if(topIterEntry&&ni>0)parts.push("Key: "+topIterEntry.content.slice(0,80));
-  if(!parts.length)parts.push("No new findings recorded");
-  iterNarration.push({iter:ni,count:iEntries.length,text:parts.join(". ")+"."});
-}
-
-// Accumulation trajectory \u2014 findings, signals, contradictions per iteration
-var convTrajectory=[];
-for(var ci=0;ci<=maxIter;ci++){
-  var cumEntries=entries.filter(function(e){return(e.iteration||0)<=ci});
-  var cumSignals=signals.filter(function(s){return(s.iteration_created||0)<=ci});
-  var cumContrad=0;cumEntries.forEach(function(e){cumContrad+=(e.contradicts_entries||[]).length});
-  var complexity=cumSignals.length*3+cumContrad*5;
-  var cov=cumEntries.length*2;
-  var cScore=Math.max(0,Math.min(100,Math.round(cov/(cov+complexity+1)*100)));
-  convTrajectory.push(cScore);
-}
-
-var canvas=$("#graph"),ctx=canvas.getContext("2d"),mini=$("#mini"),mctx=mini.getContext("2d"),tip=$("#tip");
-// DPI-correct: use CSS-space viewW/viewH
-var viewW=0,viewH=0,dpr=1;
-var cam={x:0,y:0,z:1},sel=null,hov=null,drag=null,pan=false,last={x:0,y:0},frame=0,playing=false,timer=null;
-var flashId=null,flashFrame=0;
-var entranceStart=Date.now(),entranceDur=2200;
-var cachedVis=[];var cachedVisEdges=[];var simSettled=false;var dirty=true;
-var narrationEl=$("#narration");
-
-function cacheVis(){
-  cachedVis=nodes.filter(function(n){return n.vis});
-  cachedVisEdges=edges.filter(function(e){var a=byId.get(e.s),b=byId.get(e.t);return a&&a.vis&&b&&b.vis});
-}
-function vis(){return cachedVis}
-
-function w2s(x,y){return{x:(x+cam.x)*cam.z+viewW/2,y:(y+cam.y)*cam.z+viewH/2}}
-function s2w(x,y){return{x:(x-viewW/2)/cam.z-cam.x,y:(y-viewH/2)/cam.z-cam.y}}
-
-function jumpToEntry(id,stayOnTab){
-  var n=byId.get(id);if(!n)return;
-  if(!n.vis){
-    fil.types.add(n.e.type);fil.statuses.add(n.e.status);
-    fil.iter=Math.max(fil.iter,n.e.iteration||0);
-    if((n.e.confidence||0)<fil.min)fil.min=0;
-    fil.q="";$("#search").value="";$("#conf").value=Math.round(fil.min*100);$("#confLbl").textContent=Math.round(fil.min*100)+"%";
-    $("#iterSlider").value=fil.iter;
-    syncFilterButtons();
-    applyFilters();
-  }
-  sel=n;cam.x=-n.x;cam.y=-n.y;cam.z=Math.max(cam.z,1.15);
-  $("#zLbl").textContent=Math.round(cam.z*100)+"%";
-  flashId=id;flashFrame=0;simSettled=false;dirty=true;
-  $("#dp").classList.add("open");
-  if(!stayOnTab)switchTab("detail");
-  panels();updateHash();updateFindingsIndex();
-}
-
-document.body.addEventListener("click",function(ev){
-  var t=ev.target;
-  while(t&&t!==document.body){
-    if(t.dataset&&t.dataset.jump){
-      ev.preventDefault();
-      var fromBriefing=!!t.closest("#tabBriefing");
-      jumpToEntry(t.dataset.jump,fromBriefing);
-      break;
-    }
-    t=t.parentElement;
-  }
-  t=ev.target;
-  if(t.classList&&t.classList.contains("copy-link-btn")){
-    var eid=t.dataset.entry;
-    navigator.clipboard.writeText(location.origin+location.pathname+"#entry="+eid);
-    t.textContent="Copied!";setTimeout(function(){t.textContent="Copy link"},1200);
-  }
-  if(t.classList&&t.classList.contains("exp-toggle")){
-    ev.stopPropagation();
-    var expEl=document.getElementById(t.dataset.exp);
-    if(expEl){var isOpen=expEl.classList.toggle("open");t.textContent=isOpen?"show less":"show more"}
-  }
-  if(t.classList&&t.classList.contains("share-card-btn")){
-    var sid=t.dataset.entry;
-    var sn=byId.get(sid);
-    if(sn){
-      var se=sn.e,sInf=influence.get(se.id)||{score:0};
-      var sConf=Math.round((se.confidence||0)*100);
-      var sType=(typeLabels[se.type]||se.type).toUpperCase();
-      var card="["+sType+"] "+(se.label?se.label+"\\n":"");
-      card+=se.content+"\\n\\n";
-      card+="Confidence: "+sConf+"% | Influence: "+sInf.score;
-      var sSups=(supportedBy.get(se.id)||[]).length;
-      if(sSups)card+=" | "+sSups+" supporting evidence";
-      var sContras=edges.filter(function(ed){return ed.k==="contradicts"&&(ed.s===se.id||ed.t===se.id)}).length;
-      if(sContras)card+=" | "+sContras+" disputed";
-      card+="\\n";
-      if(se.source&&se.source.document)card+="Source: "+se.source.document+(se.source.section?" > "+se.source.section:"")+"\\n";
-      if(se.source&&se.source.evidence)card+='Quote: "'+se.source.evidence+'"\\n';
-      card+="---\\nFrom: "+bb.task+"\\nAnalyzed by Blackboard MCP";
-      navigator.clipboard.writeText(card);
-      t.textContent="Copied!";t.style.color="var(--good)";
-      setTimeout(function(){t.textContent="Copy as card";t.style.color="var(--accent)"},1500);
-    }
-  }
-});
-
-function updateHash(){if(sel)history.replaceState(null,"","#entry="+sel.id);else history.replaceState(null,"","#")}
-function parseHash(){
-  var h=location.hash.slice(1);if(!h)return;
-  var m=h.match(/entry=([^&]+)/);
-  if(m){var n=byId.get(m[1]);if(n)jumpToEntry(m[1])}
-}
-
-function xref(id){var n=byId.get(id);var lbl=n?shortLabel(n.e):id;return'<button class="xref" data-jump="'+esc(id)+'" title="'+esc(id)+'">'+esc(lbl)+'</button>'}
-function xrefList(ids){return ids.map(xref).join(" ")}
-
-function applyFilters(){
-  nodes.forEach(function(n){
-    var e=n.e,hay=[e.id,e.type,e.status,e.content,(e.tags||[]).join(" "),
-      e.source?e.source.document:"",e.source?e.source.section:"",e.source?e.source.evidence:""].join(" ").toLowerCase();
-    n.vis=fil.types.has(e.type)&&fil.statuses.has(e.status)&&(e.confidence||0)>=fil.min&&(e.iteration||0)<=fil.iter&&(!fil.q||hay.indexOf(fil.q)>=0);
-  });
-  cacheVis();if(sel&&!sel.vis)sel=null;simSettled=false;dirty=true;panels();updateFindingsIndex();if(isListView)renderListView();
-}
-
-function panels(){briefing();stats();histogram();detail();convergence();convTraj();contradictions();coverage();chainDepth();progression();questions();srcDependency();collapseTestPanel();insightStrip()}
-
-function stats(){
-  var v=vis(),ve=v.map(function(n){return n.e});
-  var avg=ve.length?ve.reduce(function(s,e){return s+(e.confidence||0)},0)/ve.length:0;
-  var cr=ve.length?cachedVisEdges.filter(function(e){return e.k==="contradicts"}).length/ve.length:0;
-  var visSignals=signals.filter(function(s){return(s.iteration_created||0)<=fil.iter});
-  var os=visSignals.filter(function(s){return s.status==="open"}).length;
-  $("#stats").innerHTML=mc(v.length,"visible findings")+mc(Math.round(avg*100)+"%","avg confidence")+mc(Math.round(cr*100)+"%","contradiction rate")+mc(os,"open questions");
-}
-function mc(v,l){return'<div class="mc"><b>'+esc(v)+'</b><span>'+esc(l)+'</span></div>'}
-
-function histogram(){
-  var bins=Array(10).fill(0);
-  entries.forEach(function(e){bins[Math.min(9,Math.floor((e.confidence||0)*10))]++});
-  var mx=Math.max.apply(null,[1].concat(bins));
-  $("#hist").innerHTML=bins.map(function(c,i){
-    return'<i style="height:'+Math.max(2,Math.round(c/mx*66))+'px" title="'+(i*10)+"-"+(i*10+10)+"%: "+c+' findings"></i>'
-  }).join("");
-}
-
-function detail(){
-  if(!sel){
-    var sum='<h2>Finding Details</h2><p style="color:var(--muted);font-size:12px;margin-bottom:10px">Click any node or row to inspect it.</p>';
-    sum+='<div class="narrative"><strong>Quick summary:</strong> '+entries.length+' findings across '+docs.length+' source'+(docs.length!==1?"s":"")+'. ';
-    var act=entries.filter(function(e){return e.status==="active"}).length;
-    var disp=entries.filter(function(e){return e.status==="disputed"}).length;
-    if(act)sum+=act+' active';if(disp)sum+=', '+disp+' disputed';
-    sum+='. Avg confidence: '+Math.round((entries.length?entries.reduce(function(s,e){return s+(e.confidence||0)},0)/entries.length:0)*100)+'%.</div>';
-    $("#detail").innerHTML=sum;return;
-  }
-  var e=sel.e,s=e.source||{},inf=influence.get(e.id)||{score:0,inD:0,outD:0,contrad:0};
-  var confPct=Math.round((e.confidence||0)*100);
-  var confColor=confPct>=80?"var(--good)":confPct>=60?"var(--warn)":"var(--bad)";
-  var h='<h2>Finding Details</h2>';
-  h+='<div style="display:flex;align-items:center;gap:8px;margin-bottom:8px;flex-wrap:wrap">';
-  h+='<span style="display:inline-block;width:12px;height:12px;border-radius:50%;background:'+(colors[e.type]||"#edf3ff")+'"></span>';
-  h+='<b style="color:'+(colors[e.type]||"#edf3ff")+'">'+(typeLabels[e.type]||e.type)+'</b>';
-  if(e.label)h+='<span style="font-size:12px;font-weight:600;color:var(--text)">'+esc(e.label)+'</span>';
-  if(e.status==="disputed")h+='<span class="chip" style="border-color:var(--bad);color:var(--bad)">Disputed</span>';
-  h+='</div>';
-  // Confidence gauge bar
-  h+='<div style="display:flex;align-items:center;gap:10px;margin-bottom:10px">';
-  h+='<div style="flex:1;height:6px;border-radius:3px;background:rgba(255,255,255,.06);overflow:hidden">';
-  h+='<div style="width:'+confPct+'%;height:100%;border-radius:3px;background:linear-gradient(90deg,'+confColor+','+confColor+');transition:width .3s"></div></div>';
-  h+='<span style="font-size:12px;font-weight:700;color:'+confColor+';min-width:36px;text-align:right">'+confPct+'%</span>';
-  h+='<span style="font-size:10px;color:var(--muted)">confidence</span>';
-  h+='</div>';
-  // Narrative context \u2014 why this finding matters
-  var narrativeParts=[];
-  var rank=-1;importance.forEach(function(item,i){if(item.e.id===e.id)rank=i});
-  if(rank===0)narrativeParts.push("the most influential finding in this analysis");
-  else if(rank>0&&rank<3)narrativeParts.push("#"+(rank+1)+" most influential finding");
-  else if(rank>=3&&rank<10)narrativeParts.push("top "+Math.round((rank+1)/entries.length*100)+"% by influence");
-  var supportsCount=(supportsWhat.get(e.id)||[]).length;
-  var supportedCount=(supportedBy.get(e.id)||[]).length;
-  if(supportsCount>0)narrativeParts.push("backs "+supportsCount+" other conclusion"+(supportsCount>1?"s":""));
-  if(supportedCount>0)narrativeParts.push("supported by "+supportedCount+" finding"+(supportedCount>1?"s":""));
-  var contraCount=edges.filter(function(ed){return ed.k==="contradicts"&&(ed.s===e.id||ed.t===e.id)}).length;
-  if(contraCount>0)narrativeParts.push("contested by "+contraCount+" finding"+(contraCount>1?"s":""));
-  if(narrativeParts.length){
-    h+='<div style="padding:8px 10px;background:rgba(72,215,255,.04);border:1px solid rgba(72,215,255,.12);border-radius:var(--radius);margin-bottom:10px;font-size:11px;line-height:1.5;color:var(--soft)">';
-    h+=narrativeParts.join(" &middot; ");
-    h+='</div>';
-  }
-  h+='<p style="margin:8px 0;line-height:1.6;font-size:13px">'+esc(e.content)+'</p>';
-  // Share card button
-  h+='<div style="display:flex;gap:6px;margin:10px 0">';
-  h+='<button class="share-card-btn" data-entry="'+esc(e.id)+'" style="font-size:10px;padding:4px 10px;color:var(--accent);border-color:var(--accent);background:rgba(72,215,255,.06)">Copy as card</button>';
-  h+='<button class="copy-link-btn" data-entry="'+esc(e.id)+'" style="font-size:10px;padding:4px 10px">Copy link</button>';
-  h+='</div>';
-  h+='<div class="kv">';
-  h+='<div>ID</div><div style="font-family:var(--mono);font-size:10px;color:var(--muted)">'+esc(e.id)+'</div>';
-  h+='<div>Status</div><div>'+(statusLabels[e.status]||e.status)+'</div>';
-  h+='<div>Iteration</div><div>'+esc(e.iteration)+'</div>';
-  h+='<div>Created by</div><div>'+esc(e.created_by)+'</div>';
-  if((e.supports_entries||[]).length)h+='<div>Supports</div><div>'+xrefList(e.supports_entries)+'</div>';
-  if((e.contradicts_entries||[]).length)h+='<div>Contradicts</div><div>'+xrefList(e.contradicts_entries)+'</div>';
-  if((e.supersedes_entries||[]).length)h+='<div>Replaces</div><div>'+xrefList(e.supersedes_entries)+'</div>';
-  if((e.addresses_signals||[]).length)h+='<div>Addresses</div><div>'+e.addresses_signals.map(function(id){return'<span class="chip" style="font-size:10px">'+esc(id)+'</span>'}).join(" ")+'</div>';
-  if((e.tags||[]).length)h+='<div>Tags</div><div>'+e.tags.map(function(t){return'<span class="chip" style="font-size:10px">'+esc(t)+'</span>'}).join(" ")+'</div>';
-  h+='</div>';
-  if(s.document){
-    h+='<div class="evidence"><div style="color:var(--muted);font-size:10px;text-transform:uppercase;letter-spacing:.05em;margin-bottom:4px">Source Evidence</div>';
-    var docName=docs.find(function(d){return(d.id||d.doc_id)===s.document});
-    h+='<b>'+esc(docName?docName.name:s.document)+'</b>';
-    if(s.section)h+='<br><span style="color:var(--muted)">Section:</span> '+esc(s.section);
-    if(s.evidence)h+='<br><span style="color:var(--muted)">Quote:</span> "'+esc(s.evidence)+'"';
-    h+='</div>';
-  }
-  var connected=[];
-  edges.forEach(function(ed){
-    if(ed.s===e.id&&byId.has(ed.t)){var n=byId.get(ed.t);connected.push({id:ed.t,k:ed.k,label:n.e.label,content:n.e.content,type:n.e.type})}
-    if(ed.t===e.id&&byId.has(ed.s)){var n2=byId.get(ed.s);connected.push({id:ed.s,k:ed.k+"_by",label:n2.e.label,content:n2.e.content,type:n2.e.type})}
-  });
-  if(connected.length){
-    h+='<div style="margin-top:12px"><div style="color:var(--muted);font-size:10px;text-transform:uppercase;letter-spacing:.05em;margin-bottom:6px">Connected Findings ('+connected.length+')</div>';
-    connected.forEach(function(c){
-      var kLabel=c.k==="supports"?"supports":c.k==="contradicts"?"contradicts":c.k==="supersedes"?"supersedes":c.k==="supports_by"?"supported by":c.k==="contradicts_by"?"contradicted by":"superseded by";
-      var kColor=c.k.indexOf("contradict")>=0?"var(--bad)":c.k.indexOf("supersede")>=0?"var(--warn)":"var(--good)";
-      h+='<div style="margin-bottom:8px;padding:6px 8px;background:rgba(255,255,255,.02);border-radius:var(--radius);border-left:2px solid '+kColor+';cursor:pointer" data-jump="'+esc(c.id)+'">';
-      h+='<div style="font-size:9px;text-transform:uppercase;letter-spacing:.05em;color:'+kColor+';margin-bottom:3px">'+kLabel+'</div>';
-      if(c.label)h+='<div style="font-size:11px;font-weight:600;color:var(--text);margin-bottom:2px">'+esc(c.label)+'</div>';
-      h+='<p style="font-size:11px;line-height:1.4;color:var(--soft);margin:0">'+expandable(c.content,220)+'</p>';
-      h+='</div>';
-    });
-    h+='</div>';
-  }
-  $("#detail").innerHTML=h;
-}
-
-function convergence(){
-  var visSignals=signals.filter(function(s){return(s.iteration_created||0)<=fil.iter});
-  var visEntries=cachedVis.map(function(n){return n.e});
-  var crit=visSignals.filter(function(s){return s.status==="open"&&s.priority==="critical"}).length;
-  var high=visSignals.filter(function(s){return s.status==="open"&&s.priority==="high"}).length;
-  var disp=visEntries.filter(function(e){return e.status==="disputed"}).length;
-  var unr=docs.filter(function(d){return d.read_status==="unread"}).length;
-  var score=Math.max(0,Math.min(100,100-crit*22-high*9-disp*7-unr*11));
-  var label=score>=80?"Ready":score>=50?"Needs work":"Not ready";
-  var lc=score>=80?"var(--good)":score>=50?"var(--warn)":"var(--bad)";
-  var h='<div style="display:flex;align-items:baseline;gap:8px;margin-bottom:6px"><span style="font-size:28px;font-weight:700;color:'+lc+'">'+score+'%</span><span style="color:'+lc+';font-size:12px">'+label+'</span></div>';
-  h+='<div class="bar bar-conv"><i style="width:'+score+'%"></i></div>';
-  if(crit||high||disp||unr){
-    h+='<div style="margin-top:10px;font-size:11px">';
-    if(crit)h+='<div style="color:var(--bad);margin-bottom:3px">'+crit+' critical question'+(crit>1?"s":"")+" unresolved</div>";
-    if(high)h+='<div style="color:var(--warn);margin-bottom:3px">'+high+' high-priority question'+(high>1?"s":"")+" unresolved</div>";
-    if(disp)h+='<div style="color:var(--warn);margin-bottom:3px">'+disp+' disputed finding'+(disp>1?"s":"")+"</div>";
-    if(unr)h+='<div style="color:var(--muted);margin-bottom:3px">'+unr+' source'+(unr>1?"s":"")+" not yet read</div>";
-    h+='</div>';
-  }
-  $("#conv").innerHTML=h;
-}
-
-function convTraj(){
-  if(convTrajectory.length<=1){$("#convTrajectory").innerHTML='<p style="color:var(--muted);font-size:12px">Single iteration.</p>';return}
-  var h='<div class="sparkline">';
-  convTrajectory.forEach(function(s,i){
-    var color=s>=80?"var(--good)":s>=50?"var(--warn)":"var(--bad)";
-    var active=i<=fil.iter;
-    h+='<i style="height:'+Math.max(2,Math.round(s/100*38))+'px;background:'+color+';opacity:'+(active?1:.25)+'" title="Iteration '+i+': '+s+'%"></i>';
-  });
-  h+='</div>';
-  var first=convTrajectory[0],last=convTrajectory[convTrajectory.length-1],delta=last-first;
-  h+='<p style="font-size:11px;color:var(--muted);margin-top:6px">';
-  if(delta>0)h+='Coverage grew '+delta+' points across '+convTrajectory.length+' iterations as findings outpaced open questions.';
-  else if(delta<0)h+='Complexity outpaced findings \u2014 dropped '+Math.abs(delta)+' points as new questions and contradictions accumulated.';
-  else h+='Stable at '+last+'% across iterations.';
-  h+='</p>';
-  $("#convTrajectory").innerHTML=h;
-}
-
-function contradictions(){
-  var ces=cachedVisEdges.filter(function(e){return e.k==="contradicts"}).slice(0,8);
-  if(!ces.length){$("#contras").innerHTML='<p style="color:var(--good);font-size:12px">No conflicting findings.</p>';return}
-  $("#contras").innerHTML=ces.map(function(e){
-    var a=byId.get(e.s),b=byId.get(e.t);
-    var aLabel=a?expandable(a.e.content,160):"?";
-    var bLabel=b?expandable(b.e.content,160):"?";
-    return'<div class="item"><div style="display:flex;gap:4px;margin-bottom:4px">'+xref(e.s)+'<span style="color:var(--bad);font-size:10px">vs</span>'+xref(e.t)+'</div><p style="line-height:1.4">'+aLabel+'</p><p style="margin-top:4px;color:var(--bad);font-style:italic;line-height:1.4">vs: '+bLabel+'</p></div>';
-  }).join("");
-}
-
-function coverage(){
-  if(!docs.length){$("#cov").innerHTML='<p style="color:var(--muted);font-size:12px">No source documents.</p>';return}
-  $("#cov").innerHTML=docs.map(function(d){
-    var pct=d.sections&&d.sections.length?Math.round((d.sections_read||[]).length/d.sections.length*100):(d.read_status==="fully_read"?100:0);
-    var st=d.read_status==="fully_read"?"Fully analyzed":d.read_status==="partially_read"?"Partially analyzed":"Not yet read";
-    var sc=d.read_status==="fully_read"?"var(--good)":d.read_status==="partially_read"?"var(--warn)":"var(--muted)";
-    return'<div style="margin-bottom:8px"><p style="font-size:12px;margin-bottom:2px">'+esc(d.name)+'</p><p style="font-size:10px;color:'+sc+'">'+st+(pct?' ('+pct+'%)':'')+'</p><div class="bar bar-good"><i style="width:'+pct+'%"></i></div></div>';
-  }).join("");
-}
-
-function srcDependency(){
-  var docFindings=new Map(),docDisputed=new Map(),unsourced=0;
-  cachedVis.map(function(n){return n.e}).forEach(function(e){
-    if(!e.source||!e.source.document){unsourced++;return}
-    var d=e.source.document;docFindings.set(d,(docFindings.get(d)||0)+1);
-    if(e.status==="disputed")docDisputed.set(d,(docDisputed.get(d)||0)+1);
-  });
-  var sorted=Array.from(docFindings.entries()).sort(function(a,b){return b[1]-a[1]});
-  var h="";
-  if(sorted.length){
-    h+='<div style="font-size:11px;margin-bottom:8px">';
-    sorted.forEach(function(p){
-      var disp=docDisputed.get(p[0])||0;
-      h+='<div style="display:flex;justify-content:space-between;margin-bottom:3px"><span style="color:var(--soft)">'+esc(p[0])+'</span><span>'+p[1]+' findings'+(disp?' <span style="color:var(--bad)">('+disp+' disputed)</span>':'')+'</span></div>';
-    });
-    h+='</div>';
-  }
-  if(unsourced)h+='<p style="font-size:11px;color:var(--warn)">'+unsourced+' finding'+(unsourced>1?"s":"")+' without source attribution</p>';
-  if(!h)h='<p style="color:var(--muted);font-size:12px">No source dependency data.</p>';
-  $("#srcDep").innerHTML=h;
-}
-
-function collapseTestPanel(){
-  var el=$("#collapseTest");if(!el)return;
-  if(!docs.length||auditLevel==="sparse"){
-    el.innerHTML='<p style="color:var(--muted);font-size:12px">'+
-      (auditLevel==="sparse"?'Not enough source provenance or support edges to run collapse test. Add source attribution and support relationships to enable this analysis.':
-      'No source documents.')+'</p>';
-    return;
-  }
-  var sorted=docs.slice().sort(function(a,b){
-    var ai=docImpact.get(a.doc_id),bi=docImpact.get(b.doc_id);
-    return(bi?bi.score:0)-(ai?ai.score:0);
-  });
-  var maxScore=1;sorted.forEach(function(d){var imp=docImpact.get(d.id||d.doc_id);if(imp&&imp.score>maxScore)maxScore=imp.score});
-  var h='';
-  sorted.forEach(function(d){
-    var imp=docImpact.get(d.id||d.doc_id);
-    if(!imp)return;
-    var name=d.name.length>50?d.name.slice(0,47)+'...':d.name;
-    var isActive=collapseHighlight===(d.id||d.doc_id);
-    var barW=Math.max(4,Math.round(imp.score/maxScore*100));
-    var barColor=imp.broken.length>0?'var(--bad)':imp.weakened.length>0?'var(--warn)':'var(--good)';
-    h+='<div class="collapse-bar'+(isActive?' active':'')+'" data-collapse="'+esc(d.id||d.doc_id)+'">';
-    h+='<div class="cb-name">'+esc(name)+'</div>';
-    h+='<div class="cb-impact">';
-    if(imp.broken.length)h+='<span class="chip" style="font-size:8px;color:var(--bad);border-color:var(--bad)">'+imp.broken.length+' break</span>';
-    if(imp.weakened.length)h+='<span class="chip" style="font-size:8px;color:var(--warn);border-color:var(--warn)">'+imp.weakened.length+' weaken</span>';
-    if(imp.hiddenContras.length)h+='<span class="chip" style="font-size:8px;color:var(--muted)">'+imp.hiddenContras.length+' clash hidden</span>';
-    if(!imp.broken.length&&!imp.weakened.length)h+='<span class="chip" style="font-size:8px;color:var(--good)">safe to remove</span>';
-    h+='</div></div>';
-    // Impact bar
-    h+='<div style="height:3px;border-radius:2px;background:rgba(255,255,255,.04);margin:-4px 0 6px 0;overflow:hidden">';
-    h+='<div style="width:'+barW+'%;height:100%;background:'+barColor+';border-radius:2px"></div></div>';
-  });
-  // Summary
-  var totalBroken=0,totalWeakened=0;
-  docImpact.forEach(function(imp){totalBroken+=imp.broken.length;totalWeakened+=imp.weakened.length});
-  if(loadBearingDoc){
-    h+='<div style="margin-top:8px;padding:8px 10px;background:rgba(255,200,87,.04);border:1px solid rgba(255,200,87,.15);border-radius:var(--radius);font-size:11px;color:var(--soft)">';
-    h+='<strong style="color:var(--warn)">Most critical:</strong> Removing <em>'+esc(loadBearingDoc.doc.name.length>50?loadBearingDoc.doc.name.slice(0,47)+'...':loadBearingDoc.doc.name)+'</em>';
-    h+=' breaks '+loadBearingDoc.broken.length+' conclusion'+(loadBearingDoc.broken.length!==1?'s':'')+' and weakens '+loadBearingDoc.weakened.length+'.';
-    h+='</div>';
-  }
-  el.innerHTML=h;
-  // Click handler for collapse bars
-  el.querySelectorAll("[data-collapse]").forEach(function(bar){
-    bar.onclick=function(){
-      var did=bar.dataset.collapse;
-      if(collapseHighlight===did){collapseHighlight=null}else{collapseHighlight=did;if(skepticMode){skepticMode=false;$("#skepticBtn").classList.remove("active")}}
-      simSettled=false;dirty=true;collapseTestPanel();
-    };
-  });
-}
-
-function chainDepth(){
-  var memo=new Map();
-  var visIds=new Set(cachedVis.map(function(n){return n.id}));
-  function d(id,seen){
-    if(!seen)seen=new Set();if(seen.has(id))return 0;if(!visIds.has(id))return 0;if(memo.has(id))return memo.get(id);
-    seen.add(id);var mx=0;
-    cachedVisEdges.filter(function(e){return e.k==="supports"&&e.s===id}).forEach(function(e){mx=Math.max(mx,d(e.t,new Set(seen)))});
-    var v=1+mx;memo.set(id,v);return v;
-  }
-  var mx=0;cachedVis.forEach(function(n){mx=Math.max(mx,d(n.id))});
-  var h=mc(mx,"layers deep");
-  h+='<p style="color:var(--muted);font-size:11px;margin-top:6px">';
-  if(mx>=4)h+="Deep reasoning chains \u2014 thorough multi-step analysis.";
-  else if(mx>=2)h+="Moderate depth with chain of thought.";
-  else h+="Shallow \u2014 most findings are independent.";
-  h+='</p>';
-  $("#depth").innerHTML=h;
-}
-
-function progression(){
-  if(iterNarration.length<=1){$("#progression").innerHTML='<p style="color:var(--muted);font-size:12px">Single-iteration analysis.</p>';return}
-  var h=iterNarration.map(function(n){
-    var active=n.iter<=fil.iter;
-    return'<div class="item" data-it="'+n.iter+'" style="opacity:'+(active?1:.4)+'">'
-      +'<b>Iteration '+n.iter+(n.iter===0?" \u2014 Start":"")+'</b>'
-      +'<p>'+esc(n.text)+'</p></div>';
-  }).join("");
-  $("#progression").innerHTML=h;
-  document.querySelectorAll("#progression [data-it]").forEach(function(el){
-    el.onclick=function(){var v=parseInt(el.dataset.it);$("#iterSlider").value=v;fil.iter=v;$("#iterLbl").textContent="iteration "+v;applyFilters();var nr=iterNarration[v];if(nr)showNarration("Iteration "+v+": "+nr.text)};
-  });
-}
-
-function questions(){
-  var open=signals.filter(function(s){return s.status==="open"&&(s.iteration_created||0)<=fil.iter});
-  if(!open.length){$("#qs").innerHTML='<p style="color:var(--good);font-size:12px">All questions resolved.</p>';return}
-  $("#qs").innerHTML=open.map(function(s){
-    var prColor=s.priority==="critical"?"var(--bad)":s.priority==="high"?"var(--warn)":"var(--muted)";
-    var jumpTarget=null;
-    if(s.origin_entry&&byId.has(s.origin_entry))jumpTarget=s.origin_entry;
-    return'<div class="item"'+(jumpTarget?' data-jump="'+esc(jumpTarget)+'"':'')+'><b style="color:'+prColor+'">'+esc(s.priority)+' '+esc(s.type)+'</b><p>'+esc(s.content)+'</p></div>';
-  }).join("");
-}
-
-function insightStrip(){
-  var strip=$("#insightStrip");var visEntries=cachedVis.map(function(n){return n.e});
-  if(!visEntries.length){strip.innerHTML="";return}
-  var cards=[];
-  var topInf=null,topInfScore=-1;
-  visEntries.forEach(function(e){var s=influence.get(e.id);if(s&&s.score>topInfScore&&e.status==="active"){topInfScore=s.score;topInf=e}});
-  if(topInf)cards.push({label:"Most Central",value:topInf.content.slice(0,80),sub:"influence: "+topInfScore,id:topInf.id});
-
-  var topConf=null,topConfVal=0;
-  visEntries.forEach(function(e){if(e.type==="analysis"&&e.status==="active"&&(e.confidence||0)>topConfVal){topConfVal=e.confidence;topConf=e}});
-  if(topConf)cards.push({label:"Top Conclusion",value:topConf.content.slice(0,80),sub:Math.round(topConfVal*100)+"% confidence",id:topConf.id});
-
-  var visSignals=signals.filter(function(s){return(s.iteration_created||0)<=fil.iter});
-  var critSignal=visSignals.find(function(s){return s.status==="open"&&s.priority==="critical"});
-  if(!critSignal)critSignal=visSignals.find(function(s){return s.status==="open"&&s.priority==="high"});
-  if(critSignal){
-    var blockerId=critSignal.origin_entry&&byId.has(critSignal.origin_entry)?critSignal.origin_entry:null;
-    cards.push({label:"Main Blocker",value:critSignal.content.slice(0,80),sub:critSignal.priority+" priority",id:blockerId});
-  }
-
-  var topContrad=null;
-  cachedVisEdges.forEach(function(e){
-    if(e.k!=="contradicts")return;
-    var a=byId.get(e.s),b=byId.get(e.t);if(!a||!b)return;
-    var combined=(a.e.confidence||0)+(b.e.confidence||0);
-    if(!topContrad||combined>topContrad.combined)topContrad={s:e.s,t:e.t,combined:combined,content:a.e.content};
-  });
-  if(topContrad){var tcA=byId.get(topContrad.s),tcB=byId.get(topContrad.t);
-    cards.push({label:"Key Conflict",value:topContrad.content.slice(0,80),sub:(tcA?shortLabel(tcA.e):topContrad.s)+" vs "+(tcB?shortLabel(tcB.e):topContrad.t),id:topContrad.s});
-  }
-
-  strip.innerHTML=cards.map(function(c){
-    return'<div class="insight-card" '+(c.id?'data-jump="'+esc(c.id)+'"':'')+'>'
-      +'<div class="ic-label">'+esc(c.label)+'</div>'
-      +'<div class="ic-value">'+esc(c.value)+'</div>'
-      +'<div class="ic-sub">'+esc(c.sub)+'</div></div>';
-  }).join("");
-}
-
-// Briefing tab \u2014 knowledge-focused content
-function briefing(){
-  var h="";
-  var activeEntries=entries.filter(function(e){return e.status==="active"});
-  var strategies=activeEntries.filter(function(e){return e.type==="strategy"})
-    .sort(function(a,b){return(influence.get(b.id)||{score:0}).score-(influence.get(a.id)||{score:0}).score});
-  var topAnalyses=activeEntries.filter(function(e){return e.type==="analysis"&&(e.confidence||0)>=0.7})
-    .sort(function(a,b){return(influence.get(b.id)||{score:0}).score-(influence.get(a.id)||{score:0}).score});
-  var gapEntries=activeEntries.filter(function(e){return e.type==="gap"});
-  var contradictEdges=edges.filter(function(e){return e.k==="contradicts"});
-  var openSigs=signals.filter(function(s){return s.status==="open"});
-  var avgConf=entries.length?entries.reduce(function(s,e){return s+(e.confidence||0)},0)/entries.length:0;
-
-  // Compute composite importance: influence + support count + confidence
-  importance=activeEntries.map(function(e){
-    var inf=(influence.get(e.id)||{score:0}).score;
-    var supportCount=(supportsWhat.get(e.id)||[]).length;
-    var supportedCount=(supportedBy.get(e.id)||[]).length;
-    var typeMult=e.type==="analysis"?1.5:e.type==="strategy"?1.3:e.type==="calculation"?1.2:1;
-    return{e:e,score:inf*typeMult+supportCount*2+supportedCount+(e.confidence||0)*3};
-  }).sort(function(a,b){return b.score-a.score});
-
-  // Pre-compute chains and cross-edges for nav
-  var chains=[];
-  activeEntries.forEach(function(e){
-    var sups=supportedBy.get(e.id)||[];
-    if(sups.length<2)return;
-    var chain={conclusion:e,evidence:[]};
-    sups.forEach(function(sid){
-      var sn=byId.get(sid);
-      if(sn)chain.evidence.push(sn.e);
-    });
-    if(chain.evidence.length>=2)chains.push(chain);
-  });
-  chains.sort(function(a,b){
-    var aInf=(influence.get(a.conclusion.id)||{score:0}).score;
-    var bInf=(influence.get(b.conclusion.id)||{score:0}).score;
-    return bInf-aInf;
-  });
-
-  var crossEdges=[];
-  edges.forEach(function(e){
-    var a=byId.get(e.s),b=byId.get(e.t);if(!a||!b)return;
-    var aS=(a.e.source&&a.e.source.section)||"",bS=(b.e.source&&b.e.source.section)||"";
-    if(aS&&bS&&aS!==bS)crossEdges.push({edge:e,aS:aS,bS:bS});
-  });
-
-  // Identify surprising findings: high-influence but low-confidence, or contradicted
-  var contradictedIds=new Set();
-  contradictEdges.forEach(function(ce){contradictedIds.add(ce.s);contradictedIds.add(ce.t)});
-  var surprisingFindings=importance.filter(function(item){
-    var e=item.e;
-    var isContradicted=contradictedIds.has(e.id);
-    var isHighInfluenceLowConf=item.score>importance[Math.floor(importance.length/3)]?.score&&(e.confidence||0)<0.6;
-    var isCalculation=e.type==="calculation"&&(e.confidence||0)>=0.7;
-    return isContradicted||isHighInfluenceLowConf||isCalculation;
-  }).slice(0,5);
-
-  // Cross-document synthesis: find edges between entries from different documents (computed early for trust audit)
-  var crossDocEdges=[];
-  edges.forEach(function(e){
-    var a=byId.get(e.s),b=byId.get(e.t);if(!a||!b)return;
-    var aDoc=a.e.source&&a.e.source.document,bDoc=b.e.source&&b.e.source.document;
-    if(aDoc&&bDoc&&aDoc!==bDoc)crossDocEdges.push({edge:e,aDoc:aDoc,bDoc:bDoc,a:a.e,b:b.e});
-  });
-  var crossDocPairs=new Map();
-  crossDocEdges.forEach(function(cd){
-    var key=[cd.aDoc,cd.bDoc].sort().join(":");
-    if(!crossDocPairs.has(key))crossDocPairs.set(key,{docs:[cd.aDoc,cd.bDoc].sort(),supports:[],contradicts:[]});
-    var p=crossDocPairs.get(key);
-    if(cd.edge.k==="contradicts")p.contradicts.push(cd);
-    else p.supports.push(cd);
-  });
-
-  // Generate narrative bottom line
-  var bottomLine="";
-  (function(){
-    var topType="";var typeCounts={};
-    activeEntries.forEach(function(e){typeCounts[e.type]=(typeCounts[e.type]||0)+1});
-    var maxCount=0;Object.keys(typeCounts).forEach(function(t){if(typeCounts[t]>maxCount){maxCount=typeCounts[t];topType=t}});
-    var confLevel=avgConf>=0.8?"high":avgConf>=0.6?"moderate":"preliminary";
-    var scopeWord=docs.length>5?"comprehensive":docs.length>2?"multi-source":"focused";
-    var tensionWord=contradictEdges.length>3?"significant tensions":contradictEdges.length>0?"some tensions":"broad alignment";
-    var gapWord=gapEntries.length>5?"several open questions":gapEntries.length>0?"a few gaps":"strong coverage";
-    bottomLine="This "+scopeWord+" analysis of "+docs.length+" source"+(docs.length!==1?"s":"")+" produced "+activeEntries.length+" findings with "+confLevel+" confidence. ";
-    bottomLine+="The evidence shows "+tensionWord+" across topics, with "+gapWord+" remaining. ";
-    if(strategies.length)bottomLine+=strategies.length+" actionable recommendation"+(strategies.length!==1?"s":"")+" emerged.";
-    if(chains.length>2)bottomLine+=" "+chains.length+" conclusions are backed by multi-source evidence chains.";
-  })();
-
-  // Section navigation
-  var navItems=["Bottom Line","Trust","Start Here"];
-  if(crossDocEdges.length)navItems.push("Synthesis");
-  navItems.push("Summary");
-  if(surprisingFindings.length)navItems.push("Surprises");
-  if(contradictEdges.length)navItems.push("Disputes");
-  navItems.push("Connections");
-  if(chains.length)navItems.push("Evidence");
-  navItems.push("Findings","Topics","Gaps");
-  h+='<div class="briefing-nav">';
-  navItems.forEach(function(n){
-    var anchor="brief-"+n.toLowerCase().replace(/\\s+/g,"-");
-    h+='<a href="#'+anchor+'">'+n+'</a>';
-  });
-  h+='<button id="copyBriefing" style="margin-left:auto;font-size:9px;padding:2px 8px;color:var(--accent);border-color:var(--accent);background:rgba(72,215,255,.06)" title="Copy briefing as markdown">Copy</button>';
-  h+='</div>';
-
-  // --- BOTTOM LINE --- narrative summary
-  h+='<section id="brief-bottom-line" class="panel" style="background:linear-gradient(135deg,rgba(72,215,255,.06),rgba(199,146,234,.04));border:1px solid rgba(72,215,255,.2);border-radius:var(--radius)">';
-  h+='<h2 style="color:var(--accent);font-size:12px;letter-spacing:.04em">The Bottom Line</h2>';
-  h+='<p style="font-size:13px;line-height:1.7;color:var(--text);margin:8px 0">'+esc(bottomLine)+'</p>';
-  if(topAnalyses.length){
-    h+='<div style="margin-top:8px;padding:10px 12px;background:rgba(0,0,0,.2);border-radius:var(--radius);border-left:3px solid var(--accent);cursor:pointer" data-jump="'+esc(topAnalyses[0].id)+'">';
-    h+='<p style="font-size:12px;line-height:1.6;color:var(--soft);font-style:italic">'+expandable(topAnalyses[0].content,300)+'</p>';
-    var topSources=supportedBy.get(topAnalyses[0].id)||[];
-    if(topSources.length)h+='<div style="font-size:9px;color:var(--muted);margin-top:4px">Backed by '+topSources.length+' supporting finding'+(topSources.length>1?"s":"")+'</div>';
-    h+='</div>';
-  }
-  h+='</section>';
-
-  // --- TRUST AUDIT --- argument structure analysis
-  var auditColor=auditLevel==="ready"?"var(--good)":auditLevel==="partial"?"var(--warn)":"var(--bad)";
-  var auditLabel=auditLevel==="ready"?"Audit-Ready":auditLevel==="partial"?"Partially Auditable":"Sparse";
-  h+='<section id="brief-trust" class="panel" style="border:1px solid rgba(255,200,87,.2);background:linear-gradient(135deg,rgba(255,200,87,.04),rgba(72,215,255,.03))">';
-  h+='<div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:8px">';
-  h+='<h2 style="color:var(--warn);margin:0">Trust Audit</h2>';
-  h+='<span class="audit-badge audit-'+auditLevel+'">'+auditLabel+'</span>';
-  h+='</div>';
-  if(auditLevel==="sparse"){
-    h+='<div class="narrative" style="border-color:rgba(255,92,122,.3);background:rgba(255,92,122,.04)">';
-    h+='<strong style="color:var(--bad)">This board is not yet audit-ready.</strong> ';
-    var missing=[];
-    if(hasProvenance<=entries.length*0.2)missing.push((entries.length-hasProvenance)+' of '+entries.length+' findings lack source attribution');
-    if(hasSupportEdgeCount<1)missing.push('no support edges connect findings');
-    if(nonDefaultConf<=entries.length*0.3)missing.push('most confidence scores are default');
-    h+=missing.join('. ')+'. Add source provenance and support edges to enable fragility analysis.';
-    h+='</div>';
-  } else {
-    h+='<div class="trust-metric">';
-    if(fragileConclusions.length>0){
-      h+='<div class="trust-card" style="border-color:var(--bad)">';
-      h+='<div class="tc-label" style="color:var(--bad)">Fragile</div>';
-      h+='<div class="tc-value" style="color:var(--bad)">'+fragileConclusions.length+'</div>';
-      h+='<div class="tc-sub">conclusion'+(fragileConclusions.length!==1?'s':'')+' depend on a single source</div></div>';
-    } else {
-      h+='<div class="trust-card" style="border-color:var(--good)">';
-      h+='<div class="tc-label" style="color:var(--good)">Robust</div>';
-      h+='<div class="tc-value" style="color:var(--good)">0 fragile</div>';
-      h+='<div class="tc-sub">all conclusions have multi-source backing</div></div>';
-    }
-    if(loadBearingDoc){
-      var lbName=loadBearingDoc.doc.name.length>45?loadBearingDoc.doc.name.slice(0,42)+'...':loadBearingDoc.doc.name;
-      h+='<div class="trust-card" style="border-color:var(--warn)">';
-      h+='<div class="tc-label">Load-Bearing Source</div>';
-      h+='<div class="tc-value" style="font-size:12px">'+esc(lbName)+'</div>';
-      h+='<div class="tc-sub">removing it breaks '+loadBearingDoc.broken.length+', weakens '+loadBearingDoc.weakened.length+'</div></div>';
-    }
-    var multiSourceConclusions=conclusions.filter(function(c){var sd=entrySourceDocs.get(c.id);return sd&&sd.size>1});
-    h+='<div class="trust-card" style="border-color:var(--good)">';
-    h+='<div class="tc-label">Multi-Source</div>';
-    h+='<div class="tc-value" style="color:var(--good)">'+multiSourceConclusions.length+'</div>';
-    h+='<div class="tc-sub">conclusion'+(multiSourceConclusions.length!==1?'s':'')+' backed by 2+ sources</div></div>';
-    var crossDocAgree=0,crossDocClash=0;
-    if(typeof crossDocPairs!=="undefined"){crossDocPairs.forEach(function(p){crossDocAgree+=p.supports.length;crossDocClash+=p.contradicts.length})}
-    h+='<div class="trust-card">';
-    h+='<div class="tc-label">Cross-Source</div>';
-    h+='<div class="tc-value">'+crossDocAgree+'<span style="color:var(--good);font-size:10px"> agree</span> '+crossDocClash+'<span style="color:var(--bad);font-size:10px"> clash</span></div>';
-    h+='<div class="tc-sub">inter-document connections</div></div>';
-    h+='</div>';
-    // Fragile conclusions list
-    if(fragileConclusions.length>0){
-      h+='<div style="margin-top:6px">';
-      h+='<div style="font-size:9px;text-transform:uppercase;letter-spacing:.06em;color:var(--bad);margin-bottom:6px">Single-Source Conclusions</div>';
-      fragileConclusions.slice(0,4).forEach(function(c){
-        var sd=entrySourceDocs.get(c.id);
-        var srcDoc=sd?Array.from(sd)[0]:"";
-        var srcName="";docs.forEach(function(d){if((d.id||d.doc_id)===srcDoc)srcName=d.name});
-        h+='<div style="padding:6px 8px;margin-bottom:4px;border-left:2px solid var(--bad);background:rgba(255,92,122,.03);border-radius:0 var(--radius) var(--radius) 0;cursor:pointer" data-jump="'+esc(c.id)+'">';
-        h+='<p style="font-size:11px;line-height:1.4;color:var(--soft);margin:0">'+expandable(c.content,200)+'</p>';
-        if(srcName)h+='<div style="font-size:9px;color:var(--muted);margin-top:2px">sole source: '+esc(srcName.length>50?srcName.slice(0,47)+'...':srcName)+'</div>';
-        h+='</div>';
-      });
-      if(fragileConclusions.length>4)h+='<div style="font-size:10px;color:var(--muted)">+'+(fragileConclusions.length-4)+' more</div>';
-      h+='</div>';
-    }
-  }
-  h+='</section>';
-
-  // --- START HERE --- top 3 must-reads
-  var startHere=importance.slice(0,3);
-  h+='<section id="brief-start-here" class="panel" style="border:1px solid var(--accent);background:rgba(72,215,255,.04)">';
-  h+='<h2 style="color:var(--accent)">Start Here</h2>';
-  h+='<p class="panel-desc">'+activeEntries.length+' findings distilled \u2014 read these 3 first</p>';
-  startHere.forEach(function(item,i){
-    var e=item.e;
-    var supCount=(supportedBy.get(e.id)||[]).length;
-    var confPct=Math.round((e.confidence||0)*100);
-    h+='<div class="item" data-jump="'+esc(e.id)+'" style="cursor:pointer">';
-    h+='<div style="display:flex;align-items:center;gap:8px;margin-bottom:4px">';
-    h+='<span style="font-size:18px;font-weight:800;color:var(--accent);min-width:22px">'+(i+1)+'</span>';
-    h+='<span style="display:inline-block;width:8px;height:8px;border-radius:50%;background:'+(colors[e.type]||"#edf3ff")+';flex-shrink:0;margin-top:3px"></span>';
-    h+='<b style="font-size:11px;color:'+(colors[e.type]||"#edf3ff")+';text-transform:uppercase">'+(typeLabels[e.type]||e.type)+'</b>';
-    if(e.label)h+='<span style="font-size:11px;font-weight:600;color:var(--text)">'+esc(e.label)+'</span>';
-    h+='<div style="display:flex;gap:4px;margin-left:auto">';
-    h+='<span class="chip" style="font-size:8px;color:'+(confPct>=80?"var(--good)":confPct>=60?"var(--warn)":"var(--bad)")+'">'+confPct+'%</span>';
-    if(supCount>0)h+='<span class="chip" style="font-size:8px;color:var(--accent)">'+supCount+' evidence</span>';
-    h+='</div>';
-    h+='</div>';
-    h+='<p style="font-size:12.5px;line-height:1.65;color:var(--soft);margin-left:30px">'+expandable(e.content,280)+'</p>';
-    // Show what supports this entry
-    var supporters=supportedBy.get(e.id)||[];
-    if(supporters.length){
-      h+='<div style="margin-left:30px;margin-top:6px;padding-left:8px;border-left:2px solid rgba(72,215,255,.2)">';
-      h+='<div style="font-size:9px;text-transform:uppercase;letter-spacing:.06em;color:var(--muted);margin-bottom:4px">Supporting evidence</div>';
-      supporters.slice(0,2).forEach(function(sid){
-        var sn=byId.get(sid);
-        if(sn)h+='<p style="font-size:10.5px;line-height:1.4;color:var(--muted);margin-bottom:3px">'+expandable(sn.e.content,120)+'</p>';
-      });
-      h+='</div>';
-    }
-    if(e.source&&e.source.section)h+='<div style="font-size:10px;color:var(--muted);margin-top:4px;margin-left:30px">'+esc(e.source.section)+'</div>';
-    h+='</div>';
-  });
-  h+='</section>';
-
-  // --- CROSS-DOCUMENT SYNTHESIS --- where different sources connect
-  if(crossDocEdges.length){
-    var docNameById=new Map();docs.forEach(function(d){docNameById.set(d.id||d.doc_id,d.name.length>35?d.name.slice(0,32)+"...":d.name)});
-    h+='<section id="brief-synthesis" class="panel" style="border:1px solid rgba(199,146,234,.3);background:linear-gradient(135deg,rgba(199,146,234,.05),rgba(72,215,255,.03))">';
-    h+='<h2 style="color:#c792ea">Cross-Document Synthesis</h2>';
-    h+='<p class="panel-desc">'+crossDocEdges.length+' connection'+(crossDocEdges.length>1?"s":"")+ ' found across '+crossDocPairs.size+' document pair'+(crossDocPairs.size>1?"s":"")+ ' \u2014 where independent sources converge or clash</p>';
-    var sortedDocPairs=Array.from(crossDocPairs.values()).sort(function(a,b){return(b.supports.length+b.contradicts.length)-(a.supports.length+a.contradicts.length)});
-    sortedDocPairs.forEach(function(pair){
-      var d1=docNameById.get(pair.docs[0])||pair.docs[0];
-      var d2=docNameById.get(pair.docs[1])||pair.docs[1];
-      h+='<div class="item">';
-      h+='<div style="display:flex;align-items:center;gap:8px;margin-bottom:8px;flex-wrap:wrap">';
-      h+='<span class="chip" style="font-size:10px;background:rgba(199,146,234,.15);color:#c792ea;border-color:rgba(199,146,234,.3)">'+esc(d1)+'</span>';
-      h+='<span style="color:#c792ea;font-size:14px;font-weight:700">&harr;</span>';
-      h+='<span class="chip" style="font-size:10px;background:rgba(199,146,234,.15);color:#c792ea;border-color:rgba(199,146,234,.3)">'+esc(d2)+'</span>';
-      h+='<div style="display:flex;gap:4px;margin-left:auto">';
-      if(pair.supports.length)h+='<span class="chip" style="font-size:8px;color:var(--good);border-color:rgba(105,240,174,.3)">'+pair.supports.length+' agree</span>';
-      if(pair.contradicts.length)h+='<span class="chip" style="font-size:8px;color:var(--bad);border-color:rgba(255,92,122,.3)">'+pair.contradicts.length+' clash</span>';
-      h+='</div></div>';
-      var examples=pair.contradicts.concat(pair.supports).slice(0,3);
-      examples.forEach(function(cd){
-        var kColor=cd.edge.k==="contradicts"?"var(--bad)":"var(--good)";
-        var kWord=cd.edge.k==="contradicts"?"contradicts":"supports";
-        h+='<div style="margin-bottom:6px;padding:8px;background:rgba(255,255,255,.02);border-radius:4px;border-left:2px solid '+kColor+'">';
-        h+='<p style="font-size:11px;line-height:1.4;color:var(--soft);margin-bottom:2px;cursor:pointer" data-jump="'+esc(cd.a.id)+'">';
-        h+=expandable(cd.a.content,100)+'</p>';
-        h+='<div style="font-size:9px;color:'+kColor+';margin:3px 0;font-weight:600">'+kWord+'</div>';
-        h+='<p style="font-size:11px;line-height:1.4;color:var(--soft);cursor:pointer" data-jump="'+esc(cd.b.id)+'">';
-        h+=expandable(cd.b.content,100)+'</p>';
-        h+='</div>';
-      });
-      h+='</div>';
-    });
-    h+='</section>';
-  }
-
-  // --- EXECUTIVE SUMMARY ---
-  h+='<section id="brief-summary" class="panel"><h2>Executive Summary</h2>';
-  if(topAnalyses.length){
-    h+='<div class="narrative" style="cursor:pointer" data-jump="'+esc(topAnalyses[0].id)+'">';
-    h+='<strong>'+expandable(topAnalyses[0].content,300)+'</strong></div>';
-  }
-  // Confidence distribution
-  var highConf=activeEntries.filter(function(e){return(e.confidence||0)>=0.8}).length;
-  var medConf=activeEntries.filter(function(e){return(e.confidence||0)>=0.5&&(e.confidence||0)<0.8}).length;
-  var lowConf=activeEntries.filter(function(e){return(e.confidence||0)<0.5}).length;
-  // Analysis quality score (0-100)
-  var qSource=Math.min(1,docs.length/5)*25;
-  var qChains=Math.min(1,chains.length/3)*25;
-  var qConf=avgConf*25;
-  var qCoverage=Math.min(1,(activeEntries.length-gapEntries.length)/Math.max(1,activeEntries.length))*25;
-  var qualityScore=Math.round(qSource+qChains+qConf+qCoverage);
-  var qualityLabel=qualityScore>=80?"Strong":qualityScore>=60?"Solid":qualityScore>=40?"Developing":"Preliminary";
-  var qualityColor=qualityScore>=80?"var(--good)":qualityScore>=60?"var(--accent)":qualityScore>=40?"var(--warn)":"var(--bad)";
-
-  h+='<div style="margin-top:10px;display:grid;grid-template-columns:1fr 1fr 1fr 1fr;gap:6px">';
-  h+='<div class="mc"><b>'+entries.length+'</b><span>findings</span></div>';
-  h+='<div class="mc"><b>'+docs.length+'</b><span>source'+(docs.length!==1?"s":"")+'</span></div>';
-  h+='<div class="mc"><b>'+strategies.length+'</b><span>recommendations</span></div>';
-  h+='<div class="mc" style="border-color:'+qualityColor+'"><b style="color:'+qualityColor+'">'+qualityScore+'</b><span>quality</span></div>';
-  h+='</div>';
-  // Confidence bar
-  var total=highConf+medConf+lowConf;if(total===0)total=1;
-  h+='<div style="margin-top:8px">';
-  h+='<div style="font-size:10px;color:var(--muted);margin-bottom:3px">Confidence distribution</div>';
-  h+='<div style="display:flex;height:6px;border-radius:3px;overflow:hidden;background:rgba(255,255,255,.05)">';
-  h+='<div style="width:'+Math.round(highConf/total*100)+'%;background:var(--good)"></div>';
-  h+='<div style="width:'+Math.round(medConf/total*100)+'%;background:var(--warn)"></div>';
-  h+='<div style="width:'+Math.round(lowConf/total*100)+'%;background:var(--bad)"></div>';
-  h+='</div>';
-  h+='<div style="display:flex;justify-content:space-between;font-size:9px;color:var(--muted);margin-top:2px">';
-  h+='<span>'+highConf+' strong</span><span>'+medConf+' moderate</span><span>'+lowConf+' tentative</span></div>';
-  h+='</div>';
-  if(strategies.length){
-    h+='<div style="margin-top:10px;padding:10px;border-left:3px solid var(--str);background:rgba(126,231,135,.06);border-radius:0 var(--radius) var(--radius) 0;cursor:pointer" data-jump="'+esc(strategies[0].id)+'">';
-    h+='<div style="font-size:10px;text-transform:uppercase;letter-spacing:.06em;color:var(--str);margin-bottom:4px">Top recommendation</div>';
-    h+='<p style="font-size:12px;line-height:1.5;color:var(--soft)">'+esc(strategies[0].content)+'</p></div>';
-  }
-  h+='</section>';
-
-  // --- SURPRISING FINDINGS --- counter-intuitive or contested
-  if(surprisingFindings.length){
-    h+='<section id="brief-surprises" class="panel" style="border-left:3px solid var(--warn);background:rgba(255,200,87,.03)">';
-    h+='<h2 style="color:var(--warn)">Worth a Double Take</h2>';
-    h+='<p class="panel-desc">Findings that are contested, unexpected, or deserve closer scrutiny</p>';
-    surprisingFindings.forEach(function(item){
-      var e=item.e;
-      var isContradicted=contradictedIds.has(e.id);
-      var supCount=(supportedBy.get(e.id)||[]).length;
-      var contraCount=contradictEdges.filter(function(ce){return ce.s===e.id||ce.t===e.id}).length;
-      h+='<div class="item" data-jump="'+esc(e.id)+'" style="cursor:pointer">';
-      h+='<div style="display:flex;align-items:center;gap:6px;margin-bottom:5px;flex-wrap:wrap">';
-      h+='<span style="display:inline-block;width:8px;height:8px;border-radius:50%;background:'+(colors[e.type]||"#edf3ff")+'"></span>';
-      h+='<b style="font-size:10px;color:'+(colors[e.type]||"#edf3ff")+'">'+(typeLabels[e.type]||e.type)+'</b>';
-      if(e.label)h+='<span style="font-size:11px;font-weight:600;color:var(--text)">'+esc(e.label)+'</span>';
-      // Tags
-      if(isContradicted)h+='<span class="chip" style="font-size:8px;color:var(--bad);border-color:var(--bad)">contested</span>';
-      if((e.confidence||0)<0.6)h+='<span class="chip" style="font-size:8px;color:var(--warn);border-color:var(--warn)">'+Math.round((e.confidence||0)*100)+'% conf</span>';
-      if(supCount>0)h+='<span class="chip" style="font-size:8px;color:var(--good);border-color:var(--good)">'+supCount+' backing</span>';
-      h+='</div>';
-      h+='<p style="font-size:12px;line-height:1.5;color:var(--soft)">'+expandable(e.content,200)+'</p>';
-      // Why it's surprising
-      var reason=isContradicted?"This finding is directly contradicted by "+contraCount+" other finding"+(contraCount>1?"s":"")+".":(e.confidence||0)<0.6?"High-impact but low-confidence \u2014 needs verification.":"Quantitative finding worth checking.";
-      h+='<div style="font-size:10px;color:var(--warn);margin-top:4px;font-style:italic">'+esc(reason)+'</div>';
-      h+='</div>';
-    });
-    h+='</section>';
-  }
-
-  // --- DISPUTES & TENSIONS ---
-  if(contradictEdges.length>0){
-    h+='<section id="brief-disputes" class="panel" style="border-left:3px solid var(--bad)">';
-    h+='<h2 style="color:var(--bad)">Disputes and Tensions</h2>';
-    h+='<p class="panel-desc">'+contradictEdges.length+' contradiction'+(contradictEdges.length>1?"s":"")+ ' found \u2014 these are where the real questions live</p>';
-    contradictEdges.slice(0,5).forEach(function(ce){
-      var cA=byId.get(ce.s),cB=byId.get(ce.t);
-      if(!cA||!cB)return;
-      h+='<div class="item">';
-      h+='<div style="padding:8px;background:rgba(255,92,122,.04);border-radius:var(--radius)">';
-      h+='<div style="display:flex;align-items:center;gap:6px;margin-bottom:4px">';
-      h+='<span style="display:inline-block;width:8px;height:8px;border-radius:50%;background:'+(colors[cA.e.type]||"#edf3ff")+'"></span>';
-      h+='<b style="font-size:10px;color:'+(colors[cA.e.type]||"#edf3ff")+'">'+(typeLabels[cA.e.type]||cA.e.type)+'</b>';
-      if(cA.e.source&&cA.e.source.section)h+='<span class="chip" style="font-size:8px">'+esc(cA.e.source.section)+'</span>';
-      h+='</div>';
-      h+='<p style="font-size:11px;line-height:1.4;color:var(--soft);cursor:pointer" data-jump="'+esc(cA.e.id)+'">'+expandable(cA.e.content,240)+'</p>';
-      h+='<div style="display:flex;align-items:center;gap:6px;margin:8px 0">';
-      h+='<span style="font-size:18px;color:var(--bad)">vs</span>';
-      h+='<span style="flex:1;height:1px;background:var(--bad);opacity:.3"></span></div>';
-      h+='<div style="display:flex;align-items:center;gap:6px;margin-bottom:4px">';
-      h+='<span style="display:inline-block;width:8px;height:8px;border-radius:50%;background:'+(colors[cB.e.type]||"#edf3ff")+'"></span>';
-      h+='<b style="font-size:10px;color:'+(colors[cB.e.type]||"#edf3ff")+'">'+(typeLabels[cB.e.type]||cB.e.type)+'</b>';
-      if(cB.e.source&&cB.e.source.section)h+='<span class="chip" style="font-size:8px">'+esc(cB.e.source.section)+'</span>';
-      h+='</div>';
-      h+='<p style="font-size:11px;line-height:1.4;color:var(--soft);cursor:pointer" data-jump="'+esc(cB.e.id)+'">'+expandable(cB.e.content,240)+'</p>';
-      h+='</div></div>';
-    });
-    h+='</section>';
-  }
-
-  // --- CROSS-TOPIC CONNECTIONS (moved up \u2014 highest-value insight) ---
-  if(crossEdges.length){
-    h+='<section id="brief-connections" class="panel" style="border-left:3px solid var(--accent)">';
-    h+='<h2 style="color:var(--accent)">Cross-Topic Connections</h2>';
-    h+='<p class="panel-desc">'+crossEdges.length+' link'+(crossEdges.length>1?"s":"")+ ' bridge different topics \u2014 these are often the most valuable discoveries</p>';
-    var pairMap=new Map();
-    crossEdges.forEach(function(ce){
-      var key=[ce.aS,ce.bS].sort().join(" <> ");
-      if(!pairMap.has(key))pairMap.set(key,{count:0,examples:[],topics:[ce.aS,ce.bS]});
-      var p=pairMap.get(key);p.count++;if(p.examples.length<2)p.examples.push(ce);
-    });
-    var sortedPairs=Array.from(pairMap.entries()).sort(function(a,b){return b[1].count-a[1].count}).slice(0,10);
-    sortedPairs.forEach(function(pair){
-      var label=pair[0],data=pair[1];
-      h+='<div class="item">';
-      h+='<div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:4px">';
-      h+='<div style="display:flex;align-items:center;gap:6px;flex-wrap:wrap">';
-      h+='<span class="chip" style="font-size:10px;background:rgba(72,215,255,.12);color:var(--accent);cursor:pointer" data-search="'+esc(data.topics[0])+'">'+esc(data.topics[0])+'</span>';
-      h+='<span style="color:var(--accent);font-size:12px;font-weight:700">&#8596;</span>';
-      h+='<span class="chip" style="font-size:10px;background:rgba(72,215,255,.12);color:var(--accent);cursor:pointer" data-search="'+esc(data.topics[1])+'">'+esc(data.topics[1])+'</span>';
-      h+='</div>';
-      h+='<span class="chip" style="font-size:9px">'+data.count+' link'+(data.count>1?"s":"")+'</span></div>';
-      data.examples.forEach(function(ex){
-        var kColor=ex.edge.k==="contradicts"?"var(--bad)":"var(--good)";
-        var sN=byId.get(ex.edge.s),tN=byId.get(ex.edge.t);
-        h+='<div style="margin-top:6px;padding:8px;background:rgba(255,255,255,.02);border-radius:4px">';
-        if(sN){
-          h+='<p style="font-size:11px;line-height:1.35;color:var(--soft);margin-bottom:3px;cursor:pointer" data-jump="'+esc(sN.e.id)+'">';
-          h+=expandable(sN.e.content,120)+'</p>';
-        }
-        h+='<div style="display:flex;align-items:center;gap:6px;margin:3px 0">';
-        h+='<span style="color:'+kColor+';font-size:10px;font-weight:600">'+ex.edge.k+'</span>';
-        h+='<span style="flex:1;height:1px;background:'+kColor+';opacity:.3"></span></div>';
-        if(tN){
-          h+='<p style="font-size:11px;line-height:1.35;color:var(--soft);cursor:pointer" data-jump="'+esc(tN.e.id)+'">';
-          h+=expandable(tN.e.content,120)+'</p>';
-        }
-        h+='</div>';
-      });
-      h+='</div>';
-    });
-    h+='</section>';
-  }
-
-  // --- EVIDENCE CHAINS --- trace how conclusions build from evidence
-  if(chains.length){
-    h+='<section id="brief-evidence" class="panel"><h2>Evidence Chains</h2>';
-    h+='<p class="panel-desc">'+chains.length+' conclusion'+(chains.length>1?"s":"")+ ' built from multiple supporting findings \u2014 these are the strongest claims</p>';
-    chains.slice(0,6).forEach(function(ch,ci){
-      var chainSources=new Set();
-      ch.evidence.forEach(function(ev){if(ev.source&&ev.source.document)chainSources.add(ev.source.document)});
-      var sourceCount=chainSources.size;
-      var avgChainConf=0;ch.evidence.forEach(function(ev){avgChainConf+=(ev.confidence||0)});
-      avgChainConf=ch.evidence.length?avgChainConf/ch.evidence.length:0;
-      h+='<div class="item">';
-      h+='<div style="padding:10px;border:1px solid rgba(126,231,135,.2);border-radius:var(--radius);background:rgba(126,231,135,.03);cursor:pointer" data-jump="'+esc(ch.conclusion.id)+'">';
-      h+='<div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:6px">';
-      h+='<div style="font-size:9px;text-transform:uppercase;letter-spacing:.06em;color:var(--str)">Conclusion '+(ci+1)+'</div>';
-      h+='<div style="display:flex;gap:4px">';
-      if(sourceCount>1)h+='<span class="chip" style="font-size:8px;color:var(--good);border-color:rgba(105,240,174,.3)">'+sourceCount+' sources</span>';
-      h+='<span class="chip" style="font-size:8px">'+ch.evidence.length+' evidence</span>';
-      h+='<span class="chip" style="font-size:8px;color:'+(avgChainConf>=0.8?"var(--good)":avgChainConf>=0.6?"var(--warn)":"var(--bad)")+'">' +Math.round(avgChainConf*100)+'% avg</span>';
-      h+='</div></div>';
-      h+='<p style="font-size:13px;line-height:1.6;color:var(--text);font-weight:600">'+expandable(ch.conclusion.content,250)+'</p>';
-      h+='</div>';
-      h+='<div style="margin-left:16px;border-left:2px solid rgba(72,215,255,.15);padding-left:10px;margin-top:6px">';
-      h+='<div style="font-size:9px;text-transform:uppercase;letter-spacing:.06em;color:var(--muted);margin-bottom:6px">Because</div>';
-      ch.evidence.slice(0,4).forEach(function(ev){
-        h+='<div style="margin-bottom:6px;display:flex;align-items:baseline;gap:6px;cursor:pointer" data-jump="'+esc(ev.id)+'">';
-        h+='<span style="display:inline-block;width:6px;height:6px;border-radius:50%;background:'+(colors[ev.type]||"#edf3ff")+';flex-shrink:0;margin-top:4px"></span>';
-        h+='<div><p style="font-size:11px;line-height:1.4;color:var(--soft);margin:0">'+expandable(ev.content,160)+'</p>';
-        if(ev.source&&ev.source.section)h+='<span style="font-size:9px;color:var(--muted)">'+esc(ev.source.section)+'</span>';
-        h+='</div></div>';
-      });
-      if(ch.evidence.length>4)h+='<div style="font-size:10px;color:var(--muted)">+'+(ch.evidence.length-4)+' more</div>';
-      h+='</div>';
-      h+='</div>';
-    });
-    h+='</section>';
-  }
-
-  // --- KEY FINDINGS --- top 8 by influence, full content
-  var topByInfluence=importance.slice(0,8);
-  h+='<section id="brief-findings" class="panel"><h2>Key Findings</h2>';
-  h+='<p class="panel-desc">Most influential findings \u2014 click to inspect on graph</p>';
-  topByInfluence.forEach(function(item,i){
-    var e=item.e;
-    var inf=influence.get(e.id)||{score:0};
-    h+='<div class="item" data-jump="'+esc(e.id)+'">';
-    h+='<div style="display:flex;align-items:center;gap:6px;margin-bottom:5px;flex-wrap:wrap">';
-    h+='<span style="font-size:14px;font-weight:700;color:var(--muted);min-width:18px">'+(i+1)+'</span>';
-    h+='<span style="display:inline-block;width:8px;height:8px;border-radius:50%;background:'+(colors[e.type]||"#edf3ff")+'"></span>';
-    h+='<b style="font-size:11px;color:'+(colors[e.type]||"#edf3ff")+'">'+(typeLabels[e.type]||e.type)+'</b>';
-    if(e.label)h+='<span style="font-size:11px;font-weight:600;color:var(--text)"> '+esc(e.label)+'</span>';
-    h+='<span class="chip" style="font-size:9px">'+Math.round((e.confidence||0)*100)+'%</span>';
-    h+='</div>';
-    h+='<p style="font-size:12px;line-height:1.5;color:var(--soft)">'+esc(e.content)+'</p>';
-    if(e.source&&e.source.section)h+='<div style="font-size:10px;color:var(--muted);margin-top:4px">'+esc(e.source.section)+'</div>';
-    h+='</div>';
-  });
-  h+='</section>';
-
-  // --- TOPIC MAP --- group by source section with coverage bars
-  var clusters=new Map();
-  activeEntries.forEach(function(e){
-    var topic=(e.source&&e.source.section)?e.source.section:"General";
-    if(!clusters.has(topic))clusters.set(topic,[]);
-    clusters.get(topic).push(e);
-  });
-  if(clusters.size>1){
-    var maxClusterSize=0;
-    clusters.forEach(function(ces){if(ces.length>maxClusterSize)maxClusterSize=ces.length});
-    h+='<section id="brief-topics" class="panel"><h2>Topic Map</h2>';
-    h+='<p class="panel-desc">'+clusters.size+' topics across '+activeEntries.length+' findings \u2014 click to filter</p>';
-    var sortedClusters=Array.from(clusters.entries()).sort(function(a,b){return b[1].length-a[1].length});
-    sortedClusters.forEach(function(pair){
-      var topic=pair[0],ces=pair[1];
-      var tMap={};ces.forEach(function(e){tMap[e.type]=(tMap[e.type]||0)+1});
-      var avgConf=0;ces.forEach(function(e){avgConf+=(e.confidence||0)});avgConf=ces.length?avgConf/ces.length:0;
-      var hasGap=ces.some(function(e){return e.type==="gap"});
-      var topE=ces.slice().sort(function(a,b){return(influence.get(b.id)||{score:0}).score-(influence.get(a.id)||{score:0}).score})[0];
-      h+='<div class="item" data-search="'+esc(topic)+'" style="cursor:pointer">';
-      h+='<div style="display:flex;justify-content:space-between;align-items:center">';
-      h+='<b style="font-size:12px">'+esc(topic)+'</b>';
-      h+='<div style="display:flex;align-items:center;gap:6px">';
-      if(hasGap)h+='<span style="width:6px;height:6px;border-radius:50%;background:var(--bad);flex-shrink:0" title="Has gaps"></span>';
-      h+='<span class="chip" style="font-size:9px">'+ces.length+'</span>';
-      h+='</div></div>';
-      // Coverage bar
-      h+='<div style="display:flex;height:4px;border-radius:2px;overflow:hidden;margin-top:6px;background:rgba(255,255,255,.05)">';
-      var barW=Math.max(8,Math.round(ces.length/maxClusterSize*100));
-      var barColor=avgConf>=0.8?"var(--good)":avgConf>=0.5?"var(--accent)":"var(--warn)";
-      h+='<div style="width:'+barW+'%;background:'+barColor+'"></div>';
-      h+='</div>';
-      // Type pills
-      h+='<div style="display:flex;gap:3px;margin-top:5px;flex-wrap:wrap">';
-      Object.keys(tMap).forEach(function(t){
-        h+='<span class="chip" style="font-size:8px;border-left:2px solid '+(colors[t]||"#edf3ff")+';padding:1px 5px">'+tMap[t]+" "+t+'</span>';
-      });
-      h+='<span class="chip" style="font-size:8px;padding:1px 5px">'+Math.round(avgConf*100)+'% avg conf</span>';
-      h+='</div>';
-      // Top entries for this topic
-      var topCes=ces.slice().sort(function(a,b){return(influence.get(b.id)||{score:0}).score-(influence.get(a.id)||{score:0}).score}).slice(0,3);
-      h+='<div style="margin-top:6px;padding-left:8px;border-left:2px solid rgba(72,215,255,.1)">';
-      topCes.forEach(function(te){
-        h+='<div style="display:flex;align-items:baseline;gap:5px;margin-bottom:3px;cursor:pointer" data-jump="'+esc(te.id)+'">';
-        h+='<span style="display:inline-block;width:5px;height:5px;border-radius:50%;background:'+(colors[te.type]||"#edf3ff")+';flex-shrink:0;margin-top:4px"></span>';
-        h+='<p style="font-size:10px;line-height:1.35;color:var(--muted);margin:0">';
-        if(te.label)h+='<b style="color:var(--soft)">'+esc(te.label)+'</b> \u2014 ';
-        h+=expandable(te.content,100)+'</p>';
-        h+='</div>';
-      });
-      if(ces.length>3)h+='<div style="font-size:9px;color:var(--muted);margin-top:2px">+'+(ces.length-3)+' more findings</div>';
-      h+='</div>';
-      h+='</div>';
-    });
-    h+='</section>';
-  }
-
-  // --- KNOWLEDGE GAPS ---
-  if(gapEntries.length||openSigs.length){
-    h+='<section id="brief-gaps" class="panel"><h2>Knowledge Gaps</h2>';
-    h+='<p class="panel-desc">'+(gapEntries.length+openSigs.length)+' unresolved items \u2014 what this analysis could not answer</p>';
-    gapEntries.forEach(function(e){
-      h+='<div class="item" data-jump="'+esc(e.id)+'" style="border-left:3px solid var(--bad);cursor:pointer">';
-      if(e.label)h+='<div style="font-size:11px;font-weight:600;color:var(--text);margin-bottom:3px">'+esc(e.label)+'</div>';
-      h+='<p style="font-size:12px;line-height:1.4;color:var(--soft)">'+esc(e.content)+'</p>';
-      if(e.source&&e.source.section)h+='<div style="font-size:10px;color:var(--muted);margin-top:3px">'+esc(e.source.section)+'</div>';
-      h+='</div>';
-    });
-    var highSigs=openSigs.filter(function(s){return s.priority==="critical"||s.priority==="high"});
-    if(highSigs.length){
-      h+='<div style="margin-top:8px;font-size:11px;color:var(--warn);margin-bottom:6px">'+highSigs.length+' high-priority question'+(highSigs.length>1?"s":"")+':</div>';
-      highSigs.slice(0,8).forEach(function(s){
-        var jumpId=s.origin_entry&&byId.has(s.origin_entry)?s.origin_entry:null;
-        h+='<div class="item" style="border-left:3px solid var(--warn);cursor:pointer"'+(jumpId?' data-jump="'+esc(jumpId)+'"':'')+'>';
-        h+='<p style="font-size:11px;color:var(--soft)">'+esc(s.content)+'</p></div>';
-      });
-    }
-    h+='</section>';
-  }
-
-  // Briefing footer CTA
-  h+='<div style="text-align:center;padding:16px 12px 8px;margin-top:8px;border-top:1px solid var(--line)">';
-  h+='<p style="font-size:10px;color:var(--muted);line-height:1.6">Made with <a href="https://github.com/iqidis/ant-irys/tree/master/packages/blackboard-mcp" target="_blank" style="color:var(--accent);text-decoration:none;font-weight:600">Blackboard MCP</a></p>';
-  h+='</div>';
-
-  $("#briefing").innerHTML=h;
-
-  // Scroll spy for briefing nav
-  var navLinks=document.querySelectorAll(".briefing-nav a");
-  var briefSections=[];
-  navLinks.forEach(function(a){
-    var href=a.getAttribute("href");
-    if(href){
-      var el=document.getElementById(href.slice(1));
-      if(el)briefSections.push({el:el,a:a});
-    }
-    a.addEventListener("click",function(ev){
-      ev.preventDefault();
-      var target=document.getElementById(href.slice(1));
-      if(target)target.scrollIntoView({behavior:"smooth",block:"start"});
-    });
-  });
-  var rightPanel=document.querySelector(".right");
-  if(rightPanel&&briefSections.length){
-    rightPanel.addEventListener("scroll",function(){
-      var scrollTop=rightPanel.scrollTop+100;
-      var active=briefSections[0];
-      for(var i=0;i<briefSections.length;i++){
-        if(briefSections[i].el.offsetTop<=scrollTop)active=briefSections[i];
-      }
-      navLinks.forEach(function(a){a.classList.remove("active")});
-      if(active)active.a.classList.add("active");
-    });
-    if(briefSections[0])briefSections[0].a.classList.add("active");
-  }
-
-  // Copy briefing as markdown
-  var copyBtn=document.getElementById("copyBriefing");
-  if(copyBtn){
-    copyBtn.onclick=function(){
-      var md="# "+esc(bb.task)+"\\n\\n";
-      md+="## Bottom Line\\n\\n"+bottomLine+"\\n\\n";
-      md+="## Trust Audit\\n\\n";
-      md+="**Status:** "+auditLevel.charAt(0).toUpperCase()+auditLevel.slice(1)+"\\n";
-      if(fragileConclusions.length)md+="- **"+fragileConclusions.length+" fragile** conclusion"+(fragileConclusions.length!==1?"s":"")+" (single-source)\\n";
-      var _multiSrc=conclusions.filter(function(c){var sd=entrySourceDocs.get(c.id);return sd&&sd.size>1}).length;
-      if(_multiSrc)md+="- **"+_multiSrc+" robust** conclusion"+(_multiSrc!==1?"s":"")+" (multi-source)\\n";
-      if(loadBearingDoc)md+="- **Load-bearing source:** "+loadBearingDoc.doc.name+" (breaks "+loadBearingDoc.broken.length+", weakens "+loadBearingDoc.weakened.length+")\\n";
-      md+="\\n";
-      md+="## Start Here\\n\\n";
-      startHere.forEach(function(item,i){
-        var e=item.e;
-        md+=(i+1)+". **["+e.type.toUpperCase()+"]** "+e.content+"\\n";
-        var supporters=supportedBy.get(e.id)||[];
-        if(supporters.length){
-          md+="   - Supported by "+supporters.length+" finding"+(supporters.length>1?"s":"")+"\\n";
-        }
-        md+="\\n";
-      });
-      if(crossDocEdges.length){
-        md+="## Cross-Document Synthesis\\n\\n";
-        md+=crossDocEdges.length+" connection"+(crossDocEdges.length>1?"s":"")+" across "+crossDocPairs.size+" document pair"+(crossDocPairs.size>1?"s":"")+"\\n\\n";
-        var docNameById2=new Map();docs.forEach(function(d){docNameById2.set(d.id||d.doc_id,d.name.length>40?d.name.slice(0,37)+"...":d.name)});
-        Array.from(crossDocPairs.values()).forEach(function(pair){
-          var d1=docNameById2.get(pair.docs[0])||pair.docs[0];
-          var d2=docNameById2.get(pair.docs[1])||pair.docs[1];
-          md+="**"+d1+"** <> **"+d2+"**";
-          if(pair.supports.length)md+=" ("+pair.supports.length+" agree";
-          if(pair.contradicts.length)md+=(pair.supports.length?", ":"")+pair.contradicts.length+" clash";
-          if(pair.supports.length||pair.contradicts.length)md+=")";
-          md+="\\n";
-        });
-        md+="\\n";
-      }
-      md+="## Executive Summary\\n\\n";
-      md+="- **"+entries.length+"** findings across **"+docs.length+"** source"+(docs.length!==1?"s":"")+"\\n";
-      md+="- **"+strategies.length+"** recommendations, **"+gapEntries.length+"** gaps\\n\\n";
-      if(topAnalyses.length)md+="> "+topAnalyses[0].content+"\\n\\n";
-      if(strategies.length)md+="**Top recommendation:** "+strategies[0].content+"\\n\\n";
-      if(surprisingFindings.length){
-        md+="## Worth a Double Take\\n\\n";
-        surprisingFindings.forEach(function(item){
-          var e=item.e;
-          var isContradicted=contradictedIds.has(e.id);
-          var reason=isContradicted?"contested":(e.confidence||0)<0.6?"low confidence":"quantitative";
-          md+="- **["+e.type.toUpperCase()+"]** "+e.content.slice(0,150)+" *("+reason+")*\\n";
-        });
-        md+="\\n";
-      }
-      if(contradictEdges.length){
-        md+="## Disputes ("+contradictEdges.length+")\\n\\n";
-        contradictEdges.slice(0,3).forEach(function(ce){
-          var cA=byId.get(ce.s),cB=byId.get(ce.t);
-          if(cA&&cB)md+="- "+cA.e.content.slice(0,100)+" **vs** "+cB.e.content.slice(0,100)+"\\n";
-        });
-        md+="\\n";
-      }
-      if(crossEdges.length){
-        md+="## Cross-Topic Connections ("+crossEdges.length+" links)\\n\\n";
-        var seen=new Set();
-        crossEdges.slice(0,6).forEach(function(ce){
-          var key=[ce.aS,ce.bS].sort().join(" <> ");
-          if(seen.has(key))return;seen.add(key);
-          md+="- **"+ce.aS+"** <> **"+ce.bS+"**\\n";
-        });
-        md+="\\n";
-      }
-      if(chains.length){
-        md+="## Evidence Chains\\n\\n";
-        chains.slice(0,3).forEach(function(ch){
-          md+="- **"+ch.conclusion.content.slice(0,120)+"**\\n";
-          ch.evidence.slice(0,3).forEach(function(ev){
-            md+="  - "+ev.content.slice(0,100)+"\\n";
-          });
-        });
-        md+="\\n";
-      }
-      if(gapEntries.length){
-        md+="## Knowledge Gaps\\n\\n";
-        gapEntries.forEach(function(e){
-          md+="- "+e.content+"\\n";
-        });
-        md+="\\n";
-      }
-      md+="---\\n*Generated by Blackboard MCP*\\n";
-      navigator.clipboard.writeText(md).then(function(){
-        copyBtn.textContent="Copied";
-        setTimeout(function(){copyBtn.textContent="Copy"},2000);
-      });
-    };
-  }
-}
-
-// Topic search handler
-document.body.addEventListener("click",function(ev){
-  var t=ev.target;while(t&&t!==document.body){
-    if(t.dataset&&t.dataset.search){
-      var s=t.dataset.search;
-      $("#search").value=s;fil.q=s.toLowerCase();applyFilters();
-      return;
-    }
-    t=t.parentElement;
-  }
-});
-
-// Findings index
-var currentSort="influence";
-function updateFindingsIndex(){
-  var sorted=vis().slice().sort(function(a,b){
-    if(currentSort==="confidence")return(b.e.confidence||0)-(a.e.confidence||0);
-    if(currentSort==="iteration")return(b.e.iteration||0)-(a.e.iteration||0);
-    var ai=influence.get(a.id)||{score:0},bi=influence.get(b.id)||{score:0};return bi.score-ai.score;
-  });
-  var showCount=fil.q?sorted.length:Math.min(sorted.length,50);
-  var h=sorted.slice(0,showCount).map(function(n){
-    var e=n.e,isSelected=sel&&sel.id===e.id;
-    return'<div class="finding-row'+(isSelected?" selected":"")+'" data-jump="'+esc(e.id)+'">'
-      +'<span class="finding-dot" style="background:'+(colors[e.type]||"#edf3ff")+'"></span>'
-      +'<span class="finding-content">'+esc(e.label||e.content.slice(0,60))+'</span>'
-      +'<span class="finding-conf">'+Math.round((e.confidence||0)*100)+'%</span></div>';
-  }).join("");
-  if(!h)h='<p style="color:var(--muted);font-size:12px;padding:4px">No findings match filters.</p>';
-  if(sorted.length>showCount)h+='<p style="color:var(--muted);font-size:11px;padding:4px 8px;text-align:center">Showing '+showCount+' of '+sorted.length+' \u2014 use search to narrow</p>';
-  $("#findingsIndex").innerHTML=h;
-}
-document.querySelectorAll("[data-sort]").forEach(function(btn){
-  btn.onclick=function(){
-    document.querySelectorAll("[data-sort]").forEach(function(b){b.classList.remove("on")});
-    btn.classList.add("on");currentSort=btn.dataset.sort;updateFindingsIndex();
-  };
-});
-
-// List view \u2014 uses filtered entries
-var listViewEl=$("#listView");
-var listSortCol="influence",listSortAsc=false;
-function renderListView(){
-  var filtered=vis().map(function(n){return n.e});
-  var sorted=filtered.slice().sort(function(a,b){
-    if(listSortCol==="confidence")return listSortAsc?(a.confidence||0)-(b.confidence||0):(b.confidence||0)-(a.confidence||0);
-    if(listSortCol==="type")return listSortAsc?a.type.localeCompare(b.type):b.type.localeCompare(a.type);
-    if(listSortCol==="label")return listSortAsc?(a.label||"").localeCompare(b.label||""):(b.label||"").localeCompare(a.label||"");
-    if(listSortCol==="iteration")return listSortAsc?(a.iteration||0)-(b.iteration||0):(b.iteration||0)-(a.iteration||0);
-    if(listSortCol==="status")return listSortAsc?a.status.localeCompare(b.status):b.status.localeCompare(a.status);
-    var ai=(influence.get(a.id)||{score:0}).score,bi=(influence.get(b.id)||{score:0}).score;
-    return listSortAsc?ai-bi:bi-ai;
-  });
-  function thC(col){return col===listSortCol?(listSortAsc?"sorted asc":"sorted"):""}
-  var hasLabels=filtered.some(function(e){return!!e.label});
-  var h='<table><thead><tr>';
-  h+='<th class="'+thC("type")+'" data-lcol="type">Type</th>';
-  if(hasLabels)h+='<th class="'+thC("label")+'" data-lcol="label">Label</th>';
-  h+='<th>Content</th>';
-  h+='<th class="'+thC("confidence")+'" data-lcol="confidence">Conf</th>';
-  h+='<th class="'+thC("influence")+'" data-lcol="influence">Influence</th>';
-  h+='<th class="'+thC("status")+'" data-lcol="status">Status</th>';
-  h+='<th class="'+thC("iteration")+'" data-lcol="iteration">Iter</th>';
-  h+='</tr></thead><tbody>';
-  sorted.forEach(function(e){
-    var inf=influence.get(e.id)||{score:0};
-    h+='<tr data-jump="'+esc(e.id)+'">';
-    h+='<td><span style="display:inline-block;width:8px;height:8px;border-radius:50%;background:'+(colors[e.type]||"#edf3ff")+';margin-right:6px"></span>'+(typeLabels[e.type]||e.type)+'</td>';
-    if(hasLabels)h+='<td style="max-width:200px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-weight:600;color:var(--text)">'+esc(e.label||"")+'</td>';
-    h+='<td style="max-width:300px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">'+esc(e.content)+'</td>';
-    h+='<td>'+Math.round((e.confidence||0)*100)+'%</td><td>'+inf.score+'</td>';
-    h+='<td>'+(statusLabels[e.status]||e.status)+'</td><td>'+(e.iteration||0)+'</td></tr>';
-  });
-  h+='</tbody></table>';
-  listViewEl.innerHTML=h;
-  listViewEl.querySelectorAll("[data-lcol]").forEach(function(th){
-    th.onclick=function(){if(listSortCol===th.dataset.lcol)listSortAsc=!listSortAsc;else{listSortCol=th.dataset.lcol;listSortAsc=false}renderListView()};
-  });
-}
-var isListView=false;
-$("#viewGraph").onclick=function(){isListView=false;listViewEl.classList.add("hidden");$("#viewGraph").classList.add("active");$("#viewList").classList.remove("active")};
-$("#viewList").onclick=function(){isListView=true;renderListView();listViewEl.classList.remove("hidden");$("#viewList").classList.add("active");$("#viewGraph").classList.remove("active")};
-
-function tick(){
-  frame++;
-  if(!simSettled){simulate();dirty=true}
-  if(flashId)dirty=true;
-  if(Date.now()-entranceStart<entranceDur+200)dirty=true;
-  if(dirty){draw();dirty=false}
-  requestAnimationFrame(tick);
-}
-
-function simulate(){
-  var v=vis();if(!v.length){simSettled=true;return}
-  var rep=v.length>260?520:900,totalV=0;
-  for(var i=0;i<v.length;i++)for(var j=i+1;j<v.length;j++){
-    var a=v[i],b=v[j],dx=b.x-a.x,dy=b.y-a.y,d2=Math.max(24,dx*dx+dy*dy),d=Math.sqrt(d2),f=rep/d2;
-    a.vx-=dx/d*f;a.vy-=dy/d*f;b.vx+=dx/d*f;b.vy+=dy/d*f;
-  }
-  cachedVisEdges.forEach(function(e){
-    var a=byId.get(e.s),b=byId.get(e.t);
-    if(!a||!b)return;
-    var dx=b.x-a.x,dy=b.y-a.y,d=Math.max(1,Math.hypot(dx,dy)),ideal=e.k==="contradicts"?170:118,f=(d-ideal)*.0024;
-    a.vx+=dx/d*f;a.vy+=dy/d*f;b.vx-=dx/d*f;b.vy-=dy/d*f;
-  });
-  // Cluster attraction: same-section nodes attract gently
-  if(clusterCount>1){
-    var centers=new Map();
-    v.forEach(function(n){
-      var k=n.clusterKey||"";if(!k)return;
-      if(!centers.has(k))centers.set(k,{x:0,y:0,c:0});
-      var c=centers.get(k);c.x+=n.x;c.y+=n.y;c.c++;
-    });
-    centers.forEach(function(c){c.x/=c.c;c.y/=c.c});
-    v.forEach(function(n){
-      var k=n.clusterKey||"";if(!k)return;
-      var c=centers.get(k);if(!c)return;
-      var dx=c.x-n.x,dy=c.y-n.y;
-      n.vx+=dx*.003;n.vy+=dy*.003;
-    });
-  }
-  v.forEach(function(n){
-    if(drag===n)return;
-    n.vx+=-n.x*.0008;n.vy+=-n.y*.0008;n.vx*=.86;n.vy*=.86;n.x+=n.vx;n.y+=n.vy;
-    totalV+=Math.abs(n.vx)+Math.abs(n.vy);
-  });
-  if(totalV<0.05*v.length&&frame>120)simSettled=true;
-}
-
-function drawClusters(){
-  if(clusterCount<=1)return;
-  var groups=new Map();
-  cachedVis.forEach(function(n){
-    var k=n.clusterKey||"";if(!k)return;
-    if(!groups.has(k))groups.set(k,[]);
-    groups.get(k).push(n);
-  });
-  var ci=0;
-  groups.forEach(function(gnodes,key){
-    if(gnodes.length<2)return;
-    var cx=0,cy=0;gnodes.forEach(function(n){cx+=n.x;cy+=n.y});
-    cx/=gnodes.length;cy/=gnodes.length;
-    var maxR=0;gnodes.forEach(function(n){maxR=Math.max(maxR,Math.hypot(n.x-cx,n.y-cy))});
-    var r=Math.max(40,(maxR+30))*cam.z;
-    var p=w2s(cx,cy);
-    ctx.save();
-    ctx.globalAlpha=.06;
-    ctx.fillStyle=clusterColors[ci%clusterColors.length].replace(".08",".12");
-    ctx.beginPath();ctx.arc(p.x,p.y,r,0,Math.PI*2);ctx.fill();
-    ctx.globalAlpha=.15;
-    ctx.strokeStyle=clusterColors[ci%clusterColors.length].replace(".08",".3").replace("rgba","rgba");
-    ctx.lineWidth=1;ctx.setLineDash([4,6]);
-    ctx.stroke();ctx.setLineDash([]);
-    if(cam.z>.35){
-      ctx.globalAlpha=.3;
-      ctx.fillStyle="rgba(237,243,255,.5)";
-      var fs=Math.max(8,Math.min(13,10*cam.z));
-      ctx.font=fs+"px var(--sans)";
-      var short=key.replace(/^\\d+\\.\\s*/,"");
-      if(short.length>30)short=short.slice(0,27)+"...";
-      ctx.fillText(short,p.x-ctx.measureText(short).width/2,p.y-r-4);
-    }
-    ctx.restore();
-    ci++;
-  });
-}
-
-function draw(){
-  ctx.setTransform(dpr,0,0,dpr,0,0);
-  ctx.clearRect(0,0,viewW,viewH);
-  drawClusters();
-  var rel=conn(hov||sel);
-  cachedVisEdges.forEach(function(e){drawEdge(e,rel)});
-  cachedVis.forEach(function(n){drawNode(n,rel)});
-  drawMini();
-  if(flashId){
-    flashFrame++;
-    var fn=byId.get(flashId);
-    if(fn&&flashFrame<45){
-      var fp=w2s(fn.x,fn.y),alpha=Math.max(0,1-flashFrame/45),radius=(20+flashFrame*1.5)*cam.z;
-      ctx.save();ctx.globalAlpha=alpha*.4;ctx.strokeStyle=colors[fn.e.type]||"#48d7ff";ctx.lineWidth=3;
-      ctx.beginPath();ctx.arc(fp.x,fp.y,radius,0,Math.PI*2);ctx.stroke();ctx.restore();
-    }else flashId=null;
-  }
-  $("#nVis").textContent=cachedVis.length;
-  $("#nEdge").textContent=cachedVisEdges.length;
-}
-
-function conn(n){
-  var s=new Set();if(!n)return s;s.add(n.id);
-  edges.forEach(function(e){if(e.s===n.id)s.add(e.t);if(e.t===n.id)s.add(e.s)});
-  return s;
-}
-
-function drawEdge(e,rel){
-  var a=byId.get(e.s),b=byId.get(e.t);if(!a||!b)return;
-  var elapsed=Date.now()-entranceStart;
-  var maxIdx=Math.max(a.idx||0,b.idx||0);
-  var edgeDelay=(maxIdx/totalNodes)*entranceDur*0.7+entranceDur*0.15;
-  var edgeProgress=elapsed<edgeDelay?0:Math.min(1,(elapsed-edgeDelay)/(entranceDur*0.3));
-  if(edgeProgress<=0)return;
-  var pa=w2s(a.x,a.y),pb=w2s(b.x,b.y),act=!rel.size||(rel.has(a.id)&&rel.has(b.id));
-  ctx.save();ctx.globalAlpha=(act?.82:.08)*edgeProgress;ctx.lineWidth=e.k==="contradicts"?2.2:1.2;
-  ctx.strokeStyle=e.k==="contradicts"?"#ff5c7a":e.k==="supersedes"?"#ffc857":"rgba(150,210,255,.56)";
-  if(e.k!=="supports")ctx.setLineDash(e.k==="contradicts"?[7,7]:[4,8]);
-  ctx.lineDashOffset=e.k==="contradicts"?-frame*.45:0;
-  ctx.beginPath();ctx.moveTo(pa.x,pa.y);ctx.lineTo(pb.x,pb.y);ctx.stroke();
-  var angle=Math.atan2(pb.y-pa.y,pb.x-pa.x),sz=8*cam.z;
-  ctx.fillStyle=ctx.strokeStyle;ctx.setLineDash([]);
-  ctx.beginPath();ctx.moveTo(pb.x,pb.y);ctx.lineTo(pb.x-sz*Math.cos(angle-.35),pb.y-sz*Math.sin(angle-.35));
-  ctx.lineTo(pb.x-sz*Math.cos(angle+.35),pb.y-sz*Math.sin(angle+.35));ctx.closePath();ctx.fill();
-  ctx.restore();
-}
-
-// Rank nodes by influence for label priority
-var labelRanks=new Map();
-(function(){
-  var ranked=entries.slice().sort(function(a,b){
-    return(influence.get(b.id)||{score:0}).score-(influence.get(a.id)||{score:0}).score;
-  });
-  ranked.forEach(function(e,i){labelRanks.set(e.id,i)});
-})();
-var totalNodes=entries.length;
-
-// Pre-compute fragile/skeptic sets for graph rendering
-var fragileIds=new Set(fragileConclusions.map(function(c){return c.id}));
-var highImpactLowConf=entries.filter(function(e){
-  var inf=(influence.get(e.id)||{score:0}).score;
-  var medianInf=0;influence.forEach(function(v){medianInf+=v.score});
-  medianInf=influence.size?medianInf/influence.size:0;
-  return inf>medianInf&&(e.confidence||0)<0.5&&e.status==="active";
-});
-var skepticIds=new Set();
-fragileConclusions.forEach(function(c){skepticIds.add(c.id)});
-highImpactLowConf.forEach(function(e){skepticIds.add(e.id)});
-allContradictEdges.forEach(function(ce){skepticIds.add(ce.s);skepticIds.add(ce.t)});
-entries.filter(function(e){return e.type==="gap"&&e.status==="active"}).forEach(function(e){skepticIds.add(e.id)});
-
-function drawNode(n,rel){
-  var elapsed=Date.now()-entranceStart;
-  var nodeDelay=(n.idx||0)/totalNodes*entranceDur*0.7;
-  var nodeProgress=elapsed<nodeDelay?0:Math.min(1,(elapsed-nodeDelay)/(entranceDur*0.3));
-  var easeOut=nodeProgress<1?1-Math.pow(1-nodeProgress,3):1;
-  if(easeOut<=0)return;
-  var p=w2s(n.x,n.y),act=!rel.size||rel.has(n.id),r=(n.r+(sel===n?5:hov===n?3:0))*cam.z*easeOut;
-
-  // Skeptic mode: dim safe nodes, highlight fragile
-  var isSkepticTarget=skepticIds.has(n.id);
-  var isFragile=fragileIds.has(n.id);
-  // Collapse highlight: dim nodes not affected by the selected source
-  var isCollapseAffected=false;
-  if(collapseHighlight){
-    var imp=docImpact.get(collapseHighlight);
-    if(imp){
-      var isDirectSource=n.e.source&&n.e.source.document===collapseHighlight;
-      var isBroken=imp.broken.some(function(c){return c.id===n.id});
-      var isWeakened=imp.weakened.some(function(c){return c.id===n.id});
-      isCollapseAffected=isDirectSource||isBroken||isWeakened;
-    }
-  }
-
-  var alphaBase=act?1:.18;
-  if(skepticMode&&!isSkepticTarget&&sel!==n&&hov!==n)alphaBase=0.08;
-  if(collapseHighlight&&!isCollapseAffected&&sel!==n&&hov!==n)alphaBase=0.08;
-
-  ctx.save();ctx.globalAlpha=alphaBase*easeOut;
-  ctx.beginPath();ctx.arc(p.x,p.y,Math.max(2,r),0,Math.PI*2);
-  ctx.fillStyle=colors[n.e.type]||"#edf3ff";ctx.shadowColor=ctx.fillStyle;ctx.shadowBlur=sel===n||hov===n?28:12*easeOut;ctx.fill();
-  ctx.shadowBlur=0;
-
-  // Ring styles for different states
-  if(collapseHighlight&&isCollapseAffected){
-    var imp2=docImpact.get(collapseHighlight);
-    var isBroken2=imp2&&imp2.broken.some(function(c){return c.id===n.id});
-    ctx.strokeStyle=isBroken2?"#ff5c7a":"#ffc857";ctx.lineWidth=3;
-    ctx.setLineDash(isBroken2?[6,4]:[4,4]);ctx.lineDashOffset=-frame*.3;ctx.stroke();ctx.setLineDash([]);
-  } else if(skepticMode&&isFragile){
-    var pulseAlpha=0.5+0.5*Math.sin(frame*0.08);
-    ctx.strokeStyle="rgba(255,92,122,"+pulseAlpha+")";ctx.lineWidth=3;ctx.stroke();
-  } else if(n.e.status==="disputed"){
-    ctx.strokeStyle="#ff5c7a";ctx.lineWidth=3;ctx.setLineDash([4,4]);ctx.lineDashOffset=-frame*.3;ctx.stroke();ctx.setLineDash([]);
-  } else {
-    ctx.strokeStyle="rgba(255,255,255,.6)";ctx.lineWidth=1.2;ctx.stroke();
-  }
-
-  // Smart label visibility: show more labels as you zoom in
-  var rank=labelRanks.get(n.e.id)||totalNodes;
-  var showLabel=sel===n||hov===n;
-  if(!showLabel){
-    var labelBudget=totalNodes<=20?1:Math.min(1,Math.max(.1,(cam.z-.5)*0.6));
-    showLabel=rank<totalNodes*labelBudget;
-  }
-  // In skeptic/collapse modes, always show labels on highlighted nodes
-  if((skepticMode&&isSkepticTarget)||(collapseHighlight&&isCollapseAffected))showLabel=true;
-  if(showLabel){
-    var fontSize=Math.max(9,11*cam.z);
-    var label=shortLabel(n.e);
-    ctx.font=fontSize+"px var(--sans)";
-    var tw=ctx.measureText(label).width;
-    ctx.fillStyle="rgba(5,6,9,.7)";
-    ctx.fillRect(p.x+r+3,p.y-fontSize/2-1,tw+4,fontSize+2);
-    ctx.fillStyle=sel===n||hov===n?"rgba(255,255,255,.95)":"rgba(237,243,255,.78)";
-    ctx.fillText(label,p.x+r+5,p.y+4);
-  }
-  ctx.restore();
-}
-
-function drawMini(){
-  mctx.clearRect(0,0,mini.width,mini.height);
-  mctx.fillStyle="rgba(255,255,255,.03)";mctx.fillRect(0,0,mini.width,mini.height);
-  var v=cachedVis;if(!v.length)return;
-  var xs=v.map(function(n){return n.x}),ys=v.map(function(n){return n.y});
-  var mnX=Math.min.apply(null,xs),mxX=Math.max.apply(null,xs),mnY=Math.min.apply(null,ys),mxY=Math.max.apply(null,ys);
-  var s=Math.min(mini.width/Math.max(1,mxX-mnX),mini.height/Math.max(1,mxY-mnY))*.82;
-  v.forEach(function(n){mctx.fillStyle=colors[n.e.type];mctx.beginPath();mctx.arc((n.x-mnX)*s+8,(n.y-mnY)*s+8,2,0,Math.PI*2);mctx.fill()});
-  var tl=s2w(0,0),br=s2w(viewW,viewH);
-  mctx.strokeStyle="rgba(72,215,255,.5)";mctx.lineWidth=1;
-  mctx.strokeRect((tl.x-mnX)*s+8,(tl.y-mnY)*s+8,(br.x-tl.x)*s,(br.y-tl.y)*s);
-}
-
-function nearest(x,y,tol){
-  var best=null,bd=1e9;
-  cachedVis.forEach(function(n){var p=w2s(n.x,n.y),d=Math.hypot(p.x-x,p.y-y);if(d<bd&&d<n.r*cam.z+tol){best=n;bd=d}});
-  return best;
-}
-
-function selectNode(n){if(!n)return;sel=n;dirty=true;$("#dp").classList.add("open");if(window.innerWidth<=900){var mb=document.getElementById("mobBackdrop");if(mb)mb.classList.add("show")}switchTab("detail");panels();updateHash();updateFindingsIndex()}
-
-function fit(){
-  var v=cachedVis;if(!v.length)return;
-  var xs=v.map(function(n){return n.x}),ys=v.map(function(n){return n.y});
-  var mnX=Math.min.apply(null,xs),mxX=Math.max.apply(null,xs),mnY=Math.min.apply(null,ys),mxY=Math.max.apply(null,ys);
-  cam.z=Math.max(.25,Math.min(1.8,Math.min(viewW/(mxX-mnX+220),viewH/(mxY-mnY+220))));
-  cam.x=-(mnX+mxX)/2;cam.y=-(mnY+mxY)/2;
-  $("#zLbl").textContent=Math.round(cam.z*100)+"%";dirty=true;
-}
-
-function resize(){
-  var r=canvas.parentElement.getBoundingClientRect();
-  dpr=window.devicePixelRatio||1;
-  viewW=r.width;viewH=r.height;
-  canvas.width=Math.round(viewW*dpr);canvas.height=Math.round(viewH*dpr);
-  canvas.style.width=viewW+"px";canvas.style.height=viewH+"px";
-  var mr=mini.getBoundingClientRect();mini.width=Math.round(mr.width*dpr);mini.height=Math.round(mr.height*dpr);
-  dirty=true;
-}
-window.onresize=resize;resize();cacheVis();
-// Pre-settle: run simulation before first draw for deterministic poster frame
-for(var ps=0;ps<80;ps++){frame++;simulate()}
-fit();applyFilters();updateFindingsIndex();requestAnimationFrame(tick);
-
-// Narration during play
-function showNarration(text){
-  narrationEl.textContent=text;narrationEl.classList.add("show");
-  clearTimeout(narrationEl._t);narrationEl._t=setTimeout(function(){narrationEl.classList.remove("show")},2500);
-}
-
-// Keyboard shortcuts
-document.onkeydown=function(e){
-  if(e.target.tagName==="INPUT"||e.target.tagName==="TEXTAREA"||e.target.tagName==="BUTTON"||e.target.tagName==="SELECT")return;
-  if(e.key==="s"||e.key==="S"){e.preventDefault();$("#skepticBtn").click()}
-  else if(e.key==="r"||e.key==="R"){e.preventDefault();$("#resetBtn").click()}
-  else if(e.key==="f"||e.key==="F"){e.preventDefault();fit()}
-  else if(e.key==="l"||e.key==="L"){e.preventDefault();isListView?$("#viewGraph").click():$("#viewList").click()}
-  else if(e.key==="Escape"){sel=null;$("#dp").classList.remove("open");var mb2=document.getElementById("mobBackdrop");if(mb2)mb2.classList.remove("show");panels();updateHash();updateFindingsIndex()}
-  else if(e.key==="?"){e.preventDefault();guideEl.classList.add("show")}
-  else if(e.key==="1"){switchTab("briefing")}
-  else if(e.key==="2"){switchTab("detail")}
-  else if(e.key==="3"){switchTab("insights")}
-  else if(e.key==="4"){switchTab("sources")}
-  else if(e.key===" "){e.preventDefault();$("#playBtn").click()}
-  else if(e.key==="Tab"){
-    e.preventDefault();
-    var v=cachedVis;if(!v.length)return;
-    var idx=sel?v.indexOf(sel):-1;
-    idx=e.shiftKey?(idx<=0?v.length-1:idx-1):(idx>=v.length-1?0:idx+1);
-    jumpToEntry(v[idx].id);
-  }
-};
-
-// Controls
-$("#search").oninput=function(e){fil.q=e.target.value.trim().toLowerCase();applyFilters()};
-$("#conf").oninput=function(e){fil.min=+e.target.value/100;$("#confLbl").textContent=e.target.value+"%";applyFilters()};
-$("#iterSlider").oninput=function(e){fil.iter=+e.target.value;$("#iterLbl").textContent="iteration "+fil.iter;applyFilters()};
-$("#fitBtn").onclick=fit;
-$("#resetBtn").onclick=function(){
-  skepticMode=false;$("#skepticBtn").classList.remove("active");
-  collapseHighlight=null;
-  sel=null;
-  fil.q="";$("#search").value="";
-  fil.min=0;$("#conf").value=0;$("#confLbl").textContent="0%";
-  fil.iter=bb.iteration;var sl=$("#iterSlider");sl.value=sl.max;$("#iterLbl").textContent="iteration "+sl.max;
-  types.forEach(function(t){fil.types.add(t)});statuses.forEach(function(s){fil.statuses.add(s)});syncFilterButtons();
-  applyFilters();fit();switchTab("briefing");updateHash();
-  if(playing){clearInterval(timer);playing=false;$("#playBtn").textContent="Play"}
-};
-$("#skepticBtn").onclick=function(){
-  skepticMode=!skepticMode;
-  this.classList.toggle("active",skepticMode);
-  if(skepticMode)collapseHighlight=null;
-  simSettled=false;dirty=true;collapseTestPanel();
-};
-$("#shotBtn").onclick=function(){var a=document.createElement("a");a.download="blackboard-"+bb.id+".png";a.href=canvas.toDataURL("image/png");a.click()};
-$("#playBtn").onclick=function(){
-  playing=!playing;$("#playBtn").textContent=playing?"Pause":"Play";
-  if(playing){
-    fil.iter=0;$("#iterSlider").value=0;$("#iterLbl").textContent="iteration 0";applyFilters();
-    var narr=iterNarration[0];if(narr)showNarration("Iteration 0: "+narr.text);
-    timer=setInterval(function(){
-      var s=$("#iterSlider"),n=+s.value+1;
-      if(n>+s.max){clearInterval(timer);playing=false;$("#playBtn").textContent="Play";return}
-      s.value=n;fil.iter=n;$("#iterLbl").textContent="iteration "+n;applyFilters();
-      var narr2=iterNarration[n];if(narr2)showNarration("Iteration "+n+": "+narr2.text);
-    },1800);
-  }else clearInterval(timer);
-};
-
-// Canvas interaction
-var panMoved=false;
-canvas.onpointerdown=function(e){
-  var n=nearest(e.offsetX,e.offsetY,16);last={x:e.offsetX,y:e.offsetY};panMoved=false;
-  if(n){drag=n;selectNode(n)}else{pan=true}
-  canvas.setPointerCapture(e.pointerId);
-};
-canvas.onpointermove=function(e){
-  var dx=e.offsetX-last.x,dy=e.offsetY-last.y;last={x:e.offsetX,y:e.offsetY};
-  if(drag){var p=s2w(e.offsetX,e.offsetY);drag.x=p.x;drag.y=p.y;simSettled=false;dirty=true}
-  else if(pan){cam.x+=dx/cam.z;cam.y+=dy/cam.z;dirty=true;if(Math.abs(dx)>2||Math.abs(dy)>2)panMoved=true}
-  else{
-    dirty=true;
-    hov=nearest(e.offsetX,e.offsetY,13);
-    tip.style.display=hov?"block":"none";
-    if(hov){
-      tip.style.left=Math.min(e.clientX+16,innerWidth-360)+"px";
-      tip.style.top=Math.min(e.clientY+16,innerHeight-140)+"px";
-      var tipType=typeLabels[hov.e.type]||hov.e.type;
-      var tipConf=Math.round((hov.e.confidence||0)*100);
-      var tipInf=influence.get(hov.id)||{score:0};
-      var tipConfColor=tipConf>=80?"var(--good)":tipConf>=60?"var(--warn)":"var(--bad)";
-      var tipSups=(supportedBy.get(hov.id)||[]).length;
-      var tipBacks=(supportsWhat.get(hov.id)||[]).length;
-      var tipCont=edges.filter(function(ed){return ed.k==="contradicts"&&(ed.s===hov.id||ed.t===hov.id)}).length;
-      tip.innerHTML='<div style="display:flex;align-items:center;gap:6px;margin-bottom:4px">'
-        +'<span style="display:inline-block;width:8px;height:8px;border-radius:50%;background:'+colors[hov.e.type]+'"></span>'
-        +'<b style="color:'+colors[hov.e.type]+'">'+esc(tipType)+'</b>'
-        +(hov.e.label?'<span style="color:var(--text);font-size:11px;font-weight:600">'+esc(hov.e.label)+'</span>':'')
-        +'</div>'
-        +'<div style="display:flex;gap:8px;margin-bottom:6px;font-size:10px">'
-        +'<span style="color:'+tipConfColor+'">'+tipConf+'% conf</span>'
-        +(tipSups?'<span style="color:var(--good)">'+tipSups+' evidence</span>':'')
-        +(tipBacks?'<span style="color:var(--accent)">backs '+tipBacks+'</span>':'')
-        +(tipCont?'<span style="color:var(--bad)">'+tipCont+' disputed</span>':'')
-        +'</div>'
-        +'<div style="margin-bottom:4px;line-height:1.45;font-size:12px">'+esc(hov.e.content.slice(0,220))+(hov.e.content.length>220?"...":"")+'</div>'
-        +'<div style="color:var(--muted);font-size:10px">Click to inspect &middot; Drag to move</div>';
-    }
-  }
-};
-canvas.onpointerup=function(e){
-  if(pan&&!panMoved&&!drag){sel=null;$("#dp").classList.remove("open");var mb2=document.getElementById("mobBackdrop");if(mb2)mb2.classList.remove("show");panels();updateHash();updateFindingsIndex();dirty=true}
-  drag=null;pan=false;canvas.releasePointerCapture(e.pointerId);
-};
-canvas.onpointerleave=function(){hov=null;tip.style.display="none";dirty=true};
-canvas.onwheel=function(e){
-  e.preventDefault();
-  var before=s2w(e.offsetX,e.offsetY);
-  cam.z=Math.max(.18,Math.min(4,cam.z*(e.deltaY>0?.9:1.1)));
-  var after=s2w(e.offsetX,e.offsetY);
-  cam.x+=after.x-before.x;cam.y+=after.y-before.y;
-  $("#zLbl").textContent=Math.round(cam.z*100)+"%";dirty=true;
-};
-
-function syncFilterButtons(){
-  $("#typeF").querySelectorAll("button").forEach(function(b,i){var t=types[i];if(t)b.classList.toggle("on",fil.types.has(t))});
-  $("#statusF").querySelectorAll("button").forEach(function(b,i){var s=statuses[i];if(s)b.classList.toggle("on",fil.statuses.has(s))});
-}
-
-// Filter buttons
-types.forEach(function(t){
-  var b=document.createElement("button");b.textContent=typeLabels[t]||t;b.className="on";b.style.fontSize="11px";b.style.padding="3px 8px";
-  b.style.borderLeftColor=colors[t];b.style.borderLeftWidth="3px";
-  b.title={observation:"Facts from sources",analysis:"Interpretations and conclusions",calculation:"Derived results",strategy:"Approach decisions",gap:"Missing information"}[t]||"";
-  b.onclick=function(){fil.types.has(t)?fil.types.delete(t):fil.types.add(t);b.classList.toggle("on");applyFilters()};
-  $("#typeF").appendChild(b);
-});
-statuses.forEach(function(s){
-  var b=document.createElement("button");b.textContent=statusLabels[s]||s;b.className="on";b.style.fontSize="11px";b.style.padding="3px 8px";
-  b.title={active:"Currently valid",disputed:"Conflicts with others",superseded:"Replaced by newer",retracted:"Withdrawn"}[s]||"";
-  b.onclick=function(){fil.statuses.has(s)?fil.statuses.delete(s):fil.statuses.add(s);b.classList.toggle("on");applyFilters()};
-  $("#statusF").appendChild(b);
-});
-
-// Mobile briefing drawer
-var mobBtn=$("#mobBriefBtn"),mobBack=$("#mobBackdrop"),closeBtn=$("#closeDrawer"),dp=$("#dp");
-function openDrawer(){dp.classList.add("open");mobBack.classList.add("show");switchTab("briefing")}
-function closeDrawer(){dp.classList.remove("open");mobBack.classList.remove("show")}
-mobBtn.onclick=openDrawer;
-mobBack.onclick=closeDrawer;
-closeBtn.onclick=closeDrawer;
-
-parseHash();
-})();
-</script>
-</body>
-</html>`;
-  return { html, counts: { nodes: entries.length, edges: edges.length } };
-}
-
-// src/index.ts
-var OUTPUT_MODE = process.env.BLACKBOARD_MCP_OUTPUT || "rich";
-function toolResult(jsonPayload, richText) {
-  const text = OUTPUT_MODE === "json" ? JSON.stringify(jsonPayload, null, 2) : richText;
-  return { content: [{ type: "text", text }] };
-}
-function errorResult(msg) {
-  return { content: [{ type: "text", text: JSON.stringify({ error: msg }) }] };
-}
-var INSTRUCTIONS = `Blackboard MCP provides persistent structured reasoning for complex tasks.
-
-Blackboards persist across sessions in the project's .blackboard/ directory. When you start working, ALWAYS call bb_list first to check for existing blackboards \u2014 previous sessions may have built relevant knowledge you can read and extend instead of starting from scratch.
-
-USE THIS when the task involves:
-- Analyzing, comparing, or synthesizing information from multiple sources
-- Multi-step reasoning where intermediate findings matter
-- Any task where accuracy, provenance, or contradiction tracking matter
-- Building understanding of a codebase, system, or domain over time
-- Continuing work started in a previous session
-
-DO NOT USE for simple questions with obvious answers.
-
-Workflow \u2014 new analysis:
-1. Call bb_list to check for existing blackboards on this topic.
-2. If none exist, call bb_create with your task description.
-3. Read documents with your file tools, then call bb_add_document to register text.
-4. Call bb_add_entries to record findings (observation, analysis, calculation, strategy, gap).
-5. Connect entries: supports_entries, contradicts_entries, opens_questions, addresses_signals.
-6. Call bb_convergence before your final answer \u2014 resolve blockers first.
-7. Call bb_synthesis to assemble the answer from blackboard state.
-
-Workflow \u2014 continuing from existing blackboard:
-1. Call bb_list and find the relevant blackboard.
-2. Call bb_get_state to see what was already recorded.
-3. Build on existing entries \u2014 add new findings, resolve open signals, address gaps.
-4. Call bb_convergence and bb_synthesis when ready.
-
-Visualization tools:
-- Call bb_diagram to generate a Mermaid graph of the reasoning topology.
-- Call bb_export to create a self-contained interactive HTML visualization.
-
-Entry types: observation (source-grounded fact), analysis (interpretation), calculation (derived work), strategy (framing decision), gap (missing evidence).
-
-Every entry SHOULD include a short label (3-6 words) \u2014 this is what appears on graph nodes and cross-reference buttons in the visualization. Good labels: "Revenue growth decelerating", "Auth middleware race condition", "Missing test coverage for edge cases". Bad labels: "e4", "finding 1", "observation".
-
-The blackboard automatically tracks contradictions, creates signals from open questions, and computes convergence. Your answer should be assembled from blackboard state \u2014 this ensures provenance and surfaces contradictions.`;
-var server = new McpServer({
-  name: "blackboard",
-  version: "0.2.0"
-}, {
-  instructions: INSTRUCTIONS
-});
-server.tool(
-  "bb_create",
-  "Create a new blackboard for structured reasoning. Returns the blackboard ID for subsequent calls.",
-  {
-    task: external_exports.string().describe("What you want to analyze, investigate, or reason about."),
-    metadata: external_exports.string().optional().describe("Optional JSON metadata string.")
-  },
-  async ({ task, metadata }) => {
-    const bbId = randomUUID().slice(0, 8);
-    let meta = {};
-    if (metadata) {
+    for (let attempt = 0; attempt < 40; attempt++) {
       try {
-        meta = JSON.parse(metadata);
+        renameSync(temporary, path);
+        renamed = true;
+        break;
+      } catch (error2) {
+        const code = error2 && typeof error2 === "object" && "code" in error2 ? error2.code : "";
+        if (!["EPERM", "EACCES", "EBUSY"].includes(String(code)) || attempt === 39) throw error2;
+        sleep(25);
+      }
+    }
+  } finally {
+    if (!renamed) {
+      try {
+        unlinkSync(temporary);
       } catch {
       }
     }
-    const bb = {
-      id: bbId,
-      task,
-      iteration: 0,
-      entries: [],
-      signals: [],
-      documents: [],
-      metadata: meta,
-      created_at: (/* @__PURE__ */ new Date()).toISOString(),
-      updated_at: (/* @__PURE__ */ new Date()).toISOString()
-    };
-    blackboards.set(bbId, bb);
-    saveState(bb);
-    const summary = bbSummary(bb);
-    const payload = {
-      blackboard_id: bbId,
-      task,
-      summary,
-      entry_template: {
-        type: "observation",
-        content: "Concise source-grounded finding.",
-        source: { document: "doc_id", section: "section name", evidence: "short quote" },
-        confidence: 0.8,
-        tags: [],
-        opens_questions: [],
-        supports_entries: [],
-        contradicts_entries: [],
-        addresses_signals: []
-      },
-      next_steps: [
-        "Read your source documents and call bb_add_document to register them.",
-        "Call bb_add_entries with typed findings as you read and reason.",
-        "Use opens_questions to flag unresolved issues (they become signals).",
-        "Call bb_convergence before finalizing \u2014 resolve critical blockers first.",
-        "Call bb_synthesis to assemble your final answer from blackboard state."
-      ]
-    };
-    return toolResult(payload, renderCreate(bbId, task, summary));
   }
-);
-server.tool(
-  "bb_add_document",
-  "Register a document's text on the blackboard for provenance tracking. Read the document yourself first, then pass the text here.",
-  {
-    blackboard_id: external_exports.string().describe("The blackboard ID."),
-    name: external_exports.string().describe("Document name or file path."),
-    text: external_exports.string().describe("The full document text."),
-    sections: external_exports.array(external_exports.string()).optional().describe("Section headings found in the document.")
-  },
-  async ({ blackboard_id, name, text, sections }) => {
-    const bb = loadState(blackboard_id);
-    if (!bb) return errorResult("Blackboard not found");
-    const docId = `doc_${bb.documents.length + 1}`;
-    let detectedSections = sections || [];
-    if (detectedSections.length === 0) {
-      const headerPattern = /^#{1,4}\s+(.+)$/gm;
-      let match;
-      while ((match = headerPattern.exec(text)) !== null) {
-        detectedSections.push(match[1].trim());
-      }
-    }
-    const doc = {
-      id: docId,
-      name,
-      text,
-      sections: detectedSections,
-      sections_read: [],
-      read_status: "unread"
-    };
-    bb.documents.push(doc);
-    saveState(bb);
-    const payload = {
-      doc_id: docId,
-      name,
-      text_length: text.length,
-      sections: doc.sections,
-      summary: bbSummary(bb)
-    };
-    return toolResult(payload, renderAddDocument(docId, name, text.length, doc.sections, bb.documents, bbSummary(bb), bb));
-  }
-);
-server.tool(
-  "bb_add_entries",
-  `Add structured findings to the blackboard. The blackboard automatically: creates signals from opens_questions, marks contradictions as disputed, resolves signals from addresses_signals, and propagates confidence.`,
-  {
-    blackboard_id: external_exports.string().describe("The blackboard ID."),
-    entries: external_exports.union([
-      external_exports.array(external_exports.object({
-        type: external_exports.enum(["observation", "analysis", "calculation", "strategy", "gap"]).optional().describe("Entry type (default: observation)."),
-        label: external_exports.string().optional().describe("Short human-readable label (3-6 words). Shown on graph nodes and cross-references. Example: 'Revenue growth slowing', 'Memory leak in worker pool'."),
-        content: external_exports.string().describe("The finding text."),
-        source: external_exports.object({
-          document: external_exports.string().describe("Document ID."),
-          section: external_exports.string().optional().describe("Section heading."),
-          evidence: external_exports.string().optional().describe("Short quote or source locator.")
-        }).optional().describe("Source provenance."),
-        confidence: external_exports.number().min(0).max(1).optional().describe("Confidence 0.0-1.0 (default: 0.7)."),
-        tags: external_exports.array(external_exports.string()).optional(),
-        opens_questions: external_exports.array(external_exports.string()).optional().describe("Questions raised \u2014 become signals."),
-        supports_entries: external_exports.array(external_exports.string()).optional().describe("Entry IDs this supports."),
-        contradicts_entries: external_exports.array(external_exports.string()).optional().describe("Entry IDs this contradicts."),
-        supersedes_entries: external_exports.array(external_exports.string()).optional().describe("Entry IDs this supersedes."),
-        addresses_signals: external_exports.array(external_exports.string()).optional().describe("Signal IDs this resolves.")
-      })),
-      external_exports.string().describe("JSON array of entry objects (legacy string format).")
-    ]).describe("Array of entry objects, or a JSON string encoding such an array."),
-    worker_id: external_exports.string().optional().describe("Who created these entries (default: agent).")
-  },
-  async ({ blackboard_id, entries, worker_id }) => {
-    const bb = loadState(blackboard_id);
-    if (!bb) return errorResult("Blackboard not found");
-    let rawEntries;
-    if (typeof entries === "string") {
-      try {
-        rawEntries = JSON.parse(entries);
-      } catch (e) {
-        return errorResult(`Invalid entries JSON: ${e}`);
-      }
-      if (!Array.isArray(rawEntries)) {
-        return errorResult("entries must be a JSON array");
-      }
-    } else {
-      rawEntries = entries;
-    }
-    const { newEntries, newSignals } = addEntriesToBb(bb, rawEntries, worker_id || "agent");
-    saveState(bb);
-    const payload = {
-      created_entries: newEntries.map(entryDict),
-      new_signals: newSignals.map(signalDict),
-      summary: bbSummary(bb)
-    };
-    return toolResult(payload, renderAddEntries(newEntries, newSignals, bb));
-  }
-);
-server.tool(
-  "bb_add_signal",
-  "Add a signal (question, gap, or issue) to the blackboard. Signals are deduplicated.",
-  {
-    blackboard_id: external_exports.string().describe("The blackboard ID."),
-    signal_type: external_exports.enum(["question", "convergence_gap", "contradiction_resolution", "source_gap"]).describe("Type of signal."),
-    content: external_exports.string().describe("Description of the question or gap."),
-    priority: external_exports.enum(["low", "medium", "high", "critical"]).optional().describe("Signal priority (default: medium)."),
-    origin_entry: external_exports.string().optional().describe("Entry ID that raised this signal.")
-  },
-  async ({ blackboard_id, signal_type, content, priority, origin_entry }) => {
-    const bb = loadState(blackboard_id);
-    if (!bb) return errorResult("Blackboard not found");
-    const exists = bb.signals.some(
-      (s) => s.status === "open" && s.content.toLowerCase() === content.toLowerCase()
-    );
-    if (exists) {
-      const payload2 = { deduped: true, summary: bbSummary(bb) };
-      const fakeSig = { id: "", type: signal_type, content, origin_entry: origin_entry || "", priority: priority || "medium", status: "open", addressed_by: null, iteration_created: bb.iteration };
-      return toolResult(payload2, renderAddSignal(fakeSig, true, bb));
-    }
-    const sig = {
-      id: genSignalId(),
-      type: signal_type,
-      content,
-      origin_entry: origin_entry || "",
-      priority: priority || "medium",
-      status: "open",
-      addressed_by: null,
-      iteration_created: bb.iteration
-    };
-    bb.signals.push(sig);
-    saveState(bb);
-    const payload = {
-      signal: signalDict(sig),
-      deduped: false,
-      summary: bbSummary(bb)
-    };
-    return toolResult(payload, renderAddSignal(sig, false, bb));
-  }
-);
-server.tool(
-  "bb_get_state",
-  "Inspect the current blackboard state: entries, signals, documents, and reasoning graph.",
-  {
-    blackboard_id: external_exports.string().describe("The blackboard ID."),
-    entry_status: external_exports.string().optional().describe("Comma-separated entry statuses to include (default: active,disputed)."),
-    max_entries: external_exports.number().optional().describe("Maximum entries to return (default: 100).")
-  },
-  async ({ blackboard_id, entry_status, max_entries }) => {
-    const bb = loadState(blackboard_id);
-    if (!bb) return errorResult("Blackboard not found");
-    const statuses = new Set((entry_status || "active,disputed").split(","));
-    const filtered = bb.entries.filter((e) => statuses.has(e.status)).slice(0, max_entries || 100);
-    const openSigs = bb.signals.filter((s) => s.status === "open");
-    const payload = {
-      blackboard_id: bb.id,
-      task: bb.task,
-      summary: bbSummary(bb),
-      entries: filtered.map(entryDict),
-      signals: openSigs.map(signalDict),
-      documents: bb.documents.map(docDict)
-    };
-    return toolResult(payload, renderGetState(bb, filtered, openSigs));
-  }
-);
-server.tool(
-  "bb_mark_read",
-  "Mark document sections as read. Call this after you've read parts of a document to track coverage.",
-  {
-    blackboard_id: external_exports.string().describe("The blackboard ID."),
-    doc_id: external_exports.string().describe("Document ID."),
-    sections: external_exports.array(external_exports.string()).optional().describe("Section names to mark as read. If omitted, marks entire document as read.")
-  },
-  async ({ blackboard_id, doc_id, sections }) => {
-    const bb = loadState(blackboard_id);
-    if (!bb) return errorResult("Blackboard not found");
-    const doc = bb.documents.find((d) => d.id === doc_id);
-    if (!doc) return errorResult("Document not found");
-    if (sections) {
-      for (const s of sections) {
-        if (!doc.sections_read.includes(s)) doc.sections_read.push(s);
-      }
-      if (doc.sections.length > 0 && doc.sections.every((s) => doc.sections_read.includes(s))) {
-        doc.read_status = "fully_read";
-      } else if (doc.sections_read.length > 0) {
-        doc.read_status = "partially_read";
-      }
-    } else {
-      doc.sections_read = [...doc.sections];
-      doc.read_status = "fully_read";
-    }
-    saveState(bb);
-    const payload = {
-      doc_id: doc.id,
-      read_status: doc.read_status,
-      sections_read: doc.sections_read,
-      summary: bbSummary(bb)
-    };
-    return toolResult(payload, renderMarkRead(doc, sections, bb));
-  }
-);
-server.tool(
-  "bb_search",
-  "Search documents AND entries on the blackboard for a pattern (case-insensitive).",
-  {
-    blackboard_id: external_exports.string().describe("The blackboard ID."),
-    query: external_exports.string().describe("Text pattern to search for."),
-    max_results: external_exports.number().optional().describe("Maximum results (default: 20)."),
-    context_chars: external_exports.number().optional().describe("Characters of context around each match (default: 500).")
-  },
-  async ({ blackboard_id, query, max_results, context_chars }) => {
-    const bb = loadState(blackboard_id);
-    if (!bb) return errorResult("Blackboard not found");
-    const maxR = max_results || 20;
-    const ctxChars = context_chars || 500;
-    const results = [];
+}
+function saveSnapshot(dir, board) {
+  atomicWrite(join(dir, "state.json"), JSON.stringify(board, null, 2));
+}
+function parseEvents(dir) {
+  const path = join(dir, "events.jsonl");
+  if (!existsSync(path)) return { events: [], repaired: false };
+  const raw = readFileSync(path, "utf8");
+  const lines = raw.split("\n");
+  const events = [];
+  const ids = /* @__PURE__ */ new Set();
+  let repaired = false;
+  let offset = 0;
+  for (let index = 0; index < lines.length; index++) {
+    const line = lines[index];
+    const isFinalEmpty = index === lines.length - 1 && line === "";
+    if (isFinalEmpty) break;
+    if (!line.trim()) throw new StoreFailure("event_log_corrupt", "Empty event log line");
     try {
-      const pattern = new RegExp(query.replace(/[.*+?^${}()|[\]\\]/g, "\\$&"), "gi");
-      for (const doc of bb.documents) {
-        if (results.length >= maxR) break;
-        let match;
-        while ((match = pattern.exec(doc.text)) !== null && results.length < maxR) {
-          const start = Math.max(0, match.index - Math.floor(ctxChars / 2));
-          const end = Math.min(doc.text.length, match.index + match[0].length + Math.floor(ctxChars / 2));
-          results.push({
-            doc_id: doc.id,
-            name: doc.name,
-            start,
-            end,
-            snippet: doc.text.slice(start, end)
-          });
-        }
+      const event = JSON.parse(line);
+      if (!event.event_id || ids.has(event.event_id)) throw new Error("duplicate event ID");
+      if (event.revision !== events.length + 1) throw new Error("non-monotonic revision");
+      ids.add(event.event_id);
+      events.push(event);
+      offset += Buffer.byteLength(line) + 1;
+    } catch (error2) {
+      if (index !== lines.length - 1) {
+        throw new StoreFailure("event_log_corrupt", `Malformed committed event: ${error2}`);
       }
-    } catch {
-      return errorResult("Invalid search pattern");
+      truncateSync(path, offset);
+      repaired = true;
+      break;
     }
-    const entryMatches = [];
+  }
+  if (!repaired && raw && !raw.endsWith("\n")) {
+    appendFileSync(path, "\n", "utf8");
+    repaired = true;
+  }
+  return { events, repaired };
+}
+function recover(dir, id) {
+  const eventsPath = join(dir, "events.jsonl");
+  const statePath = join(dir, "state.json");
+  if (!existsSync(eventsPath) && !existsSync(statePath)) return null;
+  const parsed = parseEvents(dir);
+  let events = parsed.events;
+  if (!events.length) {
+    if (!existsSync(statePath)) return null;
+    let snapshot;
     try {
-      const ep = new RegExp(query.replace(/[.*+?^${}()|[\]\\]/g, "\\$&"), "i");
-      for (const e of bb.entries) {
-        if (entryMatches.length >= maxR) break;
-        if (ep.test(e.content)) {
-          entryMatches.push({ entry_id: e.id, type: e.type, content: e.content, confidence: e.confidence, status: e.status });
-        }
-      }
+      snapshot = JSON.parse(readFileSync(statePath, "utf8"));
     } catch {
+      throw new StoreFailure("snapshot_corrupt", "Blackboard snapshot is malformed");
     }
-    const payload = { query, document_results: results, entry_results: entryMatches, total_documents: results.length, total_entries: entryMatches.length };
-    return toolResult(payload, renderSearch(query, results, entryMatches));
-  }
-);
-server.tool(
-  "bb_convergence",
-  "Check if the blackboard analysis is complete. Returns blockers: critical signals, disputed entries, unread documents. Do NOT present a final answer while blockers exist.",
-  {
-    blackboard_id: external_exports.string().describe("The blackboard ID.")
-  },
-  async ({ blackboard_id }) => {
-    const bb = loadState(blackboard_id);
-    if (!bb) return errorResult("Blackboard not found");
-    const openSigs = bb.signals.filter((s) => s.status === "open");
-    const critical = openSigs.filter((s) => s.priority === "critical");
-    const high = openSigs.filter((s) => s.priority === "high");
-    const disputed = bb.entries.filter((e) => e.status === "disputed");
-    const unread = bb.documents.filter((d) => d.read_status === "unread");
-    const partial2 = bb.documents.filter((d) => d.read_status === "partially_read");
-    const blockers = [];
-    if (critical.length) blockers.push(`${critical.length} critical signal(s) unresolved`);
-    if (disputed.length) blockers.push(`${disputed.length} disputed entry/entries`);
-    if (unread.length) blockers.push(`${unread.length} document(s) completely unread`);
-    const payload = {
-      converged: blockers.length === 0,
-      blockers,
-      critical_signals: critical.map(signalDict),
-      high_signals: high.map(signalDict),
-      disputed_entries: disputed.map(entryDict),
-      unread_documents: unread.map(docDict),
-      partially_read_documents: partial2.map(docDict),
-      summary: bbSummary(bb)
+    const version2 = Number(snapshot.schema_version || 1);
+    if (version2 >= 3) throw new StoreFailure("missing_events", "Version 3 state requires an event log");
+    if (version2 < 1 || version2 > 2) throw new StoreFailure("unsupported_schema", `Unsupported schema_version: ${version2}`);
+    const event = {
+      event_id: randomUUID(),
+      revision: 1,
+      idempotency_key: `legacy-migration-${randomUUID()}`,
+      action: "legacy_migration",
+      request_hash: requestHash({ snapshot }),
+      payload: { snapshot },
+      created_at: (/* @__PURE__ */ new Date()).toISOString()
     };
-    return toolResult(payload, renderConvergence(bb));
+    appendEvent(dir, event);
+    events = [event];
   }
-);
-server.tool(
-  "bb_synthesis",
-  "Get everything needed to synthesize a final answer. Returns must-include entries, disputed entries, and open signals. Base your answer on THIS, not on memory.",
-  {
-    blackboard_id: external_exports.string().describe("The blackboard ID.")
-  },
-  async ({ blackboard_id }) => {
-    const bb = loadState(blackboard_id);
-    if (!bb) return errorResult("Blackboard not found");
-    const active = bb.entries.filter((e) => e.status === "active");
-    const highConf = active.filter((e) => e.confidence >= 0.6);
-    const disputed = bb.entries.filter((e) => e.status === "disputed");
-    const openSigs = bb.signals.filter((s) => s.status === "open");
-    const payload = {
-      task: bb.task,
-      must_include_entries: highConf.map(entryDict),
-      disputed_entries: disputed.map(entryDict),
-      open_signals: openSigs.map(signalDict),
-      documents: bb.documents.map((d) => ({ name: d.name, read_status: d.read_status })),
-      summary: bbSummary(bb)
+  let board = null;
+  for (const event of events) board = applyEvent(board, event);
+  if (!board || board.id !== id) throw new StoreFailure("snapshot_corrupt", "Blackboard identity mismatch");
+  if (parsed.repaired || events[0].action === "legacy_migration" && !existsSync(statePath)) {
+    saveSnapshot(dir, board);
+  }
+  if (events[0].action === "legacy_migration") saveSnapshot(dir, board);
+  return { board, events };
+}
+function newEvent(board, action, idempotencyKey, payload) {
+  return {
+    event_id: randomUUID(),
+    revision: (board?.revision || 0) + 1,
+    idempotency_key: idempotencyKey,
+    action,
+    request_hash: requestHash(payload),
+    payload: structuredClone(payload),
+    created_at: (/* @__PURE__ */ new Date()).toISOString()
+  };
+}
+function openBoard(input) {
+  const resolved = resolveBoardDir(input.id, { create: true });
+  if (!resolved.ok) return resolved;
+  try {
+    return {
+      ok: true,
+      value: withLock(resolved.value, () => {
+        const existing = recover(resolved.value, input.id);
+        if (existing) {
+          return { board: existing.board, event: existing.events.at(-1), created: false };
+        }
+        const payload = {
+          id: input.id,
+          task: input.task || "",
+          constraints: input.constraints || [],
+          atlas: input.atlas || null
+        };
+        const event = newEvent(null, "open", `open-${input.id}`, payload);
+        const board = createBoard(payload, event);
+        appendEvent(resolved.value, event);
+        saveSnapshot(resolved.value, board);
+        return { board, event, created: true };
+      })
     };
-    return toolResult(payload, renderSynthesis(bb));
+  } catch (error2) {
+    return { ok: false, error: publicError(error2) };
+  }
+}
+function readBoard(id) {
+  const resolved = resolveBoardDir(id);
+  if (!resolved.ok) return resolved;
+  try {
+    if (!existsSync(resolved.value)) return { ok: true, value: null };
+    return { ok: true, value: withLock(resolved.value, () => recover(resolved.value, id)?.board || null) };
+  } catch (error2) {
+    return { ok: false, error: publicError(error2) };
+  }
+}
+function transactBoard(id, idempotencyKey, action, payload, validate) {
+  const resolved = resolveBoardDir(id);
+  if (!resolved.ok) return resolved;
+  try {
+    if (!existsSync(resolved.value)) throw new StoreFailure("not_found", "Blackboard not found");
+    if (!idempotencyKey) throw new StoreFailure("invalid_idempotency_key", "idempotency_key is required");
+    return {
+      ok: true,
+      value: withLock(resolved.value, () => {
+        const recovered = recover(resolved.value, id);
+        if (!recovered) throw new StoreFailure("not_found", "Blackboard not found");
+        const hash = requestHash(payload);
+        const previous = recovered.events.find((event2) => event2.idempotency_key === idempotencyKey);
+        if (previous) {
+          if (previous.request_hash !== hash || previous.action !== action) {
+            throw new StoreFailure("idempotency_conflict", "Idempotency key was used for a different request");
+          }
+          return { board: recovered.board, event: previous, deduped: true };
+        }
+        validate?.(recovered.board);
+        const event = newEvent(recovered.board, action, idempotencyKey, payload);
+        const board = applyEvent(recovered.board, event);
+        appendEvent(resolved.value, event);
+        saveSnapshot(resolved.value, board);
+        return { board, event, deduped: false };
+      })
+    };
+  } catch (error2) {
+    return { ok: false, error: publicError(error2) };
+  }
+}
+function listAllBlackboards() {
+  const root = rootDir();
+  if (!existsSync(root)) return [];
+  const results = [];
+  for (const name of readdirSync(root).sort()) {
+    if (!ID_PATTERN.test(name) || RESERVED.test(name)) continue;
+    const loaded = readBoard(name);
+    if (!loaded.ok) {
+      results.push({ blackboard_id: name, error: loaded.error });
+    } else if (loaded.value) {
+      results.push({
+        blackboard_id: name,
+        task: loaded.value.task,
+        revision: loaded.value.revision,
+        records: loaded.value.records.length,
+        updated_at: loaded.value.updated_at
+      });
+    }
+  }
+  return results;
+}
+function exportBoard(id, publish) {
+  const resolved = resolveBoardDir(id);
+  if (!resolved.ok) return resolved;
+  try {
+    if (!existsSync(resolved.value)) throw new StoreFailure("not_found", "Blackboard not found");
+    return {
+      ok: true,
+      value: withLock(resolved.value, () => {
+        const board = recover(resolved.value, id)?.board;
+        if (!board) throw new StoreFailure("not_found", "Blackboard not found");
+        const exportDir = resolveExportDir(id);
+        if (!exportDir.ok) throw exportDir.error;
+        return publish(board, exportDir.value);
+      })
+    };
+  } catch (error2) {
+    return { ok: false, error: publicError(error2) };
+  }
+}
+function resolveExportDir(id) {
+  const resolved = resolveBoardDir(id);
+  if (!resolved.ok) return resolved;
+  try {
+    if (!existsSync(resolved.value)) throw new StoreFailure("not_found", "Blackboard not found");
+    const exports = join(resolved.value, "exports");
+    if (existsSync(exports) && lstatSync(exports).isSymbolicLink()) {
+      throw new StoreFailure("path_escape", "Export directory may not be a link or junction");
+    }
+    mkdirSync(exports, { recursive: true });
+    const realBoard = realpathSync(resolved.value);
+    const realExports = realpathSync(exports);
+    if (!inside(realBoard, realExports)) throw new StoreFailure("path_escape", "Export path escapes the board");
+    return { ok: true, value: realExports };
+  } catch (error2) {
+    return { ok: false, error: publicError(error2, "path_error") };
+  }
+}
+
+// src/render/html.ts
+function escapeHtml(value) {
+  return String(value ?? "").replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;").replace(/'/g, "&#39;");
+}
+function renderBlackboardExportHtml(board) {
+  const edges = board.records.reduce((sum, record2) => sum + record2.links.length, 0);
+  const model = JSON.stringify(board).replace(/&/g, "\\u0026").replace(/</g, "\\u003c").replace(/>/g, "\\u003e").replace(/\u2028/g, "\\u2028").replace(/\u2029/g, "\\u2029");
+  const rows = board.records.map((record2) => `<article class="record" data-search="${escapeHtml(`${record2.content} ${record2.anchors.join(" ")}`.toLowerCase())}">
+<header><strong>${escapeHtml(record2.id)}</strong> <span>${escapeHtml(record2.type)}</span> <span>${escapeHtml(record2.status)}</span></header>
+<p>${escapeHtml(record2.content)}</p>
+<details><summary>Evidence and dependencies</summary><dl>
+<dt>Source</dt><dd>${escapeHtml(record2.provenance.source_id || "none")}</dd>
+<dt>Verification</dt><dd>${escapeHtml(record2.provenance.verification_status)}</dd>
+<dt>Quote</dt><dd>${escapeHtml(record2.provenance.quote || "none")}</dd>
+<dt>Atlas pointer</dt><dd>${escapeHtml(record2.provenance.atlas_ptr || "none")}</dd>
+<dt>Anchors</dt><dd>${escapeHtml(record2.anchors.join(" | ") || "none")}</dd>
+<dt>Closure basis</dt><dd>${escapeHtml(record2.closure_basis.join(", ") || "none")}</dd>
+</dl></details></article>`).join("\n");
+  const html = `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>${escapeHtml(board.task || board.id)} \u2014 Blackboard</title><style>
+body{font:15px system-ui;max-width:1100px;margin:auto;padding:24px;background:#0b1017;color:#e7edf5}header.meta{color:#9fb0c3}
+input{box-sizing:border-box;width:100%;padding:12px;margin:18px 0;border:1px solid #42536a;border-radius:6px;background:#121b26;color:inherit}
+.record{padding:16px;margin:12px 0;border:1px solid #334257;border-radius:8px;background:#121923}.record header{display:flex;gap:12px}
+.record span{color:#9fb0c3}.record p{white-space:pre-wrap}dt{font-weight:600;margin-top:8px}dd{margin-left:0;white-space:pre-wrap}
+</style></head><body><h1>${escapeHtml(board.task || board.id)}</h1>
+<header class="meta">Board ${escapeHtml(board.id)} \xB7 revision ${board.revision} \xB7 ${board.records.length} records \xB7 ${edges} links</header>
+<label for="filter">Filter records</label><input id="filter" type="search" placeholder="Text or anchor"><main id="records">${rows}</main>
+<script>const board=${model};const filter=document.getElementById("filter");filter.addEventListener("input",()=>{const q=filter.value.trim().toLowerCase();document.querySelectorAll(".record").forEach(el=>{el.hidden=q&&!el.dataset.search.includes(q)})});</script>
+</body></html>`;
+  return { html, counts: { nodes: board.records.length, edges } };
+}
+
+// src/index.ts
+var VERSION = "1.0.0";
+var server = new McpServer(
+  { name: "blackboard", version: VERSION },
+  { instructions: "Persistent event-sourced blackboard recording and measurement." }
+);
+function success(payload) {
+  return { content: [{ type: "text", text: JSON.stringify({ ok: true, ...payload }) }] };
+}
+function failure(error2) {
+  const normalized = publicError(error2);
+  return {
+    isError: true,
+    content: [{ type: "text", text: JSON.stringify({ ok: false, error: normalized }) }]
+  };
+}
+function requiredBoard(id) {
+  const loaded = readBoard(id);
+  if (!loaded.ok) throw loaded.error;
+  if (!loaded.value) throw { code: "not_found", message: "Blackboard not found" };
+  return loaded.value;
+}
+var atlasSchema = external_exports.object({ corpus_dir: external_exports.string(), gen_cursor: external_exports.string() });
+var provenanceSchema = external_exports.object({
+  source_id: external_exports.string().optional(),
+  quote: external_exports.string().optional(),
+  atlas_ptr: external_exports.string().optional(),
+  verification_status: external_exports.enum(["verified", "failed", "unknown"]).optional()
+});
+var linkSchema = external_exports.object({ target_id: external_exports.string(), kind: external_exports.string().optional() });
+server.tool(
+  "bb_open",
+  "Open an existing board without changing it, create a stable board ID, or list boards.",
+  {
+    mode: external_exports.enum(["open", "list"]).optional(),
+    id: external_exports.string().optional(),
+    task: external_exports.string().optional(),
+    constraints: external_exports.array(external_exports.string()).optional(),
+    atlas: atlasSchema.optional()
+  },
+  async ({ mode, id, task, constraints, atlas }) => {
+    try {
+      if (mode === "list") return success({ boards: listAllBlackboards() });
+      if (!id) throw { code: "invalid_id", message: "id is required in open mode" };
+      const opened = openBoard({ id, task, constraints, atlas });
+      if (!opened.ok) return failure(opened.error);
+      return success({
+        blackboard_id: id,
+        created: opened.value.created,
+        revision: opened.value.board.revision,
+        constraints: opened.value.board.constraints,
+        atlas: opened.value.board.atlas
+      });
+    } catch (error2) {
+      return failure(error2);
+    }
   }
 );
 server.tool(
-  "bb_iterate",
-  "Advance the blackboard iteration. Optionally expires stale low/medium signals.",
+  "bb_record",
+  "Record a typed assertion or apply a challenge, withdrawal, dispute, or resolution atomically.",
   {
-    blackboard_id: external_exports.string().describe("The blackboard ID."),
-    expire_stale: external_exports.boolean().optional().describe("Expire stale low/medium signals (default: true).")
+    blackboard_id: external_exports.string(),
+    idempotency_key: external_exports.string().min(1),
+    action: external_exports.enum(["create", "challenge", "withdraw", "dispute", "resolve"]).optional(),
+    record_id: external_exports.string().optional(),
+    type: external_exports.enum(["claim", "decision", "challenge", "resolution", "observation"]).optional(),
+    content: external_exports.string().optional(),
+    target_ids: external_exports.array(external_exports.string()).optional(),
+    anchors: external_exports.array(external_exports.string()).optional(),
+    provenance: provenanceSchema.optional(),
+    closure_basis: external_exports.array(external_exports.string()).optional(),
+    evidence_refs: external_exports.array(external_exports.string()).optional(),
+    links: external_exports.array(linkSchema).optional(),
+    constraint_ids: external_exports.array(external_exports.string()).optional()
   },
-  async ({ blackboard_id, expire_stale }) => {
-    const bb = loadState(blackboard_id);
-    if (!bb) return errorResult("Blackboard not found");
-    const prevIteration = bb.iteration;
-    bb.iteration++;
-    const expired = [];
-    if (expire_stale !== false) {
-      const threshold = bb.iteration - 3;
-      for (const s of bb.signals) {
-        if (s.status === "open" && (s.priority === "low" || s.priority === "medium") && s.iteration_created < threshold) {
-          s.status = "expired";
-          expired.push(s);
+  async (input) => {
+    try {
+      const action = input.action || "create";
+      if (["create", "challenge", "resolve"].includes(action) && !input.content?.trim()) {
+        throw { code: "invalid_record", message: `content is required for ${action}` };
+      }
+      if (action !== "create" && !input.record_id) {
+        throw { code: "invalid_record", message: `record_id is required for ${action}` };
+      }
+      const { blackboard_id, idempotency_key, action: _action, ...fields } = input;
+      const eventAction = action === "create" ? "record" : action;
+      const transaction = transactBoard(
+        blackboard_id,
+        idempotency_key,
+        eventAction,
+        fields,
+        (board2) => {
+          if (action !== "create" && !board2.records.some((record2) => record2.id === input.record_id)) {
+            throw { code: "not_found", message: `Record not found: ${input.record_id}` };
+          }
+          const ids = new Set(board2.records.map((record2) => record2.id));
+          for (const dependency of [...input.closure_basis || [], ...(input.links || []).map((link) => link.target_id)]) {
+            if (!ids.has(dependency)) throw { code: "invalid_dependency", message: `Unknown dependency: ${dependency}` };
+          }
+        }
+      );
+      if (!transaction.ok) return failure(transaction.error);
+      const { board, event, deduped } = transaction.value;
+      const createdRecord = ["create", "challenge", "resolve"].includes(action) ? board.records.find((record2) => record2.created_event_id === event.event_id) : void 0;
+      return success({
+        blackboard_id,
+        event_id: event.event_id,
+        revision: board.revision,
+        record_id: ["create", "challenge", "resolve"].includes(action) ? createdRecord?.id : input.record_id,
+        deduped,
+        reopened_decisions: board.records.filter((record2) => record2.reopened_by_event_id === event.event_id).map((record2) => record2.id)
+      });
+    } catch (error2) {
+      return failure(error2);
+    }
+  }
+);
+function activeEnough(record2) {
+  return record2.status !== "withdrawn" && record2.status !== "resolved";
+}
+server.tool(
+  "bb_links",
+  "Measure unlinked shared anchors, disputes, reopened decisions, and orphan assertions.",
+  { blackboard_id: external_exports.string() },
+  async ({ blackboard_id }) => {
+    try {
+      const board = requiredBoard(blackboard_id);
+      const records = board.records.filter(activeEnough).sort((a, b) => a.id.localeCompare(b.id));
+      const explicitlyLinked = /* @__PURE__ */ new Set();
+      for (const record2 of board.records) {
+        for (const link of record2.links) {
+          explicitlyLinked.add([record2.id, link.target_id].sort().join("|"));
         }
       }
+      const pairs = [];
+      for (let left = 0; left < records.length; left++) {
+        for (let right = left + 1; right < records.length; right++) {
+          const a = records[left];
+          const b = records[right];
+          const key = [a.id, b.id].sort().join("|");
+          if (explicitlyLinked.has(key)) continue;
+          const shared = [...new Set(a.anchors.filter((anchor) => anchor && b.anchors.includes(anchor)))].sort();
+          if (!shared.length) continue;
+          const distinctSources = Boolean(a.provenance.source_id && b.provenance.source_id && a.provenance.source_id !== b.provenance.source_id);
+          const distinctTargets = a.target_ids.slice().sort().join("|") !== b.target_ids.slice().sort().join("|");
+          if (!distinctSources && !distinctTargets) continue;
+          pairs.push({ record_a: a.id, record_b: b.id, shared_anchors: shared, distinct_sources: distinctSources, distinct_targets: distinctTargets });
+        }
+      }
+      return success({
+        blackboard_id,
+        revision: board.revision,
+        unlinked_shared_anchor_pairs: pairs,
+        active_disputes: records.filter((record2) => record2.status === "disputed").map((record2) => record2.id),
+        reopened_decisions: board.records.filter((record2) => record2.type === "decision" && record2.status === "reopened").map((record2) => record2.id),
+        orphan_assertions: board.records.filter((record2) => ["claim", "decision"].includes(record2.type) && !record2.anchors.length && !record2.provenance.source_id).map((record2) => record2.id)
+      });
+    } catch (error2) {
+      return failure(error2);
     }
-    saveState(bb);
-    const payload = {
-      iteration: bb.iteration,
-      expired_signals: expired.map(signalDict),
-      summary: bbSummary(bb)
-    };
-    return toolResult(payload, renderIterate(bb, prevIteration, expired));
   }
 );
 server.tool(
-  "bb_snapshot",
-  "Save a named snapshot of the current blackboard state.",
-  {
-    blackboard_id: external_exports.string().describe("The blackboard ID."),
-    label: external_exports.string().optional().describe("Label for the snapshot.")
-  },
-  async ({ blackboard_id, label }) => {
-    const bb = loadState(blackboard_id);
-    if (!bb) return errorResult("Blackboard not found");
-    const d = join2(stateDir(blackboard_id), "snapshots");
-    mkdirSync2(d, { recursive: true });
-    const ts = (/* @__PURE__ */ new Date()).toISOString().replace(/[:.]/g, "-");
-    const safeLabel = (label || "").replace(/[^\w-]/g, "_").slice(0, 50);
-    const suffix = safeLabel ? `_${safeLabel}` : "";
-    const path = join2(d, `${ts}${suffix}.json`);
-    writeFileSync2(path, JSON.stringify(bb, null, 2), "utf-8");
-    const payload = { path, summary: bbSummary(bb) };
-    return toolResult(payload, renderSnapshot(path, bb));
+  "bb_check",
+  "Measure grounding, verified distinct-source support, constraints, challenges, and Atlas cursor state.",
+  { blackboard_id: external_exports.string(), atlas: atlasSchema.optional() },
+  async ({ blackboard_id, atlas }) => {
+    try {
+      const board = requiredBoard(blackboard_id);
+      const evidence = board.records.map((record2) => ({
+        record_id: record2.id,
+        grounding: grounding(record2),
+        source_id: record2.provenance.source_id,
+        verification_status: record2.provenance.verification_status
+      }));
+      const targetIds = [...new Set(board.records.flatMap((record2) => record2.target_ids))].sort();
+      const support = targetIds.map((targetId) => {
+        const records = board.records.filter((record2) => record2.target_ids.includes(targetId) && activeEnough(record2));
+        const verifiedSources2 = [...new Set(records.filter((record2) => record2.status !== "disputed" && record2.status !== "withdrawn" && grounding(record2) === "verified").map((record2) => record2.provenance.source_id))].sort();
+        const failed = records.some((record2) => grounding(record2) === "failed");
+        return {
+          target_id: targetId,
+          verified_source_ids: verifiedSources2,
+          distinct_source_count: verifiedSources2.length,
+          support_status: verifiedSources2.length ? "verified" : failed ? "failed" : "unknown"
+        };
+      });
+      const verifiedSources = [...new Set(board.records.filter((record2) => record2.status !== "disputed" && record2.status !== "withdrawn" && grounding(record2) === "verified").map((record2) => record2.provenance.source_id))].sort();
+      const groundingStatus = evidence.some((item) => item.grounding === "failed") ? "failed" : evidence.some((item) => item.grounding === "unknown") || !evidence.length ? "unknown" : "verified";
+      return success({
+        blackboard_id,
+        revision: board.revision,
+        grounding_status: groundingStatus,
+        evidence,
+        distinct_verified_sources: verifiedSources,
+        distinct_verified_source_count: verifiedSources.length,
+        target_support: support,
+        constraints: board.constraints.map((text, index) => {
+          const constraintId = `constraint_${index + 1}`;
+          return {
+            constraint_id: constraintId,
+            text,
+            record_ids: board.records.filter((record2) => record2.constraint_ids.includes(constraintId) || record2.constraint_ids.includes(text)).map((record2) => record2.id)
+          };
+        }),
+        unresolved_challenges: board.records.filter((record2) => record2.type === "challenge" && activeEnough(record2)).map((record2) => record2.id),
+        atlas: {
+          recorded: board.atlas,
+          provided: atlas || null,
+          cursor_matches: board.atlas && atlas ? board.atlas.gen_cursor === atlas.gen_cursor : null,
+          corpus_matches: board.atlas && atlas ? board.atlas.corpus_dir === atlas.corpus_dir : null
+        }
+      });
+    } catch (error2) {
+      return failure(error2);
+    }
   }
 );
 server.tool(
-  "bb_list",
-  "List all blackboards in this project. Call this FIRST to check for existing analysis you can build on.",
-  {},
-  async () => {
-    const results = listAllBlackboards();
-    const payload = {
-      blackboards: results,
-      hint: results.length > 0 ? "Existing blackboards found. Call bb_get_state on a relevant one to see its entries and continue the analysis." : "No existing blackboards. Call bb_create to start a new analysis."
-    };
-    return toolResult(payload, renderList(results));
-  }
-);
-server.tool(
-  "bb_diagram",
-  "Generate a Mermaid diagram of the blackboard reasoning graph. Copy the output into any Mermaid renderer for an interactive visual.",
-  {
-    blackboard_id: external_exports.string().describe("The blackboard ID."),
-    entry_status: external_exports.string().optional().describe("Comma-separated entry statuses to include (default: active,disputed)."),
-    max_entries: external_exports.number().optional().describe("Maximum entries in the diagram (default: 100)."),
-    include_signals: external_exports.boolean().optional().describe("Include signal nodes (default: true)."),
-    direction: external_exports.enum(["TD", "LR"]).optional().describe("Graph direction: TD (top-down) or LR (left-right). Default: TD.")
-  },
-  async ({ blackboard_id, entry_status, max_entries, include_signals, direction }) => {
-    const bb = loadState(blackboard_id);
-    if (!bb) return errorResult("Blackboard not found");
-    const statusFilter = new Set((entry_status || "active,disputed").split(","));
-    const { mermaid, counts } = renderMermaidDiagram(bb, {
-      maxEntries: max_entries,
-      includeSignals: include_signals,
-      direction,
-      entryStatus: statusFilter
-    });
-    const payload = {
-      blackboard_id: bb.id,
-      nodes: counts.nodes,
-      edges: counts.edges,
-      mermaid
-    };
-    const richText = renderDiagramConfirmation(counts.nodes, counts.edges) + "\n\n```mermaid\n" + mermaid + "\n```";
-    return toolResult(payload, richText);
+  "bb_packet",
+  "Return an immutable full snapshot or a dependency-closed filtered snapshot at one revision.",
+  { blackboard_id: external_exports.string(), record_ids: external_exports.array(external_exports.string()).optional() },
+  async ({ blackboard_id, record_ids }) => {
+    try {
+      const board = requiredBoard(blackboard_id);
+      const byId = new Map(board.records.map((record2) => [record2.id, record2]));
+      let records = board.records;
+      if (record_ids) {
+        const selected = /* @__PURE__ */ new Set();
+        for (const id of record_ids) {
+          if (!byId.has(id)) throw { code: "not_found", message: `Record not found: ${id}` };
+          selected.add(id);
+        }
+        let changed = true;
+        while (changed) {
+          changed = false;
+          for (const record2 of board.records) {
+            const referenced = [...record2.closure_basis, ...record2.links.map((link) => link.target_id)];
+            if (selected.has(record2.id)) {
+              for (const id of referenced) {
+                if (!byId.has(id)) throw { code: "invalid_dependency", message: `Unknown dependency: ${id}` };
+                if (!selected.has(id)) {
+                  selected.add(id);
+                  changed = true;
+                }
+              }
+            } else if (record2.target_ids.some((id) => selected.has(id))) {
+              selected.add(record2.id);
+              changed = true;
+            }
+          }
+        }
+        records = board.records.filter((record2) => selected.has(record2.id));
+      }
+      const snapshot = structuredClone({ ...board, records });
+      return success({
+        blackboard_id,
+        revision: board.revision,
+        immutable: true,
+        packet_id: boardDigest(snapshot),
+        snapshot
+      });
+    } catch (error2) {
+      return failure(error2);
+    }
   }
 );
 server.tool(
   "bb_export",
-  "Export an interactive HTML visualization of the blackboard. Creates a self-contained file you can open in any browser \u2014 no server required.",
-  {
-    blackboard_id: external_exports.string().describe("The blackboard ID."),
-    path: external_exports.string().optional().describe("Output file path. Default: .blackboard/<id>/exports/<timestamp>.html")
-  },
-  async ({ blackboard_id, path }) => {
-    const bb = loadState(blackboard_id);
-    if (!bb) return errorResult("Blackboard not found");
-    const { html, counts } = renderBlackboardExportHtml(bb);
-    const exportDir = join2(stateDir(blackboard_id), "exports");
-    mkdirSync2(exportDir, { recursive: true });
-    const ts = (/* @__PURE__ */ new Date()).toISOString().replace(/[:.]/g, "-");
-    const outPath = path || join2(exportDir, `${ts}-blackboard.html`);
-    writeFileSync2(outPath, html, "utf-8");
-    const payload = {
-      path: outPath,
-      blackboard_id: bb.id,
-      nodes: counts.nodes,
-      edges: counts.edges
-    };
-    return toolResult(payload, renderExportConfirmation(outPath, bb, counts.nodes, counts.edges));
+  "Write escaped interactive HTML and revision receipts inside the board exports directory.",
+  { blackboard_id: external_exports.string(), filename: external_exports.string().optional() },
+  async ({ blackboard_id, filename }) => {
+    try {
+      if (filename && (!/^[A-Za-z0-9][A-Za-z0-9_.-]{0,80}\.html$/i.test(filename) || filename.includes(".."))) {
+        throw { code: "invalid_export_path", message: "filename must be a simple .html filename" };
+      }
+      const exported = exportBoard(blackboard_id, (board, exportDir) => {
+        const htmlName = filename || `blackboard-r${board.revision}.html`;
+        const rendered = renderBlackboardExportHtml(board);
+        const digest = boardDigest(board);
+        const htmlPath = join2(exportDir, htmlName);
+        const receiptJsonPath = join2(exportDir, "receipt.json");
+        const receiptMarkdownPath = join2(exportDir, "receipt.md");
+        atomicWrite(htmlPath, rendered.html);
+        atomicWrite(receiptJsonPath, JSON.stringify({
+          schema_version: board.schema_version,
+          blackboard_id,
+          revision: board.revision,
+          last_event_id: board.last_event_id,
+          records: board.records.length,
+          links: rendered.counts.edges,
+          sha256: digest,
+          html: htmlName
+        }, null, 2));
+        atomicWrite(receiptMarkdownPath, `# Blackboard receipt
+
+- Board: ${blackboard_id}
+- Revision: ${board.revision}
+- Last event: ${board.last_event_id}
+- Records: ${board.records.length}
+- Links: ${rendered.counts.edges}
+- SHA-256: ${digest}
+- HTML: ${htmlName}
+`);
+        return success({
+          blackboard_id,
+          revision: board.revision,
+          html_path: htmlPath,
+          receipt_md_path: receiptMarkdownPath,
+          receipt_json_path: receiptJsonPath,
+          sha256: digest
+        });
+      });
+      if (!exported.ok) return failure(exported.error);
+      return exported.value;
+    } catch (error2) {
+      return failure(error2);
+    }
   }
 );
 async function main() {
-  const transport = new StdioServerTransport();
-  await server.connect(transport);
+  await server.connect(new StdioServerTransport());
 }
-main().catch((err) => {
-  console.error("Server error:", err);
+main().catch((error2) => {
+  console.error(JSON.stringify({ ok: false, error: publicError(error2, "server_error") }));
   process.exit(1);
 });

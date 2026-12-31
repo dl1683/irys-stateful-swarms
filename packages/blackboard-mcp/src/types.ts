@@ -1,66 +1,76 @@
-export interface EntrySource {
-  document: string;
-  section: string;
-  evidence: string;
+export const SCHEMA_VERSION = 3 as const;
+
+export type RecordType = "claim" | "decision" | "challenge" | "resolution" | "observation";
+export type RecordStatus = "active" | "withdrawn" | "disputed" | "resolved" | "reopened";
+export type VerificationStatus = "verified" | "failed" | "unknown";
+
+export interface Provenance {
+  source_id: string;
+  quote: string;
+  atlas_ptr: string;
+  verification_status: VerificationStatus;
 }
 
-export interface Entry {
+export interface RecordLink {
+  target_id: string;
+  kind: string;
+}
+
+export interface BlackboardRecord {
   id: string;
-  type: "observation" | "analysis" | "calculation" | "strategy" | "gap";
-  label: string;
+  type: RecordType;
   content: string;
-  source: EntrySource | null;
-  confidence: number;
-  status: "active" | "disputed" | "superseded" | "retracted";
-  tags: string[];
-  created_by: string;
-  iteration: number;
-  opens_questions: string[];
-  supports_entries: string[];
-  contradicts_entries: string[];
-  supersedes_entries: string[];
-  addresses_signals: string[];
+  status: RecordStatus;
+  target_ids: string[];
+  anchors: string[];
+  provenance: Provenance;
+  closure_basis: string[];
+  evidence_refs: string[];
+  links: RecordLink[];
+  constraint_ids: string[];
+  created_event_id: string;
+  updated_event_id: string;
+  reopened_by_event_id?: string;
 }
 
-export interface Signal {
-  id: string;
-  type: "question" | "convergence_gap" | "contradiction_resolution" | "source_gap";
-  content: string;
-  origin_entry: string;
-  priority: "low" | "medium" | "high" | "critical";
-  status: "open" | "addressed" | "expired";
-  addressed_by: string | null;
-  iteration_created: number;
-}
-
-export interface Document {
-  id: string;
-  name: string;
-  text: string;
-  sections: string[];
-  sections_read: string[];
-  read_status: "unread" | "partially_read" | "fully_read";
+export interface AtlasMetadata {
+  corpus_dir: string;
+  gen_cursor: string;
 }
 
 export interface Blackboard {
+  schema_version: typeof SCHEMA_VERSION;
   id: string;
   task: string;
-  iteration: number;
-  entries: Entry[];
-  signals: Signal[];
-  documents: Document[];
-  metadata: Record<string, unknown>;
+  constraints: string[];
+  atlas: AtlasMetadata | null;
+  revision: number;
+  next_record_num: number;
+  records: BlackboardRecord[];
   created_at: string;
   updated_at: string;
+  last_event_id: string;
 }
 
-export interface BbSummary {
-  iteration: number;
-  total_entries: number;
-  active_entries: number;
-  entry_types: Record<string, number>;
-  open_signals: number;
-  critical_signals: number;
-  documents: number;
-  documents_unread: number;
+export interface BlackboardEvent {
+  event_id: string;
+  revision: number;
+  idempotency_key: string;
+  action: "open" | "record" | "challenge" | "withdraw" | "dispute" | "resolve" | "legacy_migration";
+  request_hash: string;
+  payload: Record<string, unknown>;
+  created_at: string;
+}
+
+export interface StoreError {
+  code: string;
+  message: string;
+}
+
+export type StoreResult<T> = { ok: true; value: T } | { ok: false; error: StoreError };
+
+export interface Transaction {
+  board: Blackboard;
+  event: BlackboardEvent;
+  deduped: boolean;
 }

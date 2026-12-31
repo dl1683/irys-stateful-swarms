@@ -1,7 +1,7 @@
 {
   "name": "@iqidis/blackboard-mcp",
-  "version": "0.2.4",
-  "description": "Persistent blackboard reasoning for AI agents. Zero API calls, zero cost. Works with Claude Code and Codex.",
+  "version": "1.0.0",
+  "description": "Persistent event-sourced blackboard recording and measurement.",
   "type": "module",
   "bin": {
     "blackboard-mcp": "dist/index.js"
@@ -9,10 +9,10 @@
   "main": "./dist/index.js",
   "files": ["dist"],
   "scripts": {
-    "build": "tsc",
+    "build": "node scripts/build.mjs",
     "prepublishOnly": "npm run build && npm test",
     "start": "node dist/index.js",
-    "test": "node test/test_workflow.mjs",
+    "test": "node test/run_tests.mjs",
     "dev": "tsc --watch"
   },
   "dependencies": {
@@ -21,9 +21,10 @@
   },
   "devDependencies": {
     "typescript": "^5.5.0",
-    "@types/node": "^22.0.0"
+    "@types/node": "^22.0.0",
+    "esbuild": "0.25.5"
   },
-  "keywords": ["mcp", "blackboard", "reasoning", "stateful", "analysis", "claude-code", "codex"],
+  "keywords": ["mcp", "blackboard", "reasoning", "stateful", "analysis"],
   "license": "MIT",
   "repository": {
     "type": "git",
