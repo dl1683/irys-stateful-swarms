@@ -21373,6 +21373,9 @@ var StoreFailure = class extends Error {
   }
 };
 function rootDir() {
+  if (process.env.BLACKBOARD_STORAGE_DIR?.trim()) {
+    return resolve(process.env.BLACKBOARD_STORAGE_DIR.trim());
+  }
   return resolve(process.env.BLACKBOARD_PROJECT_DIR || process.env.CLAUDE_PROJECT_DIR || process.cwd(), ".blackboard");
 }
 function inside(root, candidate) {
@@ -21947,7 +21950,7 @@ server.tool(
 );
 server.tool(
   "bb_record",
-  "Record a typed assertion or apply a challenge, withdrawal, dispute, or resolution atomically.",
+  "Record a typed assertion (action='create', default) or apply action='challenge'|'withdraw'|'dispute'|'resolve' to an existing record_id atomically (record_id is required for non-create actions; disputing/withdrawing a decision's closure_basis automatically reopens dependent decisions).",
   {
     blackboard_id: external_exports.string(),
     idempotency_key: external_exports.string().min(1),

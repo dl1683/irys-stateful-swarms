@@ -50,6 +50,9 @@ interface Recovery {
 }
 
 function rootDir(): string {
+  if (process.env.BLACKBOARD_STORAGE_DIR?.trim()) {
+    return resolve(process.env.BLACKBOARD_STORAGE_DIR.trim());
+  }
   return resolve(process.env.BLACKBOARD_PROJECT_DIR || process.env.CLAUDE_PROJECT_DIR || process.cwd(), ".blackboard");
 }
 

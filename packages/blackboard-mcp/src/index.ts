@@ -78,7 +78,7 @@ server.tool(
 
 server.tool(
   "bb_record",
-  "Record a typed assertion or apply a challenge, withdrawal, dispute, or resolution atomically.",
+  "Record a typed assertion (action='create', default) or apply action='challenge'|'withdraw'|'dispute'|'resolve' to an existing record_id atomically (record_id is required for non-create actions; disputing/withdrawing a decision's closure_basis automatically reopens dependent decisions).",
   {
     blackboard_id: z.string(),
     idempotency_key: z.string().min(1),
