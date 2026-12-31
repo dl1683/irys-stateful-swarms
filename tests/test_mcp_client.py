@@ -385,7 +385,12 @@ if verb == "daemon":
     (index / "claimed_at_exit").write_text(str((index / ".irys_owner.lock").exists()))
     sys.exit()
 if verb == "stop":
+    expected_pid = int(sys.argv[sys.argv.index("--expected-pid") + 1]) if "--expected-pid" in sys.argv else None
+    current = json.loads(path.read_text()) if path.exists() else {}
+    if expected_pid is None or current.get("pid") != expected_pid:
+        sys.exit(1)
     with open(index / "stops", "a") as f: f.write("x")
+    (index / "expected_pid_at_stop").write_text(str(expected_pid))
     (index / "claimed_at_stop").write_text(str((index / ".irys_owner.lock").exists()))
     (index / "stopping").write_text("")
     sys.exit()
@@ -431,6 +436,7 @@ def test_owner_stops_the_daemon_it_started(fake_atlas, tmp_path):
         assert (index / ".irys_owner.lock").exists()
     assert session.daemon_terminated is True and _gone(doc["pid"])
     assert (index / "stops").read_text() == "x"  # asked first, not just killed
+    assert (index / "expected_pid_at_stop").read_text() == str(doc["pid"])
     assert not (index / ".irys_owner.lock").exists()
 
 

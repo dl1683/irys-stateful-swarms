@@ -793,7 +793,8 @@ class LatentAtlasSession(MCPStdioClient):
         stopped = False
         try:
             stopped = subprocess.run(
-                [*self._atlas, "stop", str(self.corpus_dir), "--index", str(self.index_dir)],
+                [*self._atlas, "stop", str(self.corpus_dir), "--index", str(self.index_dir),
+                 "--expected-pid", str(pid)],
                 env=self.env, cwd=self.cwd, stdin=subprocess.DEVNULL, capture_output=True,
                 timeout=_DAEMON_STOP_S,
                 creationflags=subprocess.CREATE_NO_WINDOW if os.name == "nt" else 0).returncode == 0
