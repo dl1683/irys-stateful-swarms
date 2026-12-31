@@ -2,12 +2,14 @@ import {
   appendFileSync,
   closeSync,
   existsSync,
+  fstatSync,
   fsyncSync,
   linkSync,
   lstatSync,
   mkdirSync,
   openSync,
   readFileSync,
+  readSync,
   readdirSync,
   realpathSync,
   renameSync,
@@ -19,12 +21,24 @@ import {
 import { createHash, randomUUID } from "crypto";
 import { hostname } from "os";
 import { basename, dirname, isAbsolute, join, relative, resolve, sep } from "path";
-import { applyEvent, createBoard, groundRecords, normalizeTags, outstandingWork, publicError, type LoadedCorpusSource } from "./logic.js";
+import {
+  applyEvent,
+  createBoard,
+  EVENT_ACTIONS,
+  groundRecords,
+  measureStaleness,
+  normalizeTags,
+  outstandingWork,
+  publicError,
+  summarizeGrounding,
+  type CorpusFile,
+  type SourceMeasurement,
+  type SourceProblem,
+} from "./logic.js";
 import type {
   Blackboard,
   BlackboardEvent,
-  BlackboardRecord,
-  GroundingResult,
+  BoardMeasurement,
   StoreError,
   StoreResult,
   Transaction,
@@ -35,6 +49,8 @@ const RESERVED = /^(CON|PRN|AUX|NUL|COM[1-9]|LPT[1-9])$/i;
 const LOCK_WAIT_MS = 10_000;
 const LOCK_STALE_MS = 30_000;
 const MAX_SOURCE_BYTES = 10 * 1024 * 1024;
+const MAX_HASH_BYTES = 512 * 1024 * 1024;
+const HASH_CHUNK_BYTES = 256 * 1024;
 const BINARY_SNIFF_BYTES = 8 * 1024;
 const BINARY_SOURCE = /\.(pdf|docx|xlsx|pptx|png|jpe?g|webp|gif|mp3|wav|mp4|webm|zip)$/i;
 
@@ -338,7 +354,8 @@ function saveSnapshot(dir: string, board: Blackboard): void {
   atomicWrite(join(dir, "state.json"), JSON.stringify(board, null, 2));
 }
 
-function parseEvents(dir: string): { events: BlackboardEvent[]; repaired: boolean } {
+/** Reads the committed event prefix. Unless `readOnly`, an interrupted final append is also repaired on disk. */
+function parseEvents(dir: string, readOnly: boolean): { events: BlackboardEvent[]; repaired: boolean } {
   const path = join(dir, "events.jsonl");
   if (!existsSync(path)) return { events: [], repaired: false };
   const raw = readFileSync(path, "utf8");
@@ -354,8 +371,29 @@ function parseEvents(dir: string): { events: BlackboardEvent[]; repaired: boolea
     if (!line.trim()) throw new StoreFailure("event_log_corrupt", "Empty event log line");
     try {
       const event = JSON.parse(line) as BlackboardEvent;
-      if (!event.event_id || ids.has(event.event_id)) throw new Error("duplicate event ID");
+      if (!event || typeof event !== "object" || Array.isArray(event)) throw new Error("event must be an object");
+      if (typeof event.event_id !== "string" || !event.event_id.trim() || ids.has(event.event_id)) {
+        throw new Error("invalid or duplicate event ID");
+      }
       if (event.revision !== events.length + 1) throw new Error("non-monotonic revision");
+      if (typeof event.action !== "string" || !EVENT_ACTIONS.has(event.action as BlackboardEvent["action"])) {
+        throw new Error("unknown event action");
+      }
+      if (!event.payload || typeof event.payload !== "object" || Array.isArray(event.payload)) {
+        throw new Error("invalid event payload");
+      }
+      if (typeof event.idempotency_key !== "string" || typeof event.request_hash !== "string"
+        || typeof event.created_at !== "string") {
+        throw new Error("missing required event metadata");
+      }
+      if (event.action === "update_atlas") {
+        const atlas = (event.payload as Record<string, unknown>).atlas as Record<string, unknown> | undefined;
+        if (!atlas || typeof atlas !== "object" || Array.isArray(atlas)
+          || typeof atlas.gen_cursor !== "string" || !atlas.gen_cursor.trim()
+          || typeof atlas.corpus_dir !== "string") {
+          throw new Error("malformed update_atlas payload");
+        }
+      }
       ids.add(event.event_id);
       events.push(event);
       offset += Buffer.byteLength(line) + 1;
@@ -363,26 +401,31 @@ function parseEvents(dir: string): { events: BlackboardEvent[]; repaired: boolea
       if (index !== lines.length - 1) {
         throw new StoreFailure("event_log_corrupt", `Malformed committed event: ${error}`);
       }
+      if (readOnly) break;
       truncateSync(path, offset);
       repaired = true;
       break;
     }
   }
-  if (!repaired && raw && !raw.endsWith("\n")) {
+  if (!readOnly && !repaired && raw && !raw.endsWith("\n")) {
     appendFileSync(path, "\n", "utf8");
     repaired = true;
   }
   return { events, repaired };
 }
 
-function recover(dir: string, id: string): Recovery | null {
-  const eventsPath = join(dir, "events.jsonl");
+/**
+ * Replays a board. By default this also repairs an interrupted append and persists legacy migration, so the
+ * caller must hold the lock. With `readOnly` both happen in memory only and no lock is needed.
+ */
+function recover(dir: string, id: string, readOnly = false): Recovery | null {
   const statePath = join(dir, "state.json");
-  if (!existsSync(eventsPath) && !existsSync(statePath)) return null;
-  const parsed = parseEvents(dir);
+  // Checked before the log: writers commit events first, so an unlocked reader never sees state without them.
+  const hasState = existsSync(statePath);
+  const parsed = parseEvents(dir, readOnly);
   let events = parsed.events;
   if (!events.length) {
-    if (!existsSync(statePath)) return null;
+    if (!hasState) return null;
     let snapshot: unknown;
     try { snapshot = JSON.parse(readFileSync(statePath, "utf8")); }
     catch { throw new StoreFailure("snapshot_corrupt", "Blackboard snapshot is malformed"); }
@@ -398,12 +441,13 @@ function recover(dir: string, id: string): Recovery | null {
       payload: { snapshot: snapshot as Record<string, unknown> },
       created_at: new Date().toISOString(),
     };
-    appendEvent(dir, event);
+    if (!readOnly) appendEvent(dir, event);
     events = [event];
   }
   let board: Blackboard | null = null;
   for (const event of events) board = applyEvent(board, event);
   if (!board || board.id !== id) throw new StoreFailure("snapshot_corrupt", "Blackboard identity mismatch");
+  if (readOnly) return { board, events };
   if (parsed.repaired || events[0].action === "legacy_migration" && !existsSync(statePath)) {
     saveSnapshot(dir, board);
   }
@@ -476,6 +520,17 @@ export function readBoard(id: string): StoreResult<Blackboard | null> {
   }
 }
 
+/** Reads a board without a lock, repair, migration, or any other write. */
+export function inspectBoard(id: string): StoreResult<Blackboard | null> {
+  const resolved = resolveBoardDir(id);
+  if (!resolved.ok) return resolved;
+  try {
+    return { ok: true, value: recover(resolved.value, id, true)?.board || null };
+  } catch (error) {
+    return { ok: false, error: publicError(error) };
+  }
+}
+
 export function transactBoard(
   id: string,
   idempotencyKey: string,
@@ -525,36 +580,86 @@ function corpusRoot(board: Blackboard): string | null {
   }
 }
 
-function readCorpusSource(root: string, sourceId: string): LoadedCorpusSource | GroundingResult {
-  const escaped: GroundingResult = { grounding: "failed", check_reason: "source_escape" };
-  const missing: GroundingResult = { grounding: "failed", check_reason: "source_missing" };
+const errorCode = (error: unknown): string =>
+  error && typeof error === "object" && "code" in error ? String(error.code) : "";
+
+function resolveCorpusFile(root: string, sourceId: string): CorpusFile | { problem: SourceProblem } {
   // Checked on every platform, so a board grounds the same way wherever it is read.
-  if (/^([\\/]|[A-Za-z]:)/.test(sourceId) || sourceId.split(/[\\/]/).includes("..")) return escaped;
+  if (/^([\\/]|[A-Za-z]:)/.test(sourceId) || sourceId.split(/[\\/]/).includes("..")) return { problem: "source_escape" };
   try {
     const path = realpathSync(resolve(root, sourceId));
-    if (path !== root && !inside(root, path)) return escaped;
-    const info = statSync(path);
-    if (!info.isFile()) return missing;
-    if (info.size > MAX_SOURCE_BYTES) return { grounding: "declared", check_reason: "source_too_large" };
-    const bytes = readFileSync(path);
-    if (BINARY_SOURCE.test(path) || bytes.subarray(0, BINARY_SNIFF_BYTES).includes(0)) {
-      return { grounding: "declared", check_reason: "binary_source_unparsed" };
-    }
-    return { text: bytes.toString("utf8"), canonical_source: relative(root, path).split(sep).join("/") };
+    if (path !== root && !inside(root, path)) return { problem: "source_escape" };
+    const info = statSync(path, { bigint: true });
+    if (!info.isFile()) return { problem: "source_missing" };
+    return {
+      // Case aliases on case-insensitive filesystems share an inode, so they are read once.
+      key: `${info.dev}:${info.ino}:${path.toLowerCase()}`,
+      path,
+      canonical_source: relative(root, path).split(sep).join("/"),
+    };
   } catch (error) {
-    const code = error && typeof error === "object" && "code" in error ? String(error.code) : "";
-    // The file is there but could not be read, which says nothing about the quote.
-    if (["EACCES", "EPERM", "EBUSY", "EMFILE", "ENFILE", "EIO"].includes(code)) {
-      return { grounding: "declared", check_reason: "source_unreadable" };
-    }
-    return missing;
+    // Only non-existence / invalid-path errors prove the source cannot exist; transient/access errors (e.g. ETIMEDOUT, EACCES, EIO) fail closed as unreadable.
+    return {
+      problem: ["ENOENT", "ENOTDIR", "EINVAL", "ENAMETOOLONG", "ERR_INVALID_ARG_VALUE"].includes(errorCode(error))
+        ? "source_missing" : "source_unreadable",
+    };
   }
 }
 
-/** Measures grounding against the corpus as it is now; nothing is written to the board. */
-export function measureGrounding(board: Blackboard): Map<BlackboardRecord, GroundingResult> {
+/** Measures a file in one bounded pass, holding its contents in memory only when text is needed. */
+function readCorpusFile(file: CorpusFile, want: { text: boolean; hash: boolean }): SourceMeasurement {
+  try {
+    const fd = openSync(file.path, "r");
+    try {
+      const before = fstatSync(fd);
+      if (want.hash && before.size > MAX_HASH_BYTES) return { problem: "source_too_large" };
+      let textProblem: SourceMeasurement["text_problem"] = before.size > MAX_SOURCE_BYTES ? "source_too_large"
+        : BINARY_SOURCE.test(file.path) ? "binary_source_unparsed" : undefined;
+      const hash = want.hash ? createHash("sha256") : null;
+      const keepText = want.text && !textProblem;
+      if (!hash && !keepText) return { text_problem: textProblem };
+      const chunk = Buffer.allocUnsafe(HASH_CHUNK_BYTES);
+      const kept: Buffer[] = [];
+      let total = 0;
+      for (let length; (length = readSync(fd, chunk, 0, chunk.length, null)) > 0;) {
+        total += length;
+        // Growth past the measured size also bounds the read by the limits above.
+        if (total > before.size) return { problem: "source_unreadable" };
+        const bytes = chunk.subarray(0, length);
+        hash?.update(bytes);
+        if (keepText) kept.push(Buffer.from(bytes));
+      }
+      const after = fstatSync(fd);
+      if (total !== before.size || after.size !== before.size
+        || after.mtimeMs !== before.mtimeMs || after.ctimeMs !== before.ctimeMs) {
+        return { problem: "source_unreadable" };
+      }
+      const contents = Buffer.concat(kept);
+      if (contents.subarray(0, BINARY_SNIFF_BYTES).includes(0)) textProblem = "binary_source_unparsed";
+      return {
+        ...(hash ? { sha256: hash.digest("hex") } : {}),
+        ...(keepText && !textProblem ? { text: contents.toString("utf8") } : { text_problem: textProblem }),
+      };
+    } finally {
+      closeSync(fd);
+    }
+  } catch (error) {
+    return { problem: ["ENOENT", "ENOTDIR"].includes(errorCode(error)) ? "source_missing" : "source_unreadable" };
+  }
+}
+
+/** Measures the board against the corpus as it is now; nothing is written to the board. */
+export function measureBoard(board: Blackboard): BoardMeasurement {
   const root = corpusRoot(board);
-  return groundRecords(board.records, root === null ? null : sourceId => readCorpusSource(root, sourceId));
+  const groundings = groundRecords(board.records, root === null ? null : {
+    resolve: sourceId => resolveCorpusFile(root, sourceId),
+    read: readCorpusFile,
+  });
+  return {
+    groundings,
+    summary: summarizeGrounding(board, groundings),
+    staleness: measureStaleness(board, groundings),
+  };
 }
 
 export function listAllBlackboards(tag?: string): Array<Record<string, unknown>> {

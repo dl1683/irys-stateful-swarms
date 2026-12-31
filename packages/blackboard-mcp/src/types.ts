@@ -8,10 +8,50 @@ export type VerificationStatus = "verified" | "failed" | "unknown";
 /** Measured at read time and never persisted; `verification_status` is only the agent's own declaration. */
 export type Grounding = "verified" | "declared" | "failed" | "unknown";
 
+/** Aggregate only: "supported" means every unverified assertion rests on a complete verified closure_basis. */
+export type GroundingStatus = Grounding | "supported";
+
+/** Byte identity of a local source against its recorded hash; says nothing about the claim itself. */
+export type FileStatus = "matched" | "changed" | "missing" | "unchecked";
+
+export interface FileCheck {
+  file_status: FileStatus;
+  actual_sha256?: string;
+}
+
 export interface GroundingResult {
   grounding: Grounding;
   check_reason: string;
   canonical_source?: string;
+  /** Present only for records that carry a file_sha256. */
+  file_check?: FileCheck;
+}
+
+export interface GroundingSummary {
+  grounding_status: GroundingStatus;
+  supported_by_verified: string[];
+  ungrounded_record_ids: string[];
+}
+
+export interface StaleRecord {
+  record_id: string;
+  source_id: string;
+  locator?: string;
+  expected_sha256: string;
+  actual_sha256?: string;
+  reason: "source_changed" | "source_missing";
+}
+
+export interface StalenessSummary {
+  stale_records: StaleRecord[];
+  stale_reopen_candidates: string[];
+}
+
+/** One read-time measurement of a board, shared by bb_check and bb_export. */
+export interface BoardMeasurement {
+  groundings: Map<BlackboardRecord, GroundingResult>;
+  summary: GroundingSummary;
+  staleness: StalenessSummary;
 }
 
 export interface Provenance {
@@ -19,6 +59,9 @@ export interface Provenance {
   quote: string;
   atlas_ptr: string;
   verification_status: VerificationStatus;
+  /** Both absent when omitted, so digests of boards without them stay stable. */
+  file_sha256?: string;
+  locator?: string;
 }
 
 export interface RecordLink {
@@ -50,6 +93,10 @@ export interface AtlasMetadata {
   gen_cursor: string;
 }
 
+export interface AtlasUpdatePayload {
+  atlas: AtlasMetadata;
+}
+
 export interface Blackboard {
   schema_version: typeof SCHEMA_VERSION;
   id: string;
@@ -70,7 +117,7 @@ export interface BlackboardEvent {
   event_id: string;
   revision: number;
   idempotency_key: string;
-  action: "open" | "record" | "challenge" | "withdraw" | "dispute" | "resolve" | "legacy_migration";
+  action: "open" | "record" | "challenge" | "withdraw" | "dispute" | "resolve" | "update_atlas" | "legacy_migration";
   request_hash: string;
   payload: Record<string, unknown>;
   created_at: string;

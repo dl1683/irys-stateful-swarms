@@ -3,16 +3,23 @@ import type {
   Blackboard,
   BlackboardEvent,
   BlackboardRecord,
+  FileCheck,
+  Grounding,
   GroundingResult,
+  GroundingSummary,
   RecordStanding,
   RecordStatus,
   RecordType,
+  StalenessSummary,
   StoreError,
 } from "./types.js";
 import { SCHEMA_VERSION } from "./types.js";
 
 const RECORD_TYPES = new Set<RecordType>([
   "claim", "decision", "challenge", "resolution", "observation", "question", "handoff",
+]);
+export const EVENT_ACTIONS = new Set<BlackboardEvent["action"]>([
+  "open", "record", "challenge", "withdraw", "dispute", "resolve", "update_atlas", "legacy_migration",
 ]);
 // Frozen: v1/v2 snapshots must always replay with the mapping they were first migrated under.
 const LEGACY_RECORD_TYPES = new Set<RecordType>(["claim", "decision", "challenge", "resolution", "observation"]);
@@ -57,6 +64,7 @@ function makeRecord(
     ? String(provenance.verification_status) as BlackboardRecord["provenance"]["verification_status"]
     : "unknown";
   const standing = STANDINGS.find(item => item === payload.standing);
+  const { file_sha256, locator } = provenance;
   return {
     id,
     type,
@@ -70,6 +78,8 @@ function makeRecord(
       quote: String(provenance.quote || ""),
       atlas_ptr: String(provenance.atlas_ptr || ""),
       verification_status: verification,
+      ...(typeof file_sha256 === "string" ? { file_sha256 } : {}),
+      ...(typeof locator === "string" ? { locator } : {}),
     },
     closure_basis: strings(payload.closure_basis),
     evidence_refs: strings(payload.evidence_refs),
@@ -103,10 +113,13 @@ function targetRecord(board: Blackboard, payload: Record<string, unknown>): Blac
   return record;
 }
 
+function parseAtlas(value: unknown): Blackboard["atlas"] {
+  if (!value || typeof value !== "object") return null;
+  const atlas = value as Record<string, unknown>;
+  return { corpus_dir: String(atlas.corpus_dir || ""), gen_cursor: String(atlas.gen_cursor || "") };
+}
+
 export function createBoard(payload: Record<string, unknown>, event: BlackboardEvent): Blackboard {
-  const atlas = payload.atlas && typeof payload.atlas === "object"
-    ? payload.atlas as Record<string, unknown>
-    : null;
   const tags = normalizeTags(payload.tags);
   return {
     schema_version: SCHEMA_VERSION,
@@ -114,10 +127,7 @@ export function createBoard(payload: Record<string, unknown>, event: BlackboardE
     task: String(payload.task || ""),
     constraints: strings(payload.constraints),
     ...(tags.length ? { tags } : {}),
-    atlas: atlas ? {
-      corpus_dir: String(atlas.corpus_dir || ""),
-      gen_cursor: String(atlas.gen_cursor || ""),
-    } : null,
+    atlas: parseAtlas(payload.atlas),
     revision: event.revision,
     next_record_num: 1,
     records: [],
@@ -168,6 +178,16 @@ export function applyEvent(board: Blackboard | null, event: BlackboardEvent): Bl
   next.revision = event.revision;
   next.updated_at = event.created_at;
   next.last_event_id = event.event_id;
+  if (event.action === "update_atlas") {
+    const atlas = parseAtlas(event.payload.atlas);
+    if (!atlas || !atlas.gen_cursor.trim()) throw new Error("Malformed update_atlas event");
+    if (next.atlas?.corpus_dir.trim() && next.atlas.corpus_dir !== atlas.corpus_dir) {
+      throw new Error("Atlas corpus_dir mismatch in event log");
+    }
+    // Returns early: acknowledging a corpus cursor must not trigger record transitions.
+    next.atlas = atlas;
+    return next;
+  }
   if (event.action === "record") {
     next.records.push(makeRecord(event.payload, event, nextRecordId(next)));
   } else if (event.action === "challenge") {
@@ -210,6 +230,8 @@ export function applyEvent(board: Blackboard | null, event: BlackboardEvent): Bl
         }
       }
     }
+  } else {
+    throw new Error(`Unknown event action: ${String(event.action)}`);
   }
   reopenDecisions(next, event);
   return next;
@@ -283,49 +305,268 @@ export function migrateLegacy(snapshot: unknown, event: BlackboardEvent): Blackb
 
 const normalizeWhitespace = (text: string): string => text.replace(/\s+/g, " ").trim();
 
-export interface LoadedCorpusSource {
-  text: string;
-  canonical_source: string;
+const EXTERNAL_SCHEME = /^(?:https?:\/\/|doi:|urn:|arxiv:)/i;
+// Anything shaped like a URI, including padded or incomplete forms of the accepted schemes.
+const URI_LIKE = /^[\s\x00-\x1f\x7f]*(?:(?:https?|doi|urn|arxiv|file):|[a-z][a-z0-9+.-]*:\/\/)/i;
+const MAX_ENCODING_DEPTH = 8;
+
+/** True when a path has a `..` segment, raw or percent-encoded, or percent-encoding that cannot be trusted. */
+function hasTraversal(path: string): boolean {
+  if (/%(?![0-9a-f]{2})/i.test(path)) return true;
+  let decoded = path;
+  for (let depth = 0; depth < MAX_ENCODING_DEPTH; depth++) {
+    if (decoded.split(/[\\/]/).includes("..")) return true;
+    const next = decoded.replace(/%([0-7][0-9a-f])/gi, (_, hex: string) => String.fromCharCode(parseInt(hex, 16)));
+    if (next === decoded) return false;
+    decoded = next;
+  }
+  return true;
 }
 
 /**
- * Grounds every record. `readSource` returns a corpus source's text and canonical relative identity, or the
- * result that applies to every quote from it; null means no corpus is available. Only a quote found in its
- * source is ever "verified".
+ * Classifies a source without any network or file access: a well-formed external citation, a local corpus
+ * path, or a URI that is neither ("unsafe") and must fail closed.
+ */
+export function classifySource(sourceId: string): "local" | "external" | "unsafe" {
+  if (!URI_LIKE.test(sourceId)) return "local";
+  const scheme = EXTERNAL_SCHEME.exec(sourceId)?.[0];
+  if (!scheme || /[\s\x00-\x1f\x7f-\x9f\\]/.test(sourceId)) return "unsafe";
+  const rest = sourceId.slice(scheme.length);
+  if (!rest || rest.startsWith("/")) return "unsafe";
+  if (!scheme.endsWith("//")) return hasTraversal(rest) ? "unsafe" : "external";
+  const authority = rest.split(/[/?#]/, 1)[0];
+  if (!authority || authority.includes("@")) return "unsafe";
+  try {
+    if (!new URL(sourceId).hostname) return "unsafe";
+  } catch {
+    return "unsafe";
+  }
+  // The raw path is inspected because URL parsing silently resolves `..`.
+  return hasTraversal(rest.slice(authority.length).split(/[?#]/, 1)[0]) ? "unsafe" : "external";
+}
+
+export type SourceProblem = "source_escape" | "source_missing" | "source_unreadable" | "source_too_large";
+
+export interface CorpusFile {
+  /** Identical for every alias of the same file. */
+  key: string;
+  path: string;
+  canonical_source: string;
+}
+
+/** What one read of a file established. `text_problem` explains why requested text is absent. */
+export interface SourceMeasurement {
+  problem?: SourceProblem;
+  sha256?: string;
+  text?: string;
+  text_problem?: "source_too_large" | "binary_source_unparsed";
+}
+
+export interface CorpusReader {
+  resolve(sourceId: string): CorpusFile | { problem: SourceProblem };
+  read(file: CorpusFile, want: { text: boolean; hash: boolean }): SourceMeasurement;
+}
+
+const needsText = (record: BlackboardRecord): boolean =>
+  record.provenance.verification_status === "verified" && Boolean(record.provenance.quote.trim());
+
+/** Grounding that needs no file, or null when only the source file can decide it. */
+function ungroundedByFile(record: BlackboardRecord, hasCorpus: boolean): GroundingResult | null {
+  const { source_id, quote, atlas_ptr, verification_status, file_sha256 } = record.provenance;
+  if (verification_status === "failed") return { grounding: "failed", check_reason: "agent_marked_failed" };
+  const unverified: GroundingResult = { grounding: "unknown", check_reason: "unverified" };
+  if (verification_status !== "verified" || !source_id) return unverified;
+  const kind = classifySource(source_id);
+  if (kind === "external") return { grounding: "declared", check_reason: "external_source" };
+  if (kind === "unsafe") return { grounding: "failed", check_reason: "source_escape" };
+  if (!quote && !atlas_ptr && file_sha256 === undefined) return unverified;
+  if (!hasCorpus) return { grounding: "declared", check_reason: "self_declared_no_corpus_check" };
+  if (!quote.trim() && file_sha256 === undefined) return { grounding: "declared", check_reason: "no_quote_to_verify" };
+  return null;
+}
+
+/** Grounds one record against its measured file. `text` is the measurement's text, already normalized. */
+function groundAgainstFile(
+  record: BlackboardRecord,
+  measured: SourceMeasurement,
+  text: string | undefined,
+  canonicalSource?: string,
+): GroundingResult {
+  const expected = record.provenance.file_sha256;
+  const { problem } = measured;
+  if (problem) {
+    const grounding = problem === "source_escape" || problem === "source_missing" ? "failed" : "declared";
+    return { grounding, check_reason: problem };
+  }
+  if (expected !== undefined && measured.sha256 !== expected) return { grounding: "failed", check_reason: "source_changed" };
+  if (text === undefined || !needsText(record)) {
+    return { grounding: "declared", check_reason: expected !== undefined ? "file_hash_matched" : measured.text_problem! };
+  }
+  return text.includes(normalizeWhitespace(record.provenance.quote))
+    ? { grounding: "verified", check_reason: "file_quote_verified", canonical_source: canonicalSource }
+    : { grounding: "failed", check_reason: "quote_mismatch" };
+}
+
+function checkFile(expected: string, measured: SourceMeasurement): FileCheck {
+  if (measured.problem) return { file_status: measured.problem === "source_missing" ? "missing" : "unchecked" };
+  return { file_status: measured.sha256 === expected ? "matched" : "changed", actual_sha256: measured.sha256 };
+}
+
+/**
+ * Grounds every record; a null corpus means none is available. Only a quote found in its source is ever
+ * "verified". A recorded hash is measured whatever the agent declared.
  */
 export function groundRecords(
   records: BlackboardRecord[],
-  readSource: ((sourceId: string) => LoadedCorpusSource | GroundingResult) | null,
+  corpus: CorpusReader | null,
 ): Map<BlackboardRecord, GroundingResult> {
   const results = new Map<BlackboardRecord, GroundingResult>();
-  const quotedBySource = new Map<string, BlackboardRecord[]>();
+  const resolved = new Map<string, CorpusFile | { problem: SourceProblem }>();
+  const byFile = new Map<string, { file: CorpusFile; records: BlackboardRecord[] }>();
+  const settle = (record: BlackboardRecord, measured: SourceMeasurement, text?: string, canonicalSource?: string) => {
+    const declared = ungroundedByFile(record, true);
+    const against = groundAgainstFile(record, measured, text, canonicalSource);
+    // An undeclared record stays unknown unless its recorded identity is contradicted.
+    const result = !declared || declared.grounding === "unknown" && against.grounding === "failed" ? against : declared;
+    const expected = record.provenance.file_sha256;
+    results.set(record, expected === undefined ? result : { ...result, file_check: checkFile(expected, measured) });
+  };
   for (const record of records) {
-    const { source_id, quote, atlas_ptr, verification_status } = record.provenance;
-    if (verification_status === "failed") {
-      results.set(record, { grounding: "failed", check_reason: "agent_marked_failed" });
-    } else if (verification_status !== "verified" || !source_id || (!quote && !atlas_ptr)) {
-      results.set(record, { grounding: "unknown", check_reason: "unverified" });
-    } else if (!readSource) {
-      results.set(record, { grounding: "declared", check_reason: "self_declared_no_corpus_check" });
-    } else if (!quote.trim()) {
-      results.set(record, { grounding: "declared", check_reason: "no_quote_to_verify" });
+    const { source_id, file_sha256 } = record.provenance;
+    const hashed = file_sha256 !== undefined;
+    const known = ungroundedByFile(record, corpus !== null);
+    if (known && !(hashed && corpus && source_id && classifySource(source_id) === "local")) {
+      results.set(record, hashed ? { ...known, file_check: { file_status: "unchecked" } } : known);
+      continue;
+    }
+    let file = resolved.get(source_id);
+    if (!file) resolved.set(source_id, file = corpus!.resolve(source_id));
+    if ("problem" in file) {
+      settle(record, file);
     } else {
-      quotedBySource.set(source_id, [...(quotedBySource.get(source_id) || []), record]);
+      const group = byFile.get(file.key);
+      if (group) group.records.push(record);
+      else byFile.set(file.key, { file, records: [record] });
     }
   }
-  // Each source is read once and released before the next, however many records quote it.
-  for (const [sourceId, quoted] of quotedBySource) {
-    const source = readSource!(sourceId);
-    const loaded = "text" in source ? source : null;
-    const text = loaded ? normalizeWhitespace(loaded.text) : "";
-    for (const record of quoted) {
-      results.set(record, !loaded ? source as GroundingResult
-        : text.includes(normalizeWhitespace(record.provenance.quote))
-          ? { grounding: "verified", check_reason: "file_quote_verified", canonical_source: loaded.canonical_source }
-          : { grounding: "failed", check_reason: "quote_mismatch" });
-    }
+  // Each file is read once and released before the next, however many records or aliases refer to it.
+  for (const { file, records: group } of byFile.values()) {
+    const measured = corpus!.read(file, {
+      text: group.some(needsText),
+      hash: group.some(record => record.provenance.file_sha256 !== undefined),
+    });
+    const text = measured.text === undefined ? undefined : normalizeWhitespace(measured.text);
+    for (const record of group) settle(record, measured, text, file.canonical_source);
   }
   return results;
+}
+
+/** Records whose own state allows them to support a conclusion, before their dependencies are considered. */
+function canSupport(record: BlackboardRecord): boolean {
+  return record.status === "active" && !COORDINATION_TYPES.has(record.type) && record.standing !== "hypothesis";
+}
+
+/**
+ * Finds the records whose closure_basis is nonempty and sound all the way down to verified quotes.
+ * Bottom-up and iterative: a record is decided once all of its dependencies are, so members of a cycle and
+ * everything resting on one are never decided and never sound. Links are navigation, not evidence.
+ */
+function recordsWithSoundBasis(records: BlackboardRecord[], groundings: Map<BlackboardRecord, GroundingResult>): Set<BlackboardRecord> {
+  const byId = new Map(records.map(record => [record.id, record]));
+  const dependents = new Map<BlackboardRecord, BlackboardRecord[]>();
+  const undecided = new Map<BlackboardRecord, number>();
+  const broken = new Set<BlackboardRecord>();
+  for (const record of records) {
+    const basis = new Set(record.closure_basis);
+    undecided.set(record, basis.size);
+    for (const id of basis) {
+      const dependency = byId.get(id);
+      if (!dependency) continue; // Never decided, so neither is anything resting on it.
+      const list = dependents.get(dependency);
+      if (list) list.push(record);
+      else dependents.set(dependency, [record]);
+    }
+  }
+  const sound = new Set<BlackboardRecord>();
+  const ready = records.filter(record => !record.closure_basis.length);
+  while (ready.length) {
+    const record = ready.pop()!;
+    const direct = groundings.get(record)!;
+    const hasSoundBasis = record.closure_basis.length > 0 && !broken.has(record);
+    if (hasSoundBasis) sound.add(record);
+    const supports = canSupport(record) && direct.grounding !== "failed" && (hasSoundBasis
+      || !record.closure_basis.length && direct.grounding === "verified" && direct.check_reason === "file_quote_verified");
+    for (const dependent of dependents.get(record) || []) {
+      if (!supports) broken.add(dependent);
+      const remaining = undecided.get(dependent)! - 1;
+      undecided.set(dependent, remaining);
+      if (!remaining) ready.push(dependent);
+    }
+  }
+  return sound;
+}
+
+export function summarizeGrounding(
+  board: Blackboard,
+  groundings: Map<BlackboardRecord, GroundingResult>,
+): GroundingSummary {
+  const sound = recordsWithSoundBasis(board.records, groundings);
+  const counted = board.records.filter(record => !COORDINATION_TYPES.has(record.type) && activeEnough(record));
+  const isUnknown = (record: BlackboardRecord) => groundings.get(record)!.grounding === "unknown";
+  const ungrounded = counted.filter(record => !canSupport(record)
+    || (record.closure_basis.length ? !sound.has(record) : isUnknown(record)));
+  const blocked = new Set(ungrounded);
+  const supported = counted.filter(record => isUnknown(record) && !blocked.has(record));
+  const has = (grounding: Grounding) => counted.some(record => groundings.get(record)!.grounding === grounding);
+  const ids = (records: BlackboardRecord[]) => [...new Set(records.map(record => record.id))];
+  return {
+    grounding_status: has("failed") ? "failed"
+      : !counted.length || ungrounded.length ? "unknown"
+        : has("declared") ? "declared"
+          : supported.length ? "supported" : "verified",
+    supported_by_verified: ids(supported),
+    ungrounded_record_ids: ids(ungrounded),
+  };
+}
+
+/** Confirmed drift from recorded hashes, and the active decisions resting on it. Advisory: nothing is reopened. */
+export function measureStaleness(
+  board: Blackboard,
+  groundings: Map<BlackboardRecord, GroundingResult>,
+): StalenessSummary {
+  const records = board.records.filter(record => !COORDINATION_TYPES.has(record.type));
+  const stale = records.filter(record =>
+    ["changed", "missing"].includes(groundings.get(record)!.file_check?.file_status || ""));
+  const dependents = new Map<string, BlackboardRecord[]>();
+  for (const record of records) {
+    for (const id of new Set(record.closure_basis)) {
+      const list = dependents.get(id);
+      if (list) list.push(record);
+      else dependents.set(id, [record]);
+    }
+  }
+  // Inactive intermediates are followed too: history must not hide a stale dependency.
+  const affected = new Set(stale);
+  for (const record of affected) {
+    for (const dependent of dependents.get(record.id) || []) affected.add(dependent);
+  }
+  return {
+    stale_records: stale.map(record => {
+      const { source_id, locator, file_sha256 } = record.provenance;
+      const { file_status, actual_sha256 } = groundings.get(record)!.file_check!;
+      return {
+        record_id: record.id,
+        source_id,
+        ...(locator !== undefined ? { locator } : {}),
+        expected_sha256: file_sha256!,
+        ...(actual_sha256 !== undefined ? { actual_sha256 } : {}),
+        reason: file_status === "missing" ? "source_missing" : "source_changed",
+      };
+    }),
+    stale_reopen_candidates: [...new Set(records
+      .filter(record => record.type === "decision" && record.status === "active" && affected.has(record))
+      .map(record => record.id))],
+  };
 }
 
 export function outstandingWork(board: Blackboard) {

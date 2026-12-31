@@ -5,6 +5,8 @@ import {
   mkdirSync,
   mkdtempSync,
   readFileSync,
+  readdirSync,
+  rmSync,
   symlinkSync,
   utimesSync,
   writeFileSync,
@@ -39,11 +41,40 @@ export async function runSecurity(serverPath, label = "compiled server") {
     appendFileSync(events, '{"event_id":"partial"');
     await client.close();
     client = await makeClient(serverPath, project);
+    // bb_check replays the committed prefix without repairing the log or touching any other file.
+    const contents = dir => readdirSync(dir).sort().map(name => [name, readFileSync(join(dir, name), "utf8")]);
+    const interrupted = contents(boardDir);
+    assert.equal((await client.ok("bb_check", { blackboard_id: "recovery" })).revision, 2);
+    assert.deepEqual(contents(boardDir), interrupted);
     const recovered = await client.ok("bb_packet", { blackboard_id: "recovery" });
     assert.equal(recovered.revision, 2);
     assert(!readFileSync(events, "utf8").includes("partial"));
     await record(client, "recovery", "after-crash");
     assert.equal((await client.ok("bb_packet", { blackboard_id: "recovery" })).revision, 3);
+
+    // It needs no lock, so a live writer's lock neither blocks it nor is removed.
+    const heldLock = join(boardDir, ".lock");
+    writeFileSync(heldLock, JSON.stringify({ token: "held", pid: process.pid, hostname: hostname() }));
+    const held = contents(boardDir);
+    assert.equal((await client.ok("bb_check", { blackboard_id: "recovery" })).revision, 3);
+    assert.deepEqual(contents(boardDir), held);
+    rmSync(heldLock);
+
+    // A complete final event without its newline is committed; a malformed earlier one is still an error.
+    const committed = readFileSync(events, "utf8");
+    for (const [id, log, code] of [
+      ["no-newline", committed.trimEnd(), undefined], ["corrupt", committed.replace("\n", "x\n"), "event_log_corrupt"],
+    ]) {
+      const dir = join(project, ".blackboard", id);
+      mkdirSync(dir);
+      writeFileSync(join(dir, "events.jsonl"), log.replaceAll('"recovery"', `"${id}"`));
+      const seeded = contents(dir);
+      const { payload } = await client.call("bb_check", { blackboard_id: id });
+      assert.deepEqual([payload.revision, payload.error?.code], [code ? undefined : 3, code]);
+      assert.deepEqual(contents(dir), seeded);
+    }
+    assert.equal((await client.call("bb_check", { blackboard_id: "check-miss" })).payload.error.code, "not_found");
+    assert(!existsSync(join(project, ".blackboard", "check-miss")));
 
     const lock = join(boardDir, ".lock");
     writeFileSync(lock, JSON.stringify({ token: "stale", pid: 99999999 }));
@@ -110,6 +141,10 @@ export async function runSecurity(serverPath, label = "compiled server") {
       if (schemaVersion === 1) legacy.entries = entries;
       else legacy.records = entries;
       writeFileSync(join(project, ".blackboard", id, "state.json"), JSON.stringify(legacy));
+      const legacyFiles = contents(join(project, ".blackboard", id));
+      const legacyCheck = await client.ok("bb_check", { blackboard_id: id });
+      assert.deepEqual([legacyCheck.revision, legacyCheck.evidence.length], [1, 2]);
+      assert.deepEqual(contents(join(project, ".blackboard", id)), legacyFiles);
       const migrated = await client.ok("bb_packet", { blackboard_id: id });
       assert.equal(migrated.snapshot.schema_version, 3);
       assert.equal(migrated.snapshot.next_record_num, 3);
@@ -160,7 +195,17 @@ export async function runSecurity(serverPath, label = "compiled server") {
       blackboard_id: "escape", idempotency_key: "bad-standing", content: "x", standing: xss,
     }).catch(() => null);
     assert.notEqual(rejected?.payload.ok, true);
-    const escapedHtml = readFileSync((await client.ok("bb_export", { blackboard_id: "escape" })).html_path, "utf8");
+    await record(client, "escape", "escape-source", {
+      provenance: { source_id: "https://example.org/<img>?a=1&b=2", locator: xss, verification_status: "verified" },
+    });
+    await record(client, "escape", "escape-stale", { provenance: { source_id: xss, file_sha256: "0".repeat(64) } });
+    const escapeExport = await client.ok("bb_export", { blackboard_id: "escape" });
+    assert.equal(JSON.parse(readFileSync(escapeExport.receipt_json_path, "utf8")).sha256, escapeExport.sha256);
+    assert.equal((await client.ok("bb_packet", { blackboard_id: "escape" })).packet_id, escapeExport.sha256);
+    const escapedHtml = readFileSync(escapeExport.html_path, "utf8");
+    assert(escapedHtml.includes("<dt>Source</dt><dd>https://example.org/&lt;img&gt;?a=1&amp;b=2</dd>"));
+    assert(escapedHtml.includes("<dt>Locator</dt><dd>&lt;img src=x onerror=alert(1)&gt;</dd>"));
+    assert(escapedHtml.includes(`<dt>Recorded file SHA-256</dt><dd>${"0".repeat(64)}</dd>`));
     assert(!escapedHtml.includes("<img") && !escapedHtml.includes("</script><b>"));
     assert(escapedHtml.includes('<span class="badge">&lt;img src=x onerror=alert(1)&gt;</span>'));
     assert(escapedHtml.includes('<span class="badge">derived</span>'));
@@ -174,12 +219,28 @@ export async function runSecurity(serverPath, label = "compiled server") {
     assert(!idHtml.includes("<img"));
     assert(idHtml.includes("<dt>Unresolved challenges (1)</dt><dd>&lt;img"));
 
+    await client.ok("bb_open", { id: "malformed-events", atlas: { corpus_dir: "c", gen_cursor: "1" } });
+    const badEventsPath = join(project, ".blackboard", "malformed-events", "events.jsonl");
+    const goodEvents = readFileSync(badEventsPath, "utf8");
+    writeFileSync(badEventsPath, `${goodEvents}${JSON.stringify({
+      event_id: "bad-atlas-1", revision: 2, idempotency_key: "k-bad-atlas",
+      action: "update_atlas", request_hash: "h1", payload: { atlas: null }, created_at: "2026-01-01T00:00:00.000Z",
+    })}\n`, "utf8");
+    const badAtlasCheck = await client.call("bb_check", { blackboard_id: "malformed-events" });
+    assert.equal(badAtlasCheck.payload.error.code, "event_log_corrupt");
+    writeFileSync(badEventsPath, `${goodEvents}${JSON.stringify({
+      event_id: "bad-action-1", revision: 2, idempotency_key: "k-bad-action",
+      action: "bogus_action", request_hash: "h2", payload: {}, created_at: "2026-01-01T00:00:00.000Z",
+    })}\n`, "utf8");
+    const badActionCheck = await client.call("bb_check", { blackboard_id: "malformed-events" });
+    assert.equal(badActionCheck.payload.error.code, "event_log_corrupt");
+
     await client.ok("bb_open", { id: "export-link" });
     const exportOutside = mkdtempSync(join(tmpdir(), "bb-export-outside-"));
     symlinkSync(exportOutside, join(project, ".blackboard", "export-link", "exports"), "junction");
     const exportRejected = await client.call("bb_export", { blackboard_id: "export-link" });
     assert.equal(exportRejected.payload.error.code, "path_escape");
-    console.log(`${label} security: reserved IDs, read misses, junctions, stale locks, partial-line recovery, v1/v2 migration dependencies, frozen legacy types, and HTML escaping passed`);
+    console.log(`${label} security: reserved IDs, read misses, junctions, stale locks, partial-line recovery, read-only checks, v1/v2 migration dependencies, frozen legacy types, and HTML escaping passed`);
   } finally {
     await client.close();
   }

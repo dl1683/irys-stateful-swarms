@@ -21119,6 +21119,16 @@ var RECORD_TYPES = /* @__PURE__ */ new Set([
   "question",
   "handoff"
 ]);
+var EVENT_ACTIONS = /* @__PURE__ */ new Set([
+  "open",
+  "record",
+  "challenge",
+  "withdraw",
+  "dispute",
+  "resolve",
+  "update_atlas",
+  "legacy_migration"
+]);
 var LEGACY_RECORD_TYPES = /* @__PURE__ */ new Set(["claim", "decision", "challenge", "resolution", "observation"]);
 var COORDINATION_TYPES = /* @__PURE__ */ new Set(["question", "handoff"]);
 var STANDINGS = ["established", "derived", "hypothesis"];
@@ -21146,6 +21156,7 @@ function makeRecord(payload, event, id, forcedType) {
   const provenance = payload.provenance || {};
   const verification = ["verified", "failed", "unknown"].includes(String(provenance.verification_status)) ? String(provenance.verification_status) : "unknown";
   const standing = STANDINGS.find((item) => item === payload.standing);
+  const { file_sha256, locator } = provenance;
   return {
     id,
     type,
@@ -21158,7 +21169,9 @@ function makeRecord(payload, event, id, forcedType) {
       source_id: String(provenance.source_id || ""),
       quote: String(provenance.quote || ""),
       atlas_ptr: String(provenance.atlas_ptr || ""),
-      verification_status: verification
+      verification_status: verification,
+      ...typeof file_sha256 === "string" ? { file_sha256 } : {},
+      ...typeof locator === "string" ? { locator } : {}
     },
     closure_basis: strings(payload.closure_basis),
     evidence_refs: strings(payload.evidence_refs),
@@ -21189,8 +21202,12 @@ function targetRecord(board, payload) {
   if (!record2) throw new Error(`Record not found: ${id}`);
   return record2;
 }
+function parseAtlas(value) {
+  if (!value || typeof value !== "object") return null;
+  const atlas = value;
+  return { corpus_dir: String(atlas.corpus_dir || ""), gen_cursor: String(atlas.gen_cursor || "") };
+}
 function createBoard(payload, event) {
-  const atlas = payload.atlas && typeof payload.atlas === "object" ? payload.atlas : null;
   const tags = normalizeTags(payload.tags);
   return {
     schema_version: SCHEMA_VERSION,
@@ -21198,10 +21215,7 @@ function createBoard(payload, event) {
     task: String(payload.task || ""),
     constraints: strings(payload.constraints),
     ...tags.length ? { tags } : {},
-    atlas: atlas ? {
-      corpus_dir: String(atlas.corpus_dir || ""),
-      gen_cursor: String(atlas.gen_cursor || "")
-    } : null,
+    atlas: parseAtlas(payload.atlas),
     revision: event.revision,
     next_record_num: 1,
     records: [],
@@ -21240,6 +21254,15 @@ function applyEvent(board, event) {
   next.revision = event.revision;
   next.updated_at = event.created_at;
   next.last_event_id = event.event_id;
+  if (event.action === "update_atlas") {
+    const atlas = parseAtlas(event.payload.atlas);
+    if (!atlas || !atlas.gen_cursor.trim()) throw new Error("Malformed update_atlas event");
+    if (next.atlas?.corpus_dir.trim() && next.atlas.corpus_dir !== atlas.corpus_dir) {
+      throw new Error("Atlas corpus_dir mismatch in event log");
+    }
+    next.atlas = atlas;
+    return next;
+  }
   if (event.action === "record") {
     next.records.push(makeRecord(event.payload, event, nextRecordId(next)));
   } else if (event.action === "challenge") {
@@ -21282,6 +21305,8 @@ function applyEvent(board, event) {
         }
       }
     }
+  } else {
+    throw new Error(`Unknown event action: ${String(event.action)}`);
   }
   reopenDecisions(next, event);
   return next;
@@ -21347,32 +21372,187 @@ function migrateLegacy(snapshot, event) {
   return base;
 }
 var normalizeWhitespace = (text) => text.replace(/\s+/g, " ").trim();
-function groundRecords(records, readSource) {
+var EXTERNAL_SCHEME = /^(?:https?:\/\/|doi:|urn:|arxiv:)/i;
+var URI_LIKE = /^[\s\x00-\x1f\x7f]*(?:(?:https?|doi|urn|arxiv|file):|[a-z][a-z0-9+.-]*:\/\/)/i;
+var MAX_ENCODING_DEPTH = 8;
+function hasTraversal(path) {
+  if (/%(?![0-9a-f]{2})/i.test(path)) return true;
+  let decoded = path;
+  for (let depth = 0; depth < MAX_ENCODING_DEPTH; depth++) {
+    if (decoded.split(/[\\/]/).includes("..")) return true;
+    const next = decoded.replace(/%([0-7][0-9a-f])/gi, (_, hex) => String.fromCharCode(parseInt(hex, 16)));
+    if (next === decoded) return false;
+    decoded = next;
+  }
+  return true;
+}
+function classifySource(sourceId) {
+  if (!URI_LIKE.test(sourceId)) return "local";
+  const scheme = EXTERNAL_SCHEME.exec(sourceId)?.[0];
+  if (!scheme || /[\s\x00-\x1f\x7f-\x9f\\]/.test(sourceId)) return "unsafe";
+  const rest = sourceId.slice(scheme.length);
+  if (!rest || rest.startsWith("/")) return "unsafe";
+  if (!scheme.endsWith("//")) return hasTraversal(rest) ? "unsafe" : "external";
+  const authority = rest.split(/[/?#]/, 1)[0];
+  if (!authority || authority.includes("@")) return "unsafe";
+  try {
+    if (!new URL(sourceId).hostname) return "unsafe";
+  } catch {
+    return "unsafe";
+  }
+  return hasTraversal(rest.slice(authority.length).split(/[?#]/, 1)[0]) ? "unsafe" : "external";
+}
+var needsText = (record2) => record2.provenance.verification_status === "verified" && Boolean(record2.provenance.quote.trim());
+function ungroundedByFile(record2, hasCorpus) {
+  const { source_id, quote, atlas_ptr, verification_status, file_sha256 } = record2.provenance;
+  if (verification_status === "failed") return { grounding: "failed", check_reason: "agent_marked_failed" };
+  const unverified = { grounding: "unknown", check_reason: "unverified" };
+  if (verification_status !== "verified" || !source_id) return unverified;
+  const kind = classifySource(source_id);
+  if (kind === "external") return { grounding: "declared", check_reason: "external_source" };
+  if (kind === "unsafe") return { grounding: "failed", check_reason: "source_escape" };
+  if (!quote && !atlas_ptr && file_sha256 === void 0) return unverified;
+  if (!hasCorpus) return { grounding: "declared", check_reason: "self_declared_no_corpus_check" };
+  if (!quote.trim() && file_sha256 === void 0) return { grounding: "declared", check_reason: "no_quote_to_verify" };
+  return null;
+}
+function groundAgainstFile(record2, measured, text, canonicalSource) {
+  const expected = record2.provenance.file_sha256;
+  const { problem } = measured;
+  if (problem) {
+    const grounding = problem === "source_escape" || problem === "source_missing" ? "failed" : "declared";
+    return { grounding, check_reason: problem };
+  }
+  if (expected !== void 0 && measured.sha256 !== expected) return { grounding: "failed", check_reason: "source_changed" };
+  if (text === void 0 || !needsText(record2)) {
+    return { grounding: "declared", check_reason: expected !== void 0 ? "file_hash_matched" : measured.text_problem };
+  }
+  return text.includes(normalizeWhitespace(record2.provenance.quote)) ? { grounding: "verified", check_reason: "file_quote_verified", canonical_source: canonicalSource } : { grounding: "failed", check_reason: "quote_mismatch" };
+}
+function checkFile(expected, measured) {
+  if (measured.problem) return { file_status: measured.problem === "source_missing" ? "missing" : "unchecked" };
+  return { file_status: measured.sha256 === expected ? "matched" : "changed", actual_sha256: measured.sha256 };
+}
+function groundRecords(records, corpus) {
   const results = /* @__PURE__ */ new Map();
-  const quotedBySource = /* @__PURE__ */ new Map();
+  const resolved = /* @__PURE__ */ new Map();
+  const byFile = /* @__PURE__ */ new Map();
+  const settle = (record2, measured, text, canonicalSource) => {
+    const declared = ungroundedByFile(record2, true);
+    const against = groundAgainstFile(record2, measured, text, canonicalSource);
+    const result = !declared || declared.grounding === "unknown" && against.grounding === "failed" ? against : declared;
+    const expected = record2.provenance.file_sha256;
+    results.set(record2, expected === void 0 ? result : { ...result, file_check: checkFile(expected, measured) });
+  };
   for (const record2 of records) {
-    const { source_id, quote, atlas_ptr, verification_status } = record2.provenance;
-    if (verification_status === "failed") {
-      results.set(record2, { grounding: "failed", check_reason: "agent_marked_failed" });
-    } else if (verification_status !== "verified" || !source_id || !quote && !atlas_ptr) {
-      results.set(record2, { grounding: "unknown", check_reason: "unverified" });
-    } else if (!readSource) {
-      results.set(record2, { grounding: "declared", check_reason: "self_declared_no_corpus_check" });
-    } else if (!quote.trim()) {
-      results.set(record2, { grounding: "declared", check_reason: "no_quote_to_verify" });
+    const { source_id, file_sha256 } = record2.provenance;
+    const hashed = file_sha256 !== void 0;
+    const known = ungroundedByFile(record2, corpus !== null);
+    if (known && !(hashed && corpus && source_id && classifySource(source_id) === "local")) {
+      results.set(record2, hashed ? { ...known, file_check: { file_status: "unchecked" } } : known);
+      continue;
+    }
+    let file = resolved.get(source_id);
+    if (!file) resolved.set(source_id, file = corpus.resolve(source_id));
+    if ("problem" in file) {
+      settle(record2, file);
     } else {
-      quotedBySource.set(source_id, [...quotedBySource.get(source_id) || [], record2]);
+      const group = byFile.get(file.key);
+      if (group) group.records.push(record2);
+      else byFile.set(file.key, { file, records: [record2] });
     }
   }
-  for (const [sourceId, quoted] of quotedBySource) {
-    const source = readSource(sourceId);
-    const loaded = "text" in source ? source : null;
-    const text = loaded ? normalizeWhitespace(loaded.text) : "";
-    for (const record2 of quoted) {
-      results.set(record2, !loaded ? source : text.includes(normalizeWhitespace(record2.provenance.quote)) ? { grounding: "verified", check_reason: "file_quote_verified", canonical_source: loaded.canonical_source } : { grounding: "failed", check_reason: "quote_mismatch" });
-    }
+  for (const { file, records: group } of byFile.values()) {
+    const measured = corpus.read(file, {
+      text: group.some(needsText),
+      hash: group.some((record2) => record2.provenance.file_sha256 !== void 0)
+    });
+    const text = measured.text === void 0 ? void 0 : normalizeWhitespace(measured.text);
+    for (const record2 of group) settle(record2, measured, text, file.canonical_source);
   }
   return results;
+}
+function canSupport(record2) {
+  return record2.status === "active" && !COORDINATION_TYPES.has(record2.type) && record2.standing !== "hypothesis";
+}
+function recordsWithSoundBasis(records, groundings) {
+  const byId = new Map(records.map((record2) => [record2.id, record2]));
+  const dependents = /* @__PURE__ */ new Map();
+  const undecided = /* @__PURE__ */ new Map();
+  const broken = /* @__PURE__ */ new Set();
+  for (const record2 of records) {
+    const basis = new Set(record2.closure_basis);
+    undecided.set(record2, basis.size);
+    for (const id of basis) {
+      const dependency = byId.get(id);
+      if (!dependency) continue;
+      const list = dependents.get(dependency);
+      if (list) list.push(record2);
+      else dependents.set(dependency, [record2]);
+    }
+  }
+  const sound = /* @__PURE__ */ new Set();
+  const ready = records.filter((record2) => !record2.closure_basis.length);
+  while (ready.length) {
+    const record2 = ready.pop();
+    const direct = groundings.get(record2);
+    const hasSoundBasis = record2.closure_basis.length > 0 && !broken.has(record2);
+    if (hasSoundBasis) sound.add(record2);
+    const supports = canSupport(record2) && direct.grounding !== "failed" && (hasSoundBasis || !record2.closure_basis.length && direct.grounding === "verified" && direct.check_reason === "file_quote_verified");
+    for (const dependent of dependents.get(record2) || []) {
+      if (!supports) broken.add(dependent);
+      const remaining = undecided.get(dependent) - 1;
+      undecided.set(dependent, remaining);
+      if (!remaining) ready.push(dependent);
+    }
+  }
+  return sound;
+}
+function summarizeGrounding(board, groundings) {
+  const sound = recordsWithSoundBasis(board.records, groundings);
+  const counted = board.records.filter((record2) => !COORDINATION_TYPES.has(record2.type) && activeEnough(record2));
+  const isUnknown = (record2) => groundings.get(record2).grounding === "unknown";
+  const ungrounded = counted.filter((record2) => !canSupport(record2) || (record2.closure_basis.length ? !sound.has(record2) : isUnknown(record2)));
+  const blocked = new Set(ungrounded);
+  const supported = counted.filter((record2) => isUnknown(record2) && !blocked.has(record2));
+  const has = (grounding) => counted.some((record2) => groundings.get(record2).grounding === grounding);
+  const ids = (records) => [...new Set(records.map((record2) => record2.id))];
+  return {
+    grounding_status: has("failed") ? "failed" : !counted.length || ungrounded.length ? "unknown" : has("declared") ? "declared" : supported.length ? "supported" : "verified",
+    supported_by_verified: ids(supported),
+    ungrounded_record_ids: ids(ungrounded)
+  };
+}
+function measureStaleness(board, groundings) {
+  const records = board.records.filter((record2) => !COORDINATION_TYPES.has(record2.type));
+  const stale = records.filter((record2) => ["changed", "missing"].includes(groundings.get(record2).file_check?.file_status || ""));
+  const dependents = /* @__PURE__ */ new Map();
+  for (const record2 of records) {
+    for (const id of new Set(record2.closure_basis)) {
+      const list = dependents.get(id);
+      if (list) list.push(record2);
+      else dependents.set(id, [record2]);
+    }
+  }
+  const affected = new Set(stale);
+  for (const record2 of affected) {
+    for (const dependent of dependents.get(record2.id) || []) affected.add(dependent);
+  }
+  return {
+    stale_records: stale.map((record2) => {
+      const { source_id, locator, file_sha256 } = record2.provenance;
+      const { file_status, actual_sha256 } = groundings.get(record2).file_check;
+      return {
+        record_id: record2.id,
+        source_id,
+        ...locator !== void 0 ? { locator } : {},
+        expected_sha256: file_sha256,
+        ...actual_sha256 !== void 0 ? { actual_sha256 } : {},
+        reason: file_status === "missing" ? "source_missing" : "source_changed"
+      };
+    }),
+    stale_reopen_candidates: [...new Set(records.filter((record2) => record2.type === "decision" && record2.status === "active" && affected.has(record2)).map((record2) => record2.id))]
+  };
 }
 function outstandingWork(board) {
   const open = (type) => board.records.filter((record2) => record2.type === type && activeEnough(record2)).map((record2) => record2.id);
@@ -21416,12 +21596,14 @@ import {
   appendFileSync,
   closeSync,
   existsSync,
+  fstatSync,
   fsyncSync,
   linkSync,
   lstatSync,
   mkdirSync,
   openSync,
   readFileSync,
+  readSync,
   readdirSync,
   realpathSync,
   renameSync,
@@ -21438,6 +21620,8 @@ var RESERVED = /^(CON|PRN|AUX|NUL|COM[1-9]|LPT[1-9])$/i;
 var LOCK_WAIT_MS = 1e4;
 var LOCK_STALE_MS = 3e4;
 var MAX_SOURCE_BYTES = 10 * 1024 * 1024;
+var MAX_HASH_BYTES = 512 * 1024 * 1024;
+var HASH_CHUNK_BYTES = 256 * 1024;
 var BINARY_SNIFF_BYTES = 8 * 1024;
 var BINARY_SOURCE = /\.(pdf|docx|xlsx|pptx|png|jpe?g|webp|gif|mp3|wav|mp4|webm|zip)$/i;
 var StoreFailure = class extends Error {
@@ -21719,7 +21903,7 @@ function atomicWrite(path, text) {
 function saveSnapshot(dir, board) {
   atomicWrite(join(dir, "state.json"), JSON.stringify(board, null, 2));
 }
-function parseEvents(dir) {
+function parseEvents(dir, readOnly) {
   const path = join(dir, "events.jsonl");
   if (!existsSync(path)) return { events: [], repaired: false };
   const raw = readFileSync(path, "utf8");
@@ -21735,8 +21919,26 @@ function parseEvents(dir) {
     if (!line.trim()) throw new StoreFailure("event_log_corrupt", "Empty event log line");
     try {
       const event = JSON.parse(line);
-      if (!event.event_id || ids.has(event.event_id)) throw new Error("duplicate event ID");
+      if (!event || typeof event !== "object" || Array.isArray(event)) throw new Error("event must be an object");
+      if (typeof event.event_id !== "string" || !event.event_id.trim() || ids.has(event.event_id)) {
+        throw new Error("invalid or duplicate event ID");
+      }
       if (event.revision !== events.length + 1) throw new Error("non-monotonic revision");
+      if (typeof event.action !== "string" || !EVENT_ACTIONS.has(event.action)) {
+        throw new Error("unknown event action");
+      }
+      if (!event.payload || typeof event.payload !== "object" || Array.isArray(event.payload)) {
+        throw new Error("invalid event payload");
+      }
+      if (typeof event.idempotency_key !== "string" || typeof event.request_hash !== "string" || typeof event.created_at !== "string") {
+        throw new Error("missing required event metadata");
+      }
+      if (event.action === "update_atlas") {
+        const atlas = event.payload.atlas;
+        if (!atlas || typeof atlas !== "object" || Array.isArray(atlas) || typeof atlas.gen_cursor !== "string" || !atlas.gen_cursor.trim() || typeof atlas.corpus_dir !== "string") {
+          throw new Error("malformed update_atlas payload");
+        }
+      }
       ids.add(event.event_id);
       events.push(event);
       offset += Buffer.byteLength(line) + 1;
@@ -21744,25 +21946,25 @@ function parseEvents(dir) {
       if (index !== lines.length - 1) {
         throw new StoreFailure("event_log_corrupt", `Malformed committed event: ${error2}`);
       }
+      if (readOnly) break;
       truncateSync(path, offset);
       repaired = true;
       break;
     }
   }
-  if (!repaired && raw && !raw.endsWith("\n")) {
+  if (!readOnly && !repaired && raw && !raw.endsWith("\n")) {
     appendFileSync(path, "\n", "utf8");
     repaired = true;
   }
   return { events, repaired };
 }
-function recover(dir, id) {
-  const eventsPath = join(dir, "events.jsonl");
+function recover(dir, id, readOnly = false) {
   const statePath = join(dir, "state.json");
-  if (!existsSync(eventsPath) && !existsSync(statePath)) return null;
-  const parsed = parseEvents(dir);
+  const hasState = existsSync(statePath);
+  const parsed = parseEvents(dir, readOnly);
   let events = parsed.events;
   if (!events.length) {
-    if (!existsSync(statePath)) return null;
+    if (!hasState) return null;
     let snapshot;
     try {
       snapshot = JSON.parse(readFileSync(statePath, "utf8"));
@@ -21781,12 +21983,13 @@ function recover(dir, id) {
       payload: { snapshot },
       created_at: (/* @__PURE__ */ new Date()).toISOString()
     };
-    appendEvent(dir, event);
+    if (!readOnly) appendEvent(dir, event);
     events = [event];
   }
   let board = null;
   for (const event of events) board = applyEvent(board, event);
   if (!board || board.id !== id) throw new StoreFailure("snapshot_corrupt", "Blackboard identity mismatch");
+  if (readOnly) return { board, events };
   if (parsed.repaired || events[0].action === "legacy_migration" && !existsSync(statePath)) {
     saveSnapshot(dir, board);
   }
@@ -21844,6 +22047,15 @@ function readBoard(id) {
     return { ok: false, error: publicError(error2) };
   }
 }
+function inspectBoard(id) {
+  const resolved = resolveBoardDir(id);
+  if (!resolved.ok) return resolved;
+  try {
+    return { ok: true, value: recover(resolved.value, id, true)?.board || null };
+  } catch (error2) {
+    return { ok: false, error: publicError(error2) };
+  }
+}
 function transactBoard(id, idempotencyKey, action, payload, validate) {
   const resolved = resolveBoardDir(id);
   if (!resolved.ok) return resolved;
@@ -21885,32 +22097,74 @@ function corpusRoot(board) {
     return null;
   }
 }
-function readCorpusSource(root, sourceId) {
-  const escaped = { grounding: "failed", check_reason: "source_escape" };
-  const missing = { grounding: "failed", check_reason: "source_missing" };
-  if (/^([\\/]|[A-Za-z]:)/.test(sourceId) || sourceId.split(/[\\/]/).includes("..")) return escaped;
+var errorCode = (error2) => error2 && typeof error2 === "object" && "code" in error2 ? String(error2.code) : "";
+function resolveCorpusFile(root, sourceId) {
+  if (/^([\\/]|[A-Za-z]:)/.test(sourceId) || sourceId.split(/[\\/]/).includes("..")) return { problem: "source_escape" };
   try {
     const path = realpathSync(resolve(root, sourceId));
-    if (path !== root && !inside(root, path)) return escaped;
-    const info = statSync(path);
-    if (!info.isFile()) return missing;
-    if (info.size > MAX_SOURCE_BYTES) return { grounding: "declared", check_reason: "source_too_large" };
-    const bytes = readFileSync(path);
-    if (BINARY_SOURCE.test(path) || bytes.subarray(0, BINARY_SNIFF_BYTES).includes(0)) {
-      return { grounding: "declared", check_reason: "binary_source_unparsed" };
-    }
-    return { text: bytes.toString("utf8"), canonical_source: relative(root, path).split(sep).join("/") };
+    if (path !== root && !inside(root, path)) return { problem: "source_escape" };
+    const info = statSync(path, { bigint: true });
+    if (!info.isFile()) return { problem: "source_missing" };
+    return {
+      // Case aliases on case-insensitive filesystems share an inode, so they are read once.
+      key: `${info.dev}:${info.ino}:${path.toLowerCase()}`,
+      path,
+      canonical_source: relative(root, path).split(sep).join("/")
+    };
   } catch (error2) {
-    const code = error2 && typeof error2 === "object" && "code" in error2 ? String(error2.code) : "";
-    if (["EACCES", "EPERM", "EBUSY", "EMFILE", "ENFILE", "EIO"].includes(code)) {
-      return { grounding: "declared", check_reason: "source_unreadable" };
-    }
-    return missing;
+    return {
+      problem: ["ENOENT", "ENOTDIR", "EINVAL", "ENAMETOOLONG", "ERR_INVALID_ARG_VALUE"].includes(errorCode(error2)) ? "source_missing" : "source_unreadable"
+    };
   }
 }
-function measureGrounding(board) {
+function readCorpusFile(file, want) {
+  try {
+    const fd = openSync(file.path, "r");
+    try {
+      const before = fstatSync(fd);
+      if (want.hash && before.size > MAX_HASH_BYTES) return { problem: "source_too_large" };
+      let textProblem = before.size > MAX_SOURCE_BYTES ? "source_too_large" : BINARY_SOURCE.test(file.path) ? "binary_source_unparsed" : void 0;
+      const hash = want.hash ? createHash2("sha256") : null;
+      const keepText = want.text && !textProblem;
+      if (!hash && !keepText) return { text_problem: textProblem };
+      const chunk = Buffer.allocUnsafe(HASH_CHUNK_BYTES);
+      const kept = [];
+      let total = 0;
+      for (let length; (length = readSync(fd, chunk, 0, chunk.length, null)) > 0; ) {
+        total += length;
+        if (total > before.size) return { problem: "source_unreadable" };
+        const bytes = chunk.subarray(0, length);
+        hash?.update(bytes);
+        if (keepText) kept.push(Buffer.from(bytes));
+      }
+      const after = fstatSync(fd);
+      if (total !== before.size || after.size !== before.size || after.mtimeMs !== before.mtimeMs || after.ctimeMs !== before.ctimeMs) {
+        return { problem: "source_unreadable" };
+      }
+      const contents = Buffer.concat(kept);
+      if (contents.subarray(0, BINARY_SNIFF_BYTES).includes(0)) textProblem = "binary_source_unparsed";
+      return {
+        ...hash ? { sha256: hash.digest("hex") } : {},
+        ...keepText && !textProblem ? { text: contents.toString("utf8") } : { text_problem: textProblem }
+      };
+    } finally {
+      closeSync(fd);
+    }
+  } catch (error2) {
+    return { problem: ["ENOENT", "ENOTDIR"].includes(errorCode(error2)) ? "source_missing" : "source_unreadable" };
+  }
+}
+function measureBoard(board) {
   const root = corpusRoot(board);
-  return groundRecords(board.records, root === null ? null : (sourceId) => readCorpusSource(root, sourceId));
+  const groundings = groundRecords(board.records, root === null ? null : {
+    resolve: (sourceId) => resolveCorpusFile(root, sourceId),
+    read: readCorpusFile
+  });
+  return {
+    groundings,
+    summary: summarizeGrounding(board, groundings),
+    staleness: measureStaleness(board, groundings)
+  };
 }
 function listAllBlackboards(tag) {
   const [wantedTag] = normalizeTags([tag]);
@@ -21985,15 +22239,24 @@ function resolveExportDir(id) {
 function escapeHtml(value) {
   return String(value ?? "").replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;").replace(/'/g, "&#39;");
 }
-function renderBlackboardExportHtml(board, groundings) {
+function fileIdentity(check2) {
+  if (!check2) return "no hash recorded";
+  return check2.actual_sha256 ? `${check2.file_status} (${check2.actual_sha256})` : check2.file_status;
+}
+function renderBlackboardExportHtml(board, { groundings, summary, staleness }) {
   const edges = board.records.reduce((sum, record2) => sum + record2.links.length, 0);
   const model = JSON.stringify(board).replace(/&/g, "\\u0026").replace(/</g, "\\u003c").replace(/>/g, "\\u003e").replace(/\u2028/g, "\\u2028").replace(/\u2029/g, "\\u2029");
+  const supported = new Set(summary.supported_by_verified);
   const rows = board.records.map((record2) => `<article class="record" data-search="${escapeHtml(`${record2.content} ${record2.anchors.join(" ")}`.toLowerCase())}">
 <header><strong>${escapeHtml(record2.id)}</strong> <span>${escapeHtml(record2.type)}</span> <span>${escapeHtml(record2.status)}</span>${record2.standing ? ` <span class="badge">${escapeHtml(record2.standing)}</span>` : ""}</header>
 <p>${escapeHtml(record2.content)}</p>
 <details><summary>Evidence and dependencies</summary><dl>
 <dt>Source</dt><dd>${escapeHtml(record2.provenance.source_id || "none")}</dd>
 <dt>Grounding at export</dt><dd>${escapeHtml(groundings.get(record2)?.grounding)} (${escapeHtml(groundings.get(record2)?.check_reason)})</dd>
+<dt>Verified-basis support</dt><dd>${supported.has(record2.id) ? "yes" : "no"}</dd>
+<dt>Recorded file SHA-256</dt><dd>${escapeHtml(record2.provenance.file_sha256 || "none")}</dd>
+<dt>Measured file identity</dt><dd>${escapeHtml(fileIdentity(groundings.get(record2)?.file_check))}</dd>
+<dt>Locator</dt><dd>${escapeHtml(record2.provenance.locator || "none")}</dd>
 <dt>Agent-declared verification</dt><dd>${escapeHtml(record2.provenance.verification_status)}</dd>
 <dt>Quote</dt><dd>${escapeHtml(record2.provenance.quote || "none")}</dd>
 <dt>Atlas pointer</dt><dd>${escapeHtml(record2.provenance.atlas_ptr || "none")}</dd>
@@ -22002,13 +22265,20 @@ function renderBlackboardExportHtml(board, groundings) {
 </dl></details></article>`).join("\n");
   const tags = (board.tags || []).map((tag) => `<span class="badge">${escapeHtml(tag)}</span>`).join(" ");
   const work = outstandingWork(board);
-  const outstanding = [
+  const idList = (sections) => sections.map(([label, ids]) => `<dt>${label} (${ids.length})</dt><dd>${escapeHtml(ids.join(", ") || "none")}</dd>`).join("\n");
+  const outstanding = idList([
     ["Open questions", work.open_questions],
     ["Handoffs", work.handoffs],
     ["Unresolved challenges", work.unresolved_challenges],
     ["Reopened decisions", work.reopened_decisions],
     ["Decisions with hypothesis basis", decisionsWithHypothesisBasis(board)]
-  ].map(([label, ids]) => `<dt>${label} (${ids.length})</dt><dd>${escapeHtml(ids.join(", ") || "none")}</dd>`).join("\n");
+  ]);
+  const measured = idList([
+    ["Supported by verified basis", summary.supported_by_verified],
+    ["Ungrounded records", summary.ungrounded_record_ids],
+    ["Stale sources", staleness.stale_records.map((item) => `${item.record_id}: ${item.source_id} (${item.reason})`)],
+    ["Stale decision candidates", staleness.stale_reopen_candidates]
+  ]);
   const html = `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <title>${escapeHtml(board.task || board.id)} \u2014 Blackboard</title><style>
 body{font:15px system-ui;max-width:1100px;margin:auto;padding:24px;background:#0b1017;color:#e7edf5}header.meta{color:#9fb0c3}
@@ -22022,6 +22292,10 @@ ${tags ? `<p class="tags">Tags: ${tags}</p>
 ` : ""}<section class="outstanding"><h2>Outstanding work</h2><dl>
 ${outstanding}
 </dl></section>
+<section class="measurement"><h2>Evidence at export</h2><dl>
+<dt>Aggregate grounding</dt><dd>${escapeHtml(summary.grounding_status)}</dd>
+${measured}
+</dl></section>
 <label for="filter">Filter records</label><input id="filter" type="search" placeholder="Text or anchor"><main id="records">${rows}</main>
 <script>const board=${model};const filter=document.getElementById("filter");filter.addEventListener("input",()=>{const q=filter.value.trim().toLowerCase();document.querySelectorAll(".record").forEach(el=>{el.hidden=q&&!el.dataset.search.includes(q)})});</script>
 </body></html>`;
@@ -22029,7 +22303,7 @@ ${outstanding}
 }
 
 // src/index.ts
-var VERSION = "1.1.0";
+var VERSION = "1.2.0";
 var server = new McpServer(
   { name: "blackboard", version: VERSION },
   { instructions: "Persistent event-sourced blackboard recording and measurement." }
@@ -22044,23 +22318,58 @@ function failure(error2) {
     content: [{ type: "text", text: JSON.stringify({ ok: false, error: normalized }) }]
   };
 }
-function requiredBoard(id) {
-  const loaded = readBoard(id);
+function requiredBoard(id, read = readBoard) {
+  const loaded = read(id);
   if (!loaded.ok) throw loaded.error;
   if (!loaded.value) throw { code: "not_found", message: "Blackboard not found" };
   return loaded.value;
+}
+function withoutUndefined(fields) {
+  return Object.fromEntries(Object.entries(fields).filter(([, value]) => value !== void 0));
 }
 var atlasSchema = external_exports.object({ corpus_dir: external_exports.string(), gen_cursor: external_exports.string() });
 var provenanceSchema = external_exports.object({
   source_id: external_exports.string().optional(),
   quote: external_exports.string().optional(),
   atlas_ptr: external_exports.string().optional(),
-  verification_status: external_exports.enum(["verified", "failed", "unknown"]).optional()
+  verification_status: external_exports.enum(["verified", "failed", "unknown"]).optional(),
+  file_sha256: external_exports.string().regex(/^[0-9a-f]{64}$/i).transform((hash) => hash.toLowerCase()).optional().describe("SHA-256 of the local corpus file's bytes; bb_check reports when the file no longer matches."),
+  locator: external_exports.string().trim().min(1).optional().describe("Position within the source, such as a page, section, or time range. Stored, not interpreted.")
 });
 var linkSchema = external_exports.object({ target_id: external_exports.string(), kind: external_exports.string().optional() });
+function openedPayload(board, created) {
+  return {
+    blackboard_id: board.id,
+    created,
+    revision: board.revision,
+    constraints: board.constraints,
+    constraint_entries: board.constraints.map((text, index) => ({ constraint_id: `constraint_${index + 1}`, text })),
+    tags: board.tags || [],
+    atlas: board.atlas,
+    ...outstandingWork(board)
+  };
+}
+function updateAtlas({ mode, id, atlas, idempotency_key, rejected }) {
+  const invalid = (message) => ({ code: "invalid_atlas_update", message });
+  if (mode === "list") throw invalid("update_atlas cannot be combined with list mode");
+  if (!id) throw { code: "invalid_id", message: "id is required in open mode" };
+  const extra = Object.keys(withoutUndefined(rejected));
+  if (extra.length) throw invalid(`update_atlas cannot be combined with: ${extra.join(", ")}`);
+  if (!atlas?.gen_cursor.trim()) throw invalid("update_atlas requires atlas with a nonblank gen_cursor");
+  if (!idempotency_key?.trim()) throw { code: "invalid_idempotency_key", message: "update_atlas requires a nonblank idempotency_key" };
+  const transaction = transactBoard(id, idempotency_key, "update_atlas", { atlas }, (board2) => {
+    const bound = board2.atlas?.corpus_dir;
+    if (bound?.trim() && bound !== atlas.corpus_dir) {
+      throw { code: "atlas_corpus_mismatch", message: "atlas.corpus_dir differs from the board's recorded corpus" };
+    }
+  });
+  if (!transaction.ok) return failure(transaction.error);
+  const { board, event, deduped } = transaction.value;
+  return success({ ...openedPayload(board, false), event_id: event.event_id, deduped });
+}
 server.tool(
   "bb_open",
-  "Open an existing board without changing it (creation fields are then ignored), create a stable board ID, or list boards newest first (mode='list', optionally filtered by tag). Opening returns constraint IDs and outstanding work.",
+  "Open an existing board without changing it (creation fields are then ignored), create a stable board ID, or list boards newest first (mode='list', optionally filtered by tag). Opening returns constraint IDs and outstanding work. With update_atlas=true, instead record new atlas metadata on an existing board (requires atlas and idempotency_key).",
   {
     mode: external_exports.enum(["open", "list"]).optional(),
     id: external_exports.string().optional(),
@@ -22068,25 +22377,18 @@ server.tool(
     constraints: external_exports.array(external_exports.string()).optional(),
     tags: external_exports.array(external_exports.string()).optional().describe("Creation-time labels for later discovery; trimmed, lowercased, and deduplicated."),
     tag: external_exports.string().optional().describe("List mode only: return boards carrying exactly this tag."),
-    atlas: atlasSchema.optional()
+    atlas: atlasSchema.optional(),
+    update_atlas: external_exports.boolean().optional().describe("Acknowledge an audited corpus cursor on an existing board. The corpus_dir cannot change once set, and stale sources stay stale."),
+    idempotency_key: external_exports.string().optional().describe("Required with update_atlas; otherwise ignored.")
   },
-  async ({ mode, id, task, constraints, tags, tag, atlas }) => {
+  async ({ mode, id, task, constraints, tags, tag, atlas, update_atlas, idempotency_key }) => {
     try {
+      if (update_atlas) return updateAtlas({ mode, id, atlas, idempotency_key, rejected: { task, constraints, tags, tag } });
       if (mode === "list") return success({ boards: listAllBlackboards(tag) });
       if (!id) throw { code: "invalid_id", message: "id is required in open mode" };
       const opened = openBoard({ id, task, constraints, tags, atlas });
       if (!opened.ok) return failure(opened.error);
-      const { board, created } = opened.value;
-      return success({
-        blackboard_id: id,
-        created,
-        revision: board.revision,
-        constraints: board.constraints,
-        constraint_entries: board.constraints.map((text, index) => ({ constraint_id: `constraint_${index + 1}`, text })),
-        tags: board.tags || [],
-        atlas: board.atlas,
-        ...outstandingWork(board)
-      });
+      return success(openedPayload(opened.value.board, opened.value.created));
     } catch (error2) {
       return failure(error2);
     }
@@ -22105,8 +22407,8 @@ server.tool(
     content: external_exports.string().optional(),
     target_ids: external_exports.array(external_exports.string()).optional(),
     anchors: external_exports.array(external_exports.string()).optional(),
-    provenance: provenanceSchema.optional(),
-    closure_basis: external_exports.array(external_exports.string()).optional(),
+    provenance: provenanceSchema.optional().describe("Cite a relative corpus source_id with an exact quote or optional file_sha256 and locator, or an external HTTP(S), DOI, URN or arXiv identifier. External citations are declared only."),
+    closure_basis: external_exports.array(external_exports.string()).optional().describe("Authoritative premise record IDs supporting this claim, resolution, or decision; measured transitively by bb_check for basis support, stale-source reopen candidates, and DecisionGuard cascades."),
     evidence_refs: external_exports.array(external_exports.string()).optional(),
     links: external_exports.array(linkSchema).optional(),
     constraint_ids: external_exports.array(external_exports.string()).optional().describe("Positional IDs such as constraint_1 returned by bb_open (preferred), or exact constraint text.")
@@ -22120,8 +22422,19 @@ server.tool(
       if (action !== "create" && !input.record_id) {
         throw { code: "invalid_record", message: `record_id is required for ${action}` };
       }
+      const { source_id = "", file_sha256, locator } = input.provenance || {};
+      if ((file_sha256 !== void 0 || locator !== void 0) && !source_id.trim()) {
+        throw { code: "invalid_provenance", message: "file_sha256 and locator require a nonblank source_id" };
+      }
+      if (file_sha256 !== void 0 && classifySource(source_id) !== "local") {
+        throw { code: "invalid_provenance", message: "file_sha256 applies only to local corpus files" };
+      }
       const { blackboard_id, idempotency_key, action: _action, ...supplied } = input;
-      const fields = Object.fromEntries(Object.entries(supplied).filter(([, value]) => value !== void 0));
+      const fields = withoutUndefined({
+        ...supplied,
+        provenance: supplied.provenance && withoutUndefined(supplied.provenance),
+        links: supplied.links?.map(withoutUndefined)
+      });
       const eventAction = action === "create" ? "record" : action;
       const transaction = transactBoard(
         blackboard_id,
@@ -22199,12 +22512,12 @@ server.tool(
 );
 server.tool(
   "bb_check",
-  "Measure grounding, distinct-source support, constraint references, outstanding work, epistemic standing, decisions resting on hypotheses, and Atlas cursor state. Grounding is measured by the server: verified = quote found in its corpus file; declared = the agent says verified but the server could not check; failed = source missing, outside the corpus, or lacking the quote, or marked failed by the agent; unknown = not claimed as verified. The corpus is the board's atlas.corpus_dir, else BLACKBOARD_CORPUS_DIR. Questions and handoffs never affect aggregate grounding or support.",
+  "Measure grounding, distinct-source support, source drift, constraint references, outstanding work, epistemic standing, decisions resting on hypotheses, and Atlas cursor state, without writing anything. Grounding is measured by the server: verified = quote found in its corpus file; declared = the agent says verified but the server could not check the quote (including external citations and hash-only matches); failed = source missing, changed since its recorded hash, outside the corpus, or lacking the quote, or marked failed by the agent; unknown = not claimed as verified. The aggregate grounding_status is supported when the remaining unknown assertions rest, through closure_basis only, entirely on verified quotes. stale_reopen_candidates are active decisions resting on changed or missing sources; they are not reopened automatically. The corpus is the board's atlas.corpus_dir, else BLACKBOARD_CORPUS_DIR. Questions and handoffs never affect aggregate grounding or support.",
   { blackboard_id: external_exports.string(), atlas: atlasSchema.optional() },
   async ({ blackboard_id, atlas }) => {
     try {
-      const board = requiredBoard(blackboard_id);
-      const groundings = measureGrounding(board);
+      const board = requiredBoard(blackboard_id, inspectBoard);
+      const { groundings, summary, staleness } = measureBoard(board);
       const evidence = board.records.map((record2) => {
         const measured = groundings.get(record2);
         return {
@@ -22212,7 +22525,8 @@ server.tool(
           grounding: measured.grounding,
           check_reason: measured.check_reason,
           source_id: record2.provenance.source_id,
-          verification_status: record2.provenance.verification_status
+          verification_status: record2.provenance.verification_status,
+          ...measured.file_check ? { file_check: measured.file_check } : {}
         };
       });
       const assertions = board.records.filter((record2) => !COORDINATION_TYPES.has(record2.type));
@@ -22233,7 +22547,6 @@ server.tool(
       });
       const verifiedSources = sources(assertions, "verified");
       const declaredSources = sources(assertions, "declared");
-      const groundingStatus = has(assertions, "failed") ? "failed" : has(assertions, "unknown") || !assertions.length ? "unknown" : has(assertions, "declared") ? "declared" : "verified";
       const knownConstraints = new Set(board.constraints.flatMap((text, index) => [`constraint_${index + 1}`, text]));
       const byStanding = Object.fromEntries(STANDINGS.map((standing) => {
         const recordIds = board.records.filter((record2) => record2.status === "active" && record2.standing === standing).map((record2) => record2.id);
@@ -22242,7 +22555,8 @@ server.tool(
       return success({
         blackboard_id,
         revision: board.revision,
-        grounding_status: groundingStatus,
+        ...summary,
+        ...staleness,
         evidence,
         distinct_verified_sources: verifiedSources,
         distinct_verified_source_count: verifiedSources.length,
@@ -22334,9 +22648,11 @@ server.tool(
       if (filename && (!/^[A-Za-z0-9][A-Za-z0-9_.-]{0,80}\.html$/i.test(filename) || filename.includes(".."))) {
         throw { code: "invalid_export_path", message: "filename must be a simple .html filename" };
       }
+      const measuredBoard = requiredBoard(blackboard_id);
+      const measurement = measureBoard(measuredBoard);
       const exported = exportBoard(blackboard_id, (board, exportDir) => {
         const htmlName = filename || `blackboard-r${board.revision}.html`;
-        const rendered = renderBlackboardExportHtml(board, measureGrounding(board));
+        const rendered = board.last_event_id === measuredBoard.last_event_id ? renderBlackboardExportHtml(measuredBoard, measurement) : renderBlackboardExportHtml(board, measureBoard(board));
         const digest = boardDigest(board);
         const htmlPath = join2(exportDir, htmlName);
         const receiptJsonPath = join2(exportDir, "receipt.json");

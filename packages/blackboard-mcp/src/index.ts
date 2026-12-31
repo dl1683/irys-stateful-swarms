@@ -6,6 +6,7 @@ import { join } from "path";
 import {
   activeEnough,
   boardDigest,
+  classifySource,
   COORDINATION_TYPES,
   decisionsWithHypothesisBasis,
   outstandingWork,
@@ -15,16 +16,17 @@ import {
 import {
   atomicWrite,
   exportBoard,
+  inspectBoard,
   listAllBlackboards,
-  measureGrounding,
+  measureBoard,
   openBoard,
   readBoard,
   transactBoard,
 } from "./store.js";
-import type { Blackboard, BlackboardRecord, Grounding, StoreError } from "./types.js";
+import type { AtlasUpdatePayload, Blackboard, BlackboardRecord, Grounding, StoreError } from "./types.js";
 import { renderBlackboardExportHtml } from "./render/html.js";
 
-const VERSION = "1.1.0";
+const VERSION = "1.2.0";
 const server = new McpServer(
   { name: "blackboard", version: VERSION },
   { instructions: "Persistent event-sourced blackboard recording and measurement." },
@@ -42,11 +44,16 @@ function failure(error: StoreError | unknown) {
   };
 }
 
-function requiredBoard(id: string): Blackboard {
-  const loaded = readBoard(id);
+function requiredBoard(id: string, read = readBoard): Blackboard {
+  const loaded = read(id);
   if (!loaded.ok) throw loaded.error;
   if (!loaded.value) throw { code: "not_found", message: "Blackboard not found" };
   return loaded.value;
+}
+
+/** Omitted optional fields must not become keys: explicit undefined would change the request hash. */
+function withoutUndefined(fields: Record<string, unknown>): Record<string, unknown> {
+  return Object.fromEntries(Object.entries(fields).filter(([, value]) => value !== undefined));
 }
 
 const atlasSchema = z.object({ corpus_dir: z.string(), gen_cursor: z.string() });
@@ -55,12 +62,54 @@ const provenanceSchema = z.object({
   quote: z.string().optional(),
   atlas_ptr: z.string().optional(),
   verification_status: z.enum(["verified", "failed", "unknown"]).optional(),
+  file_sha256: z.string().regex(/^[0-9a-f]{64}$/i).transform(hash => hash.toLowerCase()).optional()
+    .describe("SHA-256 of the local corpus file's bytes; bb_check reports when the file no longer matches."),
+  locator: z.string().trim().min(1).optional()
+    .describe("Position within the source, such as a page, section, or time range. Stored, not interpreted."),
 });
 const linkSchema = z.object({ target_id: z.string(), kind: z.string().optional() });
 
+function openedPayload(board: Blackboard, created: boolean) {
+  return {
+    blackboard_id: board.id,
+    created,
+    revision: board.revision,
+    constraints: board.constraints,
+    constraint_entries: board.constraints.map((text, index) => ({ constraint_id: `constraint_${index + 1}`, text })),
+    tags: board.tags || [],
+    atlas: board.atlas,
+    ...outstandingWork(board),
+  };
+}
+
+function updateAtlas({ mode, id, atlas, idempotency_key, rejected }: {
+  mode?: string;
+  id?: string;
+  atlas?: AtlasUpdatePayload["atlas"];
+  idempotency_key?: string;
+  rejected: Record<string, unknown>;
+}) {
+  const invalid = (message: string) => ({ code: "invalid_atlas_update", message });
+  if (mode === "list") throw invalid("update_atlas cannot be combined with list mode");
+  if (!id) throw { code: "invalid_id", message: "id is required in open mode" };
+  const extra = Object.keys(withoutUndefined(rejected));
+  if (extra.length) throw invalid(`update_atlas cannot be combined with: ${extra.join(", ")}`);
+  if (!atlas?.gen_cursor.trim()) throw invalid("update_atlas requires atlas with a nonblank gen_cursor");
+  if (!idempotency_key?.trim()) throw { code: "invalid_idempotency_key", message: "update_atlas requires a nonblank idempotency_key" };
+  const transaction = transactBoard(id, idempotency_key, "update_atlas", { atlas }, board => {
+    const bound = board.atlas?.corpus_dir;
+    if (bound?.trim() && bound !== atlas.corpus_dir) {
+      throw { code: "atlas_corpus_mismatch", message: "atlas.corpus_dir differs from the board's recorded corpus" };
+    }
+  });
+  if (!transaction.ok) return failure(transaction.error);
+  const { board, event, deduped } = transaction.value;
+  return success({ ...openedPayload(board, false), event_id: event.event_id, deduped });
+}
+
 server.tool(
   "bb_open",
-  "Open an existing board without changing it (creation fields are then ignored), create a stable board ID, or list boards newest first (mode='list', optionally filtered by tag). Opening returns constraint IDs and outstanding work.",
+  "Open an existing board without changing it (creation fields are then ignored), create a stable board ID, or list boards newest first (mode='list', optionally filtered by tag). Opening returns constraint IDs and outstanding work. With update_atlas=true, instead record new atlas metadata on an existing board (requires atlas and idempotency_key).",
   {
     mode: z.enum(["open", "list"]).optional(),
     id: z.string().optional(),
@@ -69,24 +118,18 @@ server.tool(
     tags: z.array(z.string()).optional().describe("Creation-time labels for later discovery; trimmed, lowercased, and deduplicated."),
     tag: z.string().optional().describe("List mode only: return boards carrying exactly this tag."),
     atlas: atlasSchema.optional(),
+    update_atlas: z.boolean().optional()
+      .describe("Acknowledge an audited corpus cursor on an existing board. The corpus_dir cannot change once set, and stale sources stay stale."),
+    idempotency_key: z.string().optional().describe("Required with update_atlas; otherwise ignored."),
   },
-  async ({ mode, id, task, constraints, tags, tag, atlas }) => {
+  async ({ mode, id, task, constraints, tags, tag, atlas, update_atlas, idempotency_key }) => {
     try {
+      if (update_atlas) return updateAtlas({ mode, id, atlas, idempotency_key, rejected: { task, constraints, tags, tag } });
       if (mode === "list") return success({ boards: listAllBlackboards(tag) });
       if (!id) throw { code: "invalid_id", message: "id is required in open mode" };
       const opened = openBoard({ id, task, constraints, tags, atlas });
       if (!opened.ok) return failure(opened.error);
-      const { board, created } = opened.value;
-      return success({
-        blackboard_id: id,
-        created,
-        revision: board.revision,
-        constraints: board.constraints,
-        constraint_entries: board.constraints.map((text, index) => ({ constraint_id: `constraint_${index + 1}`, text })),
-        tags: board.tags || [],
-        atlas: board.atlas,
-        ...outstandingWork(board),
-      });
+      return success(openedPayload(opened.value.board, opened.value.created));
     } catch (error) { return failure(error); }
   },
 );
@@ -106,8 +149,10 @@ server.tool(
     content: z.string().optional(),
     target_ids: z.array(z.string()).optional(),
     anchors: z.array(z.string()).optional(),
-    provenance: provenanceSchema.optional(),
-    closure_basis: z.array(z.string()).optional(),
+    provenance: provenanceSchema.optional()
+      .describe("Cite a relative corpus source_id with an exact quote or optional file_sha256 and locator, or an external HTTP(S), DOI, URN or arXiv identifier. External citations are declared only."),
+    closure_basis: z.array(z.string()).optional()
+      .describe("Authoritative premise record IDs supporting this claim, resolution, or decision; measured transitively by bb_check for basis support, stale-source reopen candidates, and DecisionGuard cascades."),
     evidence_refs: z.array(z.string()).optional(),
     links: z.array(linkSchema).optional(),
     constraint_ids: z.array(z.string()).optional()
@@ -122,9 +167,19 @@ server.tool(
       if (action !== "create" && !input.record_id) {
         throw { code: "invalid_record", message: `record_id is required for ${action}` };
       }
+      const { source_id = "", file_sha256, locator } = input.provenance || {};
+      if ((file_sha256 !== undefined || locator !== undefined) && !source_id.trim()) {
+        throw { code: "invalid_provenance", message: "file_sha256 and locator require a nonblank source_id" };
+      }
+      if (file_sha256 !== undefined && classifySource(source_id) !== "local") {
+        throw { code: "invalid_provenance", message: "file_sha256 applies only to local corpus files" };
+      }
       const { blackboard_id, idempotency_key, action: _action, ...supplied } = input;
-      // Omitted optional fields must not become keys: explicit undefined would change the request hash.
-      const fields = Object.fromEntries(Object.entries(supplied).filter(([, value]) => value !== undefined));
+      const fields = withoutUndefined({
+        ...supplied,
+        provenance: supplied.provenance && withoutUndefined(supplied.provenance),
+        links: supplied.links?.map(withoutUndefined),
+      });
       const eventAction = action === "create" ? "record" : action;
       const transaction = transactBoard(
         blackboard_id,
@@ -201,12 +256,12 @@ server.tool(
 
 server.tool(
   "bb_check",
-  "Measure grounding, distinct-source support, constraint references, outstanding work, epistemic standing, decisions resting on hypotheses, and Atlas cursor state. Grounding is measured by the server: verified = quote found in its corpus file; declared = the agent says verified but the server could not check; failed = source missing, outside the corpus, or lacking the quote, or marked failed by the agent; unknown = not claimed as verified. The corpus is the board's atlas.corpus_dir, else BLACKBOARD_CORPUS_DIR. Questions and handoffs never affect aggregate grounding or support.",
+  "Measure grounding, distinct-source support, source drift, constraint references, outstanding work, epistemic standing, decisions resting on hypotheses, and Atlas cursor state, without writing anything. Grounding is measured by the server: verified = quote found in its corpus file; declared = the agent says verified but the server could not check the quote (including external citations and hash-only matches); failed = source missing, changed since its recorded hash, outside the corpus, or lacking the quote, or marked failed by the agent; unknown = not claimed as verified. The aggregate grounding_status is supported when the remaining unknown assertions rest, through closure_basis only, entirely on verified quotes. stale_reopen_candidates are active decisions resting on changed or missing sources; they are not reopened automatically. The corpus is the board's atlas.corpus_dir, else BLACKBOARD_CORPUS_DIR. Questions and handoffs never affect aggregate grounding or support.",
   { blackboard_id: z.string(), atlas: atlasSchema.optional() },
   async ({ blackboard_id, atlas }) => {
     try {
-      const board = requiredBoard(blackboard_id);
-      const groundings = measureGrounding(board);
+      const board = requiredBoard(blackboard_id, inspectBoard);
+      const { groundings, summary, staleness } = measureBoard(board);
       const evidence = board.records.map(record => {
         const measured = groundings.get(record)!;
         return {
@@ -215,6 +270,7 @@ server.tool(
           check_reason: measured.check_reason,
           source_id: record.provenance.source_id,
           verification_status: record.provenance.verification_status,
+          ...(measured.file_check ? { file_check: measured.file_check } : {}),
         };
       });
       const assertions = board.records.filter(record => !COORDINATION_TYPES.has(record.type));
@@ -239,9 +295,6 @@ server.tool(
       });
       const verifiedSources = sources(assertions, "verified");
       const declaredSources = sources(assertions, "declared");
-      const groundingStatus = has(assertions, "failed") ? "failed"
-        : has(assertions, "unknown") || !assertions.length ? "unknown"
-          : has(assertions, "declared") ? "declared" : "verified";
       const knownConstraints = new Set(board.constraints.flatMap((text, index) => [`constraint_${index + 1}`, text]));
       const byStanding = Object.fromEntries(STANDINGS.map(standing => {
         const recordIds = board.records
@@ -251,7 +304,8 @@ server.tool(
       return success({
         blackboard_id,
         revision: board.revision,
-        grounding_status: groundingStatus,
+        ...summary,
+        ...staleness,
         evidence,
         distinct_verified_sources: verifiedSources,
         distinct_verified_source_count: verifiedSources.length,
@@ -338,9 +392,14 @@ server.tool(
       if (filename && (!/^[A-Za-z0-9][A-Za-z0-9_.-]{0,80}\.html$/i.test(filename) || filename.includes(".."))) {
         throw { code: "invalid_export_path", message: "filename must be a simple .html filename" };
       }
+      // Measured before taking the lock, because hashing large sources would block writers.
+      const measuredBoard = requiredBoard(blackboard_id);
+      const measurement = measureBoard(measuredBoard);
       const exported = exportBoard(blackboard_id, (board, exportDir) => {
         const htmlName = filename || `blackboard-r${board.revision}.html`;
-        const rendered = renderBlackboardExportHtml(board, measureGrounding(board));
+        const rendered = board.last_event_id === measuredBoard.last_event_id
+          ? renderBlackboardExportHtml(measuredBoard, measurement)
+          : renderBlackboardExportHtml(board, measureBoard(board));
         const digest = boardDigest(board);
         const htmlPath = join(exportDir, htmlName);
         const receiptJsonPath = join(exportDir, "receipt.json");

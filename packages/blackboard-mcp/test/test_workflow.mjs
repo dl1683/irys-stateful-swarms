@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
-import { mkdirSync, mkdtempSync, readFileSync, readdirSync, symlinkSync, utimesSync, writeFileSync } from "fs";
+import { createHash } from "crypto";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, symlinkSync, truncateSync, utimesSync, writeFileSync } from "fs";
 import { hostname, tmpdir } from "os";
 import { join } from "path";
 import { makeClient, record } from "./helpers.mjs";
@@ -291,7 +292,7 @@ export async function runContracts(serverPath, label) {
   try {
     // Distribution: one version everywhere.
     const { version } = readJson("package.json");
-    assert.equal(version, "1.1.0");
+    assert.equal(version, "1.2.0");
     assert.equal(client.serverInfo.version, version);
     assert.equal(readJson("claude-plugin/.claude-plugin/plugin.json").version, version);
     assert.equal(readJson("package-lock.json").version, version);
@@ -316,6 +317,88 @@ export async function runContracts(serverPath, label) {
       for (const request of board.requests) assert.equal((await client.ok("bb_record", request)).deduped, true);
       assert.equal(eventsOf(board.id), log);
     }
+
+    // Frozen v1.1 replay: tags and standing added to the first two v1.0 events.
+    const [openEvent, recordEvent] = structuredClone(readJson(new URL("./fixture_v1_0.json", import.meta.url)).boards
+      .find(board => board.id === "frozen-v1").events.slice(0, 2));
+    openEvent.payload.tags = ["x"];
+    recordEvent.payload.standing = "derived";
+    recordEvent.request_hash = "f7c4ae52734a778fdcb7868372d11735de85c1558f3422875e5d15891505b043";
+    rmSync(join(store, "frozen-v1"), { recursive: true });
+    seed("frozen-v1", "events.jsonl", `${JSON.stringify(openEvent)}\n${JSON.stringify(recordEvent)}\n`);
+    assert.equal((await client.ok("bb_packet", { blackboard_id: "frozen-v1" })).packet_id,
+      "2acb1a37ffd15f1f34223e549f682bfed728226398be9d3ea52cfbb511e6f5d2");
+    // Dedupe compares the recomputed hash with the frozen one.
+    const frozenRequest = { blackboard_id: "frozen-v1", idempotency_key: "k1", ...recordEvent.payload };
+    assert.equal((await client.ok("bb_record", frozenRequest)).deduped, true);
+
+    // Source identity: normalized before hashing, absent when omitted, and valid only on local sources.
+    await client.ok("bb_open", { id: "identity" });
+    const hash = "ab".repeat(32);
+    const identify = (key, provenance) => client.call("bb_record", {
+      blackboard_id: "identity", idempotency_key: key, content: "c", provenance,
+    }).then(({ payload }) => payload, () => ({ ok: false }));
+    const identified = await identify("id", { source_id: "a.txt", file_sha256: hash.toUpperCase(), locator: "  p. 3 " });
+    assert.equal(identified.ok, true);
+    assert.equal((await identify("id", { source_id: "a.txt", file_sha256: hash, locator: "p. 3" })).deduped, true);
+    assert.equal((await identify("id", { source_id: "a.txt", file_sha256: hash })).error.code, "idempotency_conflict");
+    assert.equal((await identify("bare", { source_id: "a.txt" })).ok, true);
+    for (const [index, provenance] of [
+      { source_id: "a.txt", file_sha256: "" }, { source_id: "a.txt", file_sha256: null }, { source_id: "a.txt", file_sha256: hash.slice(1) },
+      { source_id: "a.txt", file_sha256: `${hash.slice(1)}g` }, { source_id: "a.txt", locator: " " },
+      { file_sha256: hash }, { source_id: " ", locator: "p. 3" }, { source_id: "https://example.org/a", file_sha256: hash },
+    ].entries()) assert.equal((await identify(`bad-${index}`, provenance)).ok, false, `invalid provenance ${index}`);
+    const identityRecords = (await client.ok("bb_packet", { blackboard_id: "identity" })).snapshot.records;
+    assert.deepEqual(identityRecords.map(item => item.provenance), [
+      { source_id: "a.txt", quote: "", atlas_ptr: "", verification_status: "unknown", file_sha256: hash, locator: "p. 3" },
+      { source_id: "a.txt", quote: "", atlas_ptr: "", verification_status: "unknown" },
+    ]);
+    assert.deepEqual(Object.keys(JSON.parse(eventsOf("identity").trim().split("\n")[2]).payload.provenance), ["source_id"]);
+
+    // Atlas updates are explicit, idempotent events that touch nothing but the atlas.
+    const first = { corpus_dir: "corpus", gen_cursor: "9" };
+    const second = { corpus_dir: "corpus", gen_cursor: "10" };
+    const update = (id, key, atlas, extra = {}) => client.call("bb_open", {
+      id, update_atlas: true, idempotency_key: key, atlas, ...extra,
+    }).then(({ payload }) => payload);
+    await client.ok("bb_open", { id: "atlas", atlas: first });
+    const basis = (await record(client, "atlas", "basis")).record_id;
+    await record(client, "atlas", "decided", { type: "decision", closure_basis: [basis] });
+    const recordsBefore = (await client.ok("bb_packet", { blackboard_id: "atlas" })).snapshot.records;
+    const logBefore = eventsOf("atlas");
+    for (const extra of [{}, { update_atlas: false, idempotency_key: "ignored" }]) {
+      assert.deepEqual((await client.ok("bb_open", { id: "atlas", atlas: second, ...extra })).atlas, first);
+    }
+    for (const [code, attempt] of [
+      ["not_found", ["atlas-missing", "k", second]],
+      ["invalid_id", [undefined, "k", second]],
+      ["invalid_atlas_update", ["atlas", "k", undefined]],
+      ["invalid_atlas_update", ["atlas", "k", { ...second, gen_cursor: " " }]],
+      ["invalid_idempotency_key", ["atlas", undefined, second]],
+      ["invalid_idempotency_key", ["atlas", " ", second]],
+      ["invalid_atlas_update", ["atlas", "k", second, { mode: "list" }]],
+      ["invalid_atlas_update", ["atlas", "k", second, { task: "t" }]],
+      ["invalid_atlas_update", ["atlas", "k", second, { tags: [] }]],
+      ["invalid_atlas_update", ["atlas", "k", second, { constraints: [] }]],
+      ["atlas_corpus_mismatch", ["atlas", "k", { ...second, corpus_dir: "other" }]],
+      ["idempotency_conflict", ["atlas", "basis", second]],
+    ]) assert.equal((await update(...attempt)).error?.code, code, JSON.stringify(attempt));
+    assert(!existsSync(join(store, "atlas-missing")));
+    assert.equal(eventsOf("atlas"), logBefore);
+    const updated = await update("atlas", "audit", second);
+    assert.deepEqual([updated.ok, updated.created, updated.deduped, updated.revision, updated.atlas], [true, false, false, 4, second]);
+    await client.close();
+    client = await makeClient(serverPath, project);
+    const repeated = await update("atlas", "audit", second);
+    assert.deepEqual([repeated.deduped, repeated.event_id, repeated.revision], [true, updated.event_id, 4]);
+    assert.equal((await update("atlas", "audit", first)).error.code, "idempotency_conflict");
+    assert.equal((await update("atlas", "audit-again", second)).revision, 5);
+    const atlasCheck = await client.ok("bb_check", { blackboard_id: "atlas", atlas: second });
+    assert.deepEqual([atlasCheck.atlas.cursor_matches, atlasCheck.atlas.corpus_matches], [true, true]);
+    assert.deepEqual((await client.ok("bb_packet", { blackboard_id: "atlas" })).snapshot.records, recordsBefore);
+    assert.equal((await record(client, "atlas", "after-update")).record_id, "r3");
+    await client.ok("bb_open", { id: "atlas-unbound" });
+    assert.deepEqual((await update("atlas-unbound", "bind", second)).atlas, second);
 
     // Idempotency across restart.
     await client.ok("bb_open", { id: "idempotent" });
@@ -494,7 +577,7 @@ export async function runContracts(serverPath, label) {
     assert.deepEqual(await flagged("cyclic"), []);
     assert.equal(await add("cyclic", "late", { type: "claim", standing: "hypothesis" }), "r4");
     assert.deepEqual(await flagged("cyclic"), ["r1"]);
-    console.log(`${label}: v1.0 replay, idempotency, discovery, coordination, answers, constraints, standing, and distribution contracts passed`);
+    console.log(`${label}: v1.0 and v1.1 replay, source identity, atlas updates, idempotency, discovery, coordination, answers, constraints, standing, and distribution contracts passed`);
   } finally {
     await client.close().catch(() => {});
   }
@@ -645,6 +728,181 @@ export async function runGrounding(serverPath, label) {
     await add("failed", verified("missing.txt"));
     assert.deepEqual(await measure(), ["failed", "failed"]);
 
+    // Basis: unknown assertions are supported only by dependencies that are verified all the way down.
+    let seeded = 0;
+    const checkGraph = async (nodes, client = configured) => {
+      const id = `graph-${++seeded}`;
+      const events = [
+        { action: "open", payload: { id, task: "", constraints: [], atlas: null } },
+        // Seeded as events because the API rejects the forward and missing references some graphs need.
+        ...nodes.map(({ source, basis, action = "record", ...fields }) => ({
+          action, payload: { type: "claim", content: "c", closure_basis: basis || [], ...(source ? { provenance: verified(source) } : {}), ...fields },
+        })),
+      ].map((event, index) => ({
+        event_id: `${id}-${index}`, revision: index + 1, idempotency_key: `k${index}`, request_hash: "", created_at: "2020-01-01T00:00:00.000Z", ...event,
+      }));
+      mkdirSync(join(project, ".blackboard", id), { recursive: true });
+      writeFileSync(join(project, ".blackboard", id, "events.jsonl"), events.map(event => `${JSON.stringify(event)}\n`).join(""));
+      const result = await check(client, id);
+      return [result.grounding_status, result.supported_by_verified, result.ungrounded_record_ids];
+    };
+    const leaf = { source: "good.txt" };
+    const after = (record_id, action) => ({ action, record_id });
+    for (const [name, nodes, expected] of [
+      ["chain", [leaf, { basis: ["r1"] }, { basis: ["r2"] }], ["supported", ["r2", "r3"], []]],
+      ["forward reference", [{ basis: ["r2"] }, leaf], ["supported", ["r1"], []]],
+      ["diamond", [leaf, { basis: ["r1"] }, { basis: ["r1", "r1"] }, { basis: ["r2", "r3"], type: "decision" }], ["supported", ["r2", "r3", "r4"], []]],
+      ["all direct", [leaf, { ...leaf, basis: ["r1"] }], ["verified", [], []]],
+      ["declared elsewhere", [leaf, { basis: ["r1"] }, { source: "paper.pdf" }], ["declared", ["r2"], []]],
+      ["declared leaf", [leaf, { source: "paper.pdf" }, { basis: ["r1", "r2"] }], ["unknown", [], ["r3"]]],
+      ["external leaf", [{ source: "doi:10.1000/182" }, { basis: ["r1"] }], ["unknown", [], ["r2"]]],
+      ["failed leaf", [{ source: "missing.txt" }, { basis: ["r1"] }], ["failed", [], ["r2"]]],
+      ["empty basis", [leaf, {}], ["unknown", [], ["r2"]]],
+      ["unknown leaf", [leaf, {}, { basis: ["r1", "r2"] }], ["unknown", [], ["r2", "r3"]]],
+      ["cycle", [leaf, { basis: ["r1", "r3"] }, { basis: ["r2"] }, { basis: ["r3"] }], ["unknown", [], ["r2", "r3", "r4"]]],
+      ["verified cycle", [{ ...leaf, basis: ["r1"] }], ["unknown", [], ["r1"]]],
+      ["missing reference", [leaf, { basis: ["r1", "ghost"] }], ["unknown", [], ["r2"]]],
+      ["quoted intermediate", [leaf, { ...leaf, basis: ["ghost"] }, { basis: ["r2"] }], ["unknown", [], ["r2", "r3"]]],
+      ["hypothesis", [{ ...leaf, standing: "hypothesis" }, { basis: ["r1"] }], ["unknown", [], ["r1", "r2"]]],
+      ["derived standing alone", [leaf, { standing: "derived" }], ["unknown", [], ["r2"]]],
+      ["disputed leaf", [leaf, { basis: ["r1"] }, after("r1", "dispute")], ["unknown", [], ["r1", "r2"]]],
+      ["withdrawn leaf", [leaf, { basis: ["r1"] }, after("r1", "withdraw")], ["unknown", [], ["r2"]]],
+      ["withdrawn records do not count", [leaf, {}, after("r2", "withdraw")], ["verified", [], []]],
+      ["coordination leaf", [{ ...leaf, type: "question" }, { basis: ["r1"] }], ["unknown", [], ["r2"]]],
+      ["unsupported resolution", [leaf, { type: "question" }, after("r2", "resolve")], ["unknown", [], ["r3"]]],
+      ["supported resolution", [leaf, { type: "question" }, { ...after("r2", "resolve"), basis: ["r1"] }], ["supported", ["r3"], []]],
+      ["links are navigation", [leaf, { links: [{ target_id: "r1", kind: "supports" }] }], ["unknown", [], ["r2"]]],
+    ]) assert.deepEqual(await checkGraph(nodes), expected, name);
+    // Deep chains neither overflow the stack nor lose support.
+    const deep = await checkGraph([leaf, ...Array.from({ length: 400 }, (_, index) => ({ basis: [`r${index + 1}`] }))]);
+    assert.deepEqual([deep[0], deep[1].length], ["supported", 400]);
+
+    // External citations are declared whatever corpus is configured, and unsafe ones fail closed.
+    const external = [
+      "https://example.org/paper?id=1#s2", "HTTP://example.org", "doi:10.1000/182", "urn:isbn:0451450523", "arXiv:2101.00001v2",
+    ];
+    const unsafe = [
+      "https://", "https:///path", "https://user:pw@example.org/", "https://@example.org/", "https://exa mple.org", " https://example.org",
+      "https://example.org/a\\b", "https://example.org/a\0", "https://example.org/../a", "https://example.org/%2e%2e/a", "https://example.org/a%2F..%2Fb",
+      "https://example.org/a%5c%2e%2e", "https://example.org/%252e%252e/a", "https://example.org/%zz", "https:example.org", "doi:", "doi:/etc/passwd",
+      "urn://host/a", "doi:10.1000/../182", "file:///etc/passwd", "FILE:good.txt", "ftp://example.org/a", "C:\\good.txt", "\\\\server\\share\\good.txt",
+    ];
+    const cite = async (client, id) => {
+      await client.ok("bb_open", { id });
+      for (const [index, source_id] of [...external, ...unsafe].entries()) {
+        await record(client, id, `cite-${index}`, { target_ids: ["t"], provenance: { source_id, verification_status: "verified" } });
+      }
+      return check(client, id);
+    };
+    const cited = await cite(configured, "external");
+    for (const [index, item] of cited.evidence.entries()) {
+      // Paths, unlike URIs, need a quote or pointer before they count as submitted for verification.
+      const path = index >= external.length + unsafe.length - 2;
+      assert.deepEqual([item.grounding, item.check_reason], index < external.length ? ["declared", "external_source"]
+        : path ? ["unknown", "unverified"] : ["failed", "source_escape"], item.source_id);
+    }
+    assert.deepEqual(cited.distinct_declared_sources, [...external].sort());
+    assert.deepEqual(cited.distinct_verified_sources, []);
+    assert.deepEqual(cited.target_support[0].declared_source_ids, [...external].sort());
+    assert.deepEqual((await cite(plain, "external-no-corpus")).evidence.map(item => item.check_reason), cited.evidence.map(item => item.check_reason));
+    await configured.ok("bb_open", { id: "external-status" });
+    for (const verification_status of [undefined, "unknown", "failed", "verified"]) {
+      await record(configured, "external-status", `status-${verification_status}`, {
+        provenance: { source_id: external[0], verification_status, locator: "p. 4" },
+      });
+    }
+    assert.deepEqual((await check(configured, "external-status")).evidence.map(item => [item.grounding, item.check_reason, "file_check" in item]), [
+      ["unknown", "unverified", false], ["unknown", "unverified", false], ["failed", "agent_marked_failed", false], ["declared", "external_source", false],
+    ]);
+
+    // Source identity and drift.
+    const sha256 = data => createHash("sha256").update(data).digest("hex");
+    const put = (name, data) => { writeFileSync(join(corpus, name), data); return sha256(data); };
+    const absentHash = "0".repeat(64);
+    const textHash = put("drift.txt", `${quote} v1`);
+    const goodHash = sha256(readFileSync(join(corpus, "good.txt")));
+    const binary = Buffer.alloc(11 * 1024 * 1024, 7);
+    const binaryHash = put("clip.mp4", binary);
+    const longHash = sha256(readFileSync(join(corpus, "large.txt")));
+    writeFileSync(join(corpus, "huge.bin"), "");
+    truncateSync(join(corpus, "huge.bin"), 512 * 1024 * 1024 + 1);
+    // [provenance, grounding, check_reason, file_status, actual_sha256]
+    const identities = [
+      [verified("drift.txt", { file_sha256: textHash }), "verified", "file_quote_verified", "matched", textHash],
+      [verified("./drift.txt", { file_sha256: textHash, quote: "absent" }), "failed", "quote_mismatch", "matched", textHash],
+      [verified("drift.txt", { file_sha256: textHash, quote: undefined }), "declared", "file_hash_matched", "matched", textHash],
+      [verified("drift.txt", { file_sha256: absentHash }), "failed", "source_changed", "changed", textHash],
+      [verified("clip.mp4", { file_sha256: binaryHash, locator: "00:01:02" }), "declared", "file_hash_matched", "matched", binaryHash],
+      [verified("large.txt", { file_sha256: longHash }), "declared", "file_hash_matched", "matched", longHash],
+      [verified("nul.txt", { file_sha256: sha256(`${quote}\0`) }), "declared", "file_hash_matched", "matched", sha256(`${quote}\0`)],
+      [verified("huge.bin", { file_sha256: absentHash }), "declared", "source_too_large", "unchecked"],
+      [verified("missing.txt", { file_sha256: absentHash }), "failed", "source_missing", "missing"],
+      [verified("../outside.txt", { file_sha256: absentHash }), "failed", "source_escape", "unchecked"],
+      [verified("junction/secret.txt", { file_sha256: absentHash }), "failed", "source_escape", "unchecked"],
+      [{ source_id: "good.txt", file_sha256: goodHash }, "unknown", "unverified", "matched", goodHash],
+      [{ source_id: "good.txt", file_sha256: absentHash }, "failed", "source_changed", "changed", goodHash],
+      [{ source_id: "huge.bin", file_sha256: absentHash }, "unknown", "unverified", "unchecked"],
+      [verified("good.txt", { file_sha256: absentHash, verification_status: "failed" }), "failed", "agent_marked_failed", "changed", goodHash],
+      [verified("drift.txt"), "verified", "file_quote_verified"],
+    ];
+    await configured.ok("bb_open", { id: "matrix" });
+    for (const [index, [provenance]] of identities.entries()) await record(configured, "matrix", `identity-${index}`, { provenance });
+    const matrix = await check(configured, "matrix");
+    for (const [index, [, grounding, check_reason, file_status, actual_sha256]] of identities.entries()) {
+      const { grounding: g, check_reason: reason, file_check } = matrix.evidence[index];
+      assert.deepEqual([g, reason, file_check], [grounding, check_reason, file_status && { file_status, ...(actual_sha256 ? { actual_sha256 } : {}) }], `identity ${index}`);
+    }
+    assert.deepEqual(matrix.stale_records.map(item => [item.record_id, item.reason, item.actual_sha256]), [
+      ["r4", "source_changed", textHash], ["r9", "source_missing", undefined], ["r13", "source_changed", goodHash], ["r15", "source_changed", goodHash],
+    ]);
+    const uncheckedIdentity = await check(plain, "matrix");
+    assert(uncheckedIdentity.evidence.slice(0, -1).every(item => item.file_check.file_status === "unchecked"));
+    assert.deepEqual(uncheckedIdentity.stale_records, []);
+    for (const name of ["huge.bin", "clip.mp4"]) rmSync(join(corpus, name));
+
+    await configured.ok("bb_open", { id: "drift", atlas: { corpus_dir: corpus, gen_cursor: "1" } });
+    const drift = async (key, closure_basis, fields = {}) => (await record(configured, "drift", key, { type: "claim", closure_basis, ...fields })).record_id;
+    const hashed = verified("drift.txt", { file_sha256: textHash, locator: "line 1" });
+    const source = await drift("source", [], { provenance: hashed });
+    const asked = await drift("asked", [source], { type: "question" });
+    const middle = await drift("middle", [source]);
+    const transitive = await drift("transitive", [middle], { type: "decision" });
+    const own = await drift("own", [], { type: "decision", provenance: hashed });
+    await drift("via-question", [asked], { type: "decision" });
+    await drift("unrelated", [], { type: "decision", links: [{ target_id: source }] });
+    const retiredDecision = await drift("retired", [source], { type: "decision" });
+    for (const [action, record_id] of [["withdraw", retiredDecision], ["resolve", middle]]) {
+      await configured.ok("bb_record", { blackboard_id: "drift", idempotency_key: `${action}-drift`, action, record_id, content: action });
+    }
+    const driftDir = join(project, ".blackboard", "drift");
+    const onDisk = () => readdirSync(driftDir).sort().map(name => [name, readFileSync(join(driftDir, name), "utf8")]);
+    const boardBefore = onDisk();
+    const staleness = async () => {
+      const { stale_records, stale_reopen_candidates, reopened_decisions, evidence } = await check(configured, "drift");
+      return { stale_records, stale_reopen_candidates, reopened_decisions, reason: evidence[0].check_reason };
+    };
+    const clean = { stale_records: [], stale_reopen_candidates: [], reopened_decisions: [], reason: "file_quote_verified" };
+    assert.deepEqual(await staleness(), clean);
+    const staleRow = { source_id: "drift.txt", locator: "line 1", expected_sha256: textHash };
+    // The quote survives the edit, but the bytes the record was based on do not.
+    const changedHash = put("drift.txt", `${quote} v2`);
+    assert.deepEqual(await staleness(), {
+      stale_records: [source, own].map(record_id => ({ record_id, ...staleRow, actual_sha256: changedHash, reason: "source_changed" })),
+      stale_reopen_candidates: [transitive, own], reopened_decisions: [], reason: "source_changed",
+    });
+    const driftHtml = readFileSync((await configured.ok("bb_export", { blackboard_id: "drift" })).html_path, "utf8");
+    assert(driftHtml.includes(`<dt>Stale decision candidates (2)</dt><dd>${transitive}, ${own}</dd>`));
+    assert(driftHtml.includes(`<dt>Measured file identity</dt><dd>changed (${changedHash})</dd>`));
+    rmSync(join(driftDir, "exports"), { recursive: true });
+    rmSync(join(corpus, "drift.txt"));
+    assert.deepEqual((await staleness()).stale_records, [source, own].map(record_id => ({ record_id, ...staleRow, reason: "source_missing" })));
+    // Acknowledging a cursor does not clear drift; restoring the bytes does.
+    assert.deepEqual(onDisk(), boardBefore);
+    await configured.ok("bb_open", { id: "drift", update_atlas: true, idempotency_key: "ack", atlas: { corpus_dir: corpus, gen_cursor: "2" } });
+    assert.deepEqual((await staleness()).stale_reopen_candidates, [transitive, own]);
+    put("drift.txt", `${quote} v1`);
+    assert.deepEqual(await staleness(), clean);
+
     // Grounding follows the corpus as it is now, and exports show it beside the agent's declaration.
     await configured.ok("bb_open", { id: "live" });
     await record(configured, "live", "claim", { provenance: verified("live.txt") });
@@ -655,7 +913,7 @@ export async function runGrounding(serverPath, label) {
     const html = readFileSync((await configured.ok("bb_export", { blackboard_id: "live" })).html_path, "utf8");
     assert(html.includes("<dt>Grounding at export</dt><dd>failed (quote_mismatch)</dd>"));
     assert(html.includes("<dt>Agent-declared verification</dt><dd>verified</dd>"));
-    console.log(`${label}: ${cases.length} grounding cases per corpus source, precedence, aggregation, and export passed`);
+    console.log(`${label}: ${cases.length} grounding cases per corpus source, precedence, aggregation, basis graphs, external citations, drift, and export passed`);
   } finally {
     await Promise.all(clients.map(client => client.close().catch(() => {})));
   }

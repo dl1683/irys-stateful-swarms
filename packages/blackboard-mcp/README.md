@@ -1,4 +1,4 @@
-# Blackboard MCP 1.1.0
+# Blackboard MCP 1.2.0
 
 A local, event-sourced MCP server for typed records, provenance, dependency tracking, and revisioned exports. It makes no model or API calls.
 
@@ -56,8 +56,23 @@ Create or reopen a stable board without replacing its state, or list boards.
 | `tags` | string[] | Optional creation-time labels; trimmed, lowercased, deduplicated |
 | `tag` | string | List mode only; exact match on a normalized tag |
 | `atlas` | `{ corpus_dir, gen_cursor }` | Optional Atlas identity and cursor |
+| `update_atlas` | boolean | Optional; `true` records new `atlas` metadata on an existing board |
+| `idempotency_key` | string | Required with `update_atlas`; otherwise ignored |
 
 Opening returns `constraint_entries` (each constraint with its positional ID) and the IDs of `open_questions`, `handoffs`, `unresolved_challenges`, and `reopened_decisions`. Reopening an existing board never changes it; supplied creation fields are ignored.
+
+To record that a new corpus cursor has been audited, opt in explicitly:
+
+```json
+{
+  "id": "investigation",
+  "update_atlas": true,
+  "idempotency_key": "atlas-audit-1",
+  "atlas": { "corpus_dir": "corpus", "gen_cursor": "42" }
+}
+```
+
+This appends an event and changes only the atlas metadata; the response adds `event_id` and `deduped`. The board must exist, creation fields and list mode are rejected, and a `corpus_dir` that differs from a recorded one fails with `atlas_corpus_mismatch`. Cursors are opaque strings. Updating one never clears source drift or changes a record.
 
 Use `{ "mode": "list" }` to list boards, newest first, with tags and outstanding-work counts. Boards that cannot be read are listed with an `error`, even under a `tag` filter. There is no separate list tool.
 
@@ -76,13 +91,20 @@ Append a typed record or atomically apply a lifecycle event.
 | `content` | string | Required for create, challenge, and resolve |
 | `target_ids` | string[] | Investigation targets |
 | `anchors` | string[] | Normalized link anchors |
-| `provenance` | object | `source_id`, `quote`, `atlas_ptr`, and `verification_status` |
-| `closure_basis` | string[] | Record IDs supporting a decision |
+| `provenance` | object | `source_id`, `quote`, `atlas_ptr`, `verification_status`, `file_sha256`, and `locator` |
+| `closure_basis` | string[] | Authoritative premise record IDs supporting a claim, resolution, or decision (measured transitively by `bb_check` and DecisionGuard) |
 | `evidence_refs` | string[] | Supporting evidence references |
 | `links` | `{ target_id, kind? }[]` | Explicit record dependencies |
 | `constraint_ids` | string[] | Positional IDs from `bb_open` such as `constraint_1` (preferred), or exact text |
 
 `verification_status` is the agent's own declaration: `verified`, `failed`, or `unknown`. `bb_check` measures grounding separately.
+
+`source_id` is a path relative to the corpus, or an external `http(s)://`, `doi:`, `urn:`, or `arxiv:` identifier. External citations are never fetched: with `verification_status: "verified"` they count as declared.
+
+Two optional fields pin a source more precisely. Both require a `source_id`:
+
+- `file_sha256`: the SHA-256 of a local corpus file's bytes, as 64 hexadecimal characters. It works for any file type and lets `bb_check` detect later changes. It is rejected on external citations.
+- `locator`: a position in the source, such as a page or time range. It is stored as given and proves nothing by itself.
 
 `standing` is separate from verification: `established` means verified from a primary source, `derived` means computed or inferred, and `hypothesis` means unconfirmed. Omitted standing stays unclassified.
 
@@ -98,20 +120,42 @@ Reports unlinked shared-anchor pairs, active disputes, reopened decisions, and o
 
 Input: `{ "blackboard_id": "...", "atlas": { "corpus_dir": "...", "gen_cursor": "..." } }`, with `atlas` optional.
 
-Reports per-record grounding, distinct-source support by target, constraint mappings, outstanding work, and recorded-versus-provided Atlas cursor state.
+Read-only: it writes nothing, takes no lock, and repairs or migrates nothing on disk.
+
+Reports per-record grounding, source drift, distinct-source support by target, constraint mappings, outstanding work, and recorded-versus-provided Atlas cursor state.
 
 Grounding is measured on each call and never stored. Every `evidence` item has a `check_reason` and one of four states:
 
 | `grounding` | Meaning |
 | --- | --- |
 | `verified` | The server found the quote in the source file, ignoring whitespace differences |
-| `declared` | The agent declared it verified, but the server could not check: no corpus, no quote, or a binary, unreadable, or over-10 MiB source |
-| `failed` | The source is missing or outside the corpus, the quote is not in it, or the agent marked it failed |
+| `declared` | The agent declared it verified, but the server could not check: no corpus, no quote, an external citation, or a binary, unreadable, or over-10 MiB source |
+| `failed` | The source is missing, outside the corpus, or changed since its recorded hash, the quote is not in it, or the agent marked it failed |
 | `unknown` | Not declared verified, or missing a source or a quote/pointer |
 
-The corpus is the board's `atlas.corpus_dir`, or `BLACKBOARD_CORPUS_DIR` when the board has none. `source_id` must be a file path relative to it, without `..`. The `atlas` input is only compared with the recorded cursor; it does not select the corpus.
+The corpus is the board's `atlas.corpus_dir`, or `BLACKBOARD_CORPUS_DIR` when the board has none. A local `source_id` must be a file path relative to it, without `..`. The `atlas` input is only compared with the recorded cursor; it does not select the corpus.
 
-`grounding_status` is the weakest state present, in the order `failed`, `unknown`, `declared`, `verified`. `distinct_verified_sources` and `verified_source_ids` contain only server-verified sources; `distinct_declared_sources` and `declared_source_ids` list the unchecked ones.
+`grounding_status` summarizes the assertions that are not withdrawn or resolved, using the first state that applies:
+
+| `grounding_status` | Meaning |
+| --- | --- |
+| `failed` | Any assertion failed |
+| `unknown` | There are no assertions, or at least one is listed in `ungrounded_record_ids` |
+| `declared` | Any assertion is only declared |
+| `supported` | At least one unknown assertion, each resting on a sound basis; the rest are verified |
+| `verified` | Every assertion is verified |
+
+A basis is sound when following `closure_basis` always ends at active records with server-verified quotes. Cycles, missing references, and hypothesis, disputed, withdrawn, resolved, failed, or declared-only leaves break it, even if a record in between has its own verified quote. `links` are navigation and never count as support.
+
+- `supported_by_verified`: unknown assertions with a sound basis. Their own `grounding` stays `unknown`: a verified quote does not prove an inference drawn from it.
+- `ungrounded_record_ids`: other unknown assertions, plus any that are disputed, reopened, hypotheses, or resting on an unsound basis.
+
+`distinct_verified_sources` and `verified_source_ids` contain only server-verified sources; `distinct_declared_sources` and `declared_source_ids` list the unchecked ones.
+
+Records with a `file_sha256` also get a `file_check` in their `evidence` item: `file_status` is `matched`, `changed`, `missing`, or `unchecked`, with the `actual_sha256` when it was measured. Files up to 512 MiB are hashed, at most once per call. A matching hash without a verifiable quote is `declared` (`file_hash_matched`): it proves the file is the same, not that the claim is right.
+
+- `stale_records`: records whose recorded hash no longer matches, or whose hashed file is missing.
+- `stale_reopen_candidates`: active decisions resting on a stale record, directly or through `closure_basis`. They are advisory; `reopened_decisions` still lists only decisions that were actually reopened.
 
 It also reports:
 
