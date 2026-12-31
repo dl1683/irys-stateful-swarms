@@ -64,12 +64,44 @@ Each Lender severally agrees to make loans to the Borrower.
 def test_contents_lines_are_not_sent_to_a_reader():
     doc, sources = _read(AGREEMENT)
 
-    # Only the last contents line, which the body follows, is sent.
-    assert len(sources) == 1
-    assert sources[0].lstrip().startswith("Section 2.01")
-    assert "Each Lender severally agrees" in sources[0]
+    # Section 1.01 has nothing under it. The other two contents lines do: an
+    # article title the section index does not see, and the body.
+    assert [s.split()[1] for s in sources] == ["1.02", "2.01"]
+    assert "Each Lender severally agrees" in sources[1]
     # Skipped headings are not left as unread work for later workers.
     assert doc.sections_unread == []
+
+
+def test_repeated_clause_is_read_each_time():
+    notices = "Section 4 Notices\nNotices are given in writing to the address on the signature page."
+    assignment = "Section 5 Assignment\nNeither party may assign this Agreement without written consent."
+
+    _, sources = _read("\n".join([notices, assignment, notices, assignment]))
+
+    assert [s.strip() for s in sources] == [notices, notices, assignment, assignment]
+
+
+def test_one_line_clause_is_not_taken_for_a_contents_line():
+    clauses = [
+        "Section 5 Governing Law. This Amendment is governed by the laws of New York.",
+        'Section 6 Each reference to the "Agent" is a reference to the "Administrative Agent."',
+    ]
+    last = "Section 7 Counterparts\nThis Amendment may be signed in counterparts, each an original."
+    signature = "IN WITNESS WHEREOF, the parties have signed this Amendment."
+
+    for clause in clauses:
+        _, sources = _read("\n".join([clause, last, clause, signature]))
+
+        assert [s.strip() for s in sources] == [clause, clause + "\n" + signature, last]
+
+
+def test_heading_with_no_text_anywhere_is_still_read():
+    schedule = "Schedule 2 Existing Liens on the Property of the Borrower"
+    other = "Section 1 Schedules\nThe schedules are part of this Agreement and are read with it."
+
+    _, sources = _read("\n".join([schedule, other, schedule]))
+
+    assert [s.strip() for s in sources] == [schedule, schedule, other]
 
 
 def test_clauses_written_once_are_still_read():

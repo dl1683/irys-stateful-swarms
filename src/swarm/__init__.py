@@ -2,7 +2,6 @@ from __future__ import annotations
 
 import json
 import os
-import re
 import uuid
 from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timezone
@@ -31,7 +30,7 @@ from .models import (
     gen_entry_id,
 )
 from .orchestrator import run_orchestrator
-from .section_index import build_section_index
+from .section_index import build_section_index, find_contents_lines
 from .signals import prioritize_signals
 from .source_claims import (
     source_claim_verification_enabled,
@@ -831,20 +830,6 @@ Return JSON with these fields."""
     return payload, tokens
 
 
-def _is_repeated_later(text: str, start: int, end: int) -> bool:
-    """True when every line of text[start:end] is written again further on.
-
-    This is what a contents-page line looks like: the section index takes it for
-    a section, but it has a heading and no text. A one-line clause is written
-    once, so it is still read.
-    """
-    def words(value: str) -> str:
-        return " ".join(["", *re.findall(r"\w+", value.lower()), ""])
-
-    rest = words(text[end:])
-    return all(line in rest for line in map(words, text[start:end].split("\n")) if line.strip())
-
-
 def _execute_initial_reading(blackboard: Blackboard, task: Task,
                              caller: ModelCaller,
                              seed_plan: dict | None = None,
@@ -870,15 +855,16 @@ def _execute_initial_reading(blackboard: Blackboard, task: Task,
                     f"from this document."
                 )
 
-        for section in ds.section_index.sections:
+        contents_lines = find_contents_lines(ds.text, ds.section_index)
+        for i, section in enumerate(ds.section_index.sections):
             if section.level > 2:
                 continue
             text = ds.text[section.start_char:section.end_char]
             if len(text.strip()) < 50:
                 continue
-            if _is_repeated_later(ds.text, section.start_char, section.end_char):
-                # Nothing to lose by not reading it. Leaving it unread would
-                # send later workers back to the same line.
+            if i in contents_lines:
+                # It has no text to read. Leaving it unread would send later
+                # workers back to the same line.
                 ds.mark_section_read(section.name)
                 continue
             if len(text) <= CHUNK_SIZE:

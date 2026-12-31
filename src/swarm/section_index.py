@@ -85,6 +85,32 @@ def _drop_contents_lines(text: str, index: SectionIndex, names: list[list[str]],
     return [i for i in hits if not is_contents_line(i)]
 
 
+def find_contents_lines(text: str, index: SectionIndex) -> set[int]:
+    """Positions of the sections that are only a line of the contents page.
+
+    Such a section is a heading with nothing under it, and the same heading comes again
+    further on with text under it. A line that ends like a sentence is a clause, not a
+    heading, and never counts, however often it is repeated.
+    """
+    starts = {s.start_char: i for i, s in enumerate(index.sections)}
+    found: set[int] = set()
+    with_text: set[str] = set()  # headings, and other lines, that have text under them further on
+    text_below = False
+    start = len(text) + 1
+    for line in reversed(text.split("\n")):  # one pass, so the cost grows with the length of the text
+        start -= len(line) + 1
+        if not line.strip():
+            continue
+        heading = " ".join(_words(re.sub(r"\{[^{}]*\}", "", line)))  # less pandoc's {.underline}
+        is_clause = line.strip().rstrip('*"\u201d').endswith((".", ";", ":"))
+        if text_below:
+            with_text.add(heading)
+        elif start in starts and heading in with_text and not is_clause:
+            found.add(starts[start])
+        text_below = start not in starts
+    return found
+
+
 def _repeat_note(index: SectionIndex, label: str, hits: list[int]) -> str:
     places = []
     for i in hits[:4]:
