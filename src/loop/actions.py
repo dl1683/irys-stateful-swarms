@@ -551,7 +551,7 @@ def _run_verify(action: dict, board: Board, caller) -> dict:
             from ..swarm.section_index import resolve_section_text
             section = c.source_section or ""
             evidence_context = resolve_section_text(
-                src.text(), src.section_index(), section, max_chars=12_000,
+                src.text(), src.section_index(), section, max_chars=10_000,
             )
         support_text = "\n".join(
             f"  support {s.id}: {s.content} | evidence: {s.evidence}"
@@ -559,7 +559,7 @@ def _run_verify(action: dict, board: Board, caller) -> dict:
         )
         blocks.append(
             f"CLAIM {c.id} [{c.kind}]: {c.content}\n{support_text}\n"
-            f"SOURCE TEXT:\n{evidence_context[:10_000] if evidence_context else '(no source text located)'}"
+            f"SOURCE TEXT:\n{evidence_context or '(no source text located)'}"
         )
 
     prompt = f"""You are adversarially verifying claims against their cited sources. Try to refute each claim. A claim survives only if the source text actually supports it — including any arithmetic.
