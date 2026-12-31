@@ -9,7 +9,14 @@ targets with a recorded stop reason — never a silent timer expiry.
 from __future__ import annotations
 
 import os
+import time
+from dataclasses import dataclass, field
+from pathlib import Path, PurePosixPath, PureWindowsPath
+from typing import Any
 
+from ..mcp_client import UtilityRegistry
+from ..models import ModelCaller, Task
+from ..web_search import extract_source_exclusions, redact_excluded, render_citations
 from .actions import auto_bind, bulk_extract_frontier, execute_actions, finalize_bulk_extraction
 from .control import (
     _force_analysis_gate,
@@ -20,12 +27,6 @@ from .state import Board, Source
 from .synthesis import plan_synthesis, synthesize, write_final_state
 from .triage import triage_sources
 
-MAX_ITERATIONS = int(os.getenv("LOOP_MAX_ITERATIONS", "12"))
-CANONICAL_RESOLUTION = os.getenv("LOOP_CANONICAL_RESOLUTION", "0").strip() in ("1", "true", "yes")
-# Contract plane (obligations/units/coverage plan/gate). Default OFF: v5/v6
-# showed macro regressions; re-enable per-experiment until validated on its
-# target class with paired runs.
-CONTRACT_ENABLED = os.getenv("LOOP_CONTRACT", "0").strip() in ("1", "true", "yes")
 BUDGET_STOP_PCT = float(os.getenv("LOOP_BUDGET_STOP_PCT", "85"))
 DIMINISHING_ROUNDS = 2
 ANALYSIS_ENRICHMENT = os.getenv("LOOP_ANALYSIS_ENRICHMENT", "0").strip() in ("1", "true", "yes")
@@ -38,6 +39,39 @@ REFRAME_ITERATIONS = tuple(
     int(x) for x in os.getenv("LOOP_REFRAME_ITERATIONS", "3,7").split(",") if x.strip()
 )
 AUDIT_EVERY = int(os.getenv("LOOP_AUDIT_EVERY", "3"))
+
+
+def _env_flag(name: str, default: bool, fallback: str = "") -> bool:
+    raw = (os.getenv(name) or (os.getenv(fallback) if fallback else "") or "").strip().lower()
+    return default if not raw else raw in ("1", "true", "yes", "on")
+
+
+@dataclass
+class LoopConfig:
+    """Everything one run can vary.
+
+    ``smart_every``: 0 gives every iteration to the smart caller; N gives it
+    the first and every Nth iteration, and the worker the others.
+    ``extra``: ``token_budget`` overrides the run's token budget.
+    """
+    max_iterations: int = 12
+    web_search_enabled: bool = False
+    allow_bulk_admission: bool = True
+    verify_claims: bool = True
+    max_output_tokens: int = 8192
+    smart_every: int = 0
+    extra: dict[str, Any] = field(default_factory=dict)
+
+    @classmethod
+    def from_env(cls) -> "LoopConfig":
+        return cls(
+            max_iterations=int(os.getenv("LOOP_MAX_ITERATIONS") or cls.max_iterations),
+            web_search_enabled=_env_flag("IRYS_WEB_SEARCH", cls.web_search_enabled, "SWARM_WEB_SEARCH"),
+            allow_bulk_admission=_env_flag("LOOP_BULK_ADMISSION", cls.allow_bulk_admission),
+            verify_claims=_env_flag("LOOP_VERIFY_CLAIMS", cls.verify_claims),
+            max_output_tokens=int(os.getenv("LOOP_MAX_OUTPUT_TOKENS") or cls.max_output_tokens),
+            smart_every=int(os.getenv("LOOP_SMART_EVERY") or cls.smart_every),
+        )
 
 
 def _analysis_enrichment(board, worker_caller, smart_caller):
@@ -108,40 +142,138 @@ def _analysis_enrichment(board, worker_caller, smart_caller):
     board.snapshot("enriched")
 
 
-def run_loop(task, worker_caller, smart_caller=None, synthesis_caller=None,
-             audit_caller=None):
-    """Run the loop on a task. Returns (deliverable, board).
+def _checked_deliverables(deliverables: Any) -> dict[str, str]:
+    """Declared output files. Each must stay inside the output directory."""
+    if not deliverables:
+        return {}
+    if not isinstance(deliverables, dict):
+        raise ValueError("deliverables must map a name to a file name")
+    for filename in deliverables.values():
+        path = PureWindowsPath(str(filename))  # splits on both separators
+        if (not isinstance(filename, str) or not filename.strip() or path.anchor
+                or ".." in path.parts or PurePosixPath(filename).is_absolute()):
+            raise ValueError(f"deliverable {filename!r} is not a file inside the output directory")
+    return dict(deliverables)
 
-    worker_caller: cheap tier — read/search/bind/verify executors.
-    smart_caller: judgment tier — seed/triage/controller/maintenance + analyze.
-    synthesis_caller: optional dedicated tier for plan_synthesis/synthesize.
-                      Falls back to smart_caller.
-    audit_caller: optional stronger model for periodic blackboard audit.
+
+def _finish_outputs(board: Board, texts: dict[str, str]) -> tuple[dict[str, str], list[dict[str, Any]]]:
+    """Redact excluded sources and number the web citations of every file."""
+    grounded = {c.source_id for c in board.claims if c.active and c.source_id}
+    citations = [
+        {"url": s.requested_url or s.name, "final_url": s.name, "title": s.title, "source_id": s.id}
+        for s in board.sources if s.kind == "web" and s.id in grounded
+    ]
+    exclusions = board.metadata.get("source_exclusions") or []
+    finished = {}
+    for filename, text in texts.items():
+        text = redact_excluded(text, exclusions)
+        if board.allows("search"):
+            text = render_citations(text, citations)
+            if filename.lower().endswith(".xlsx"):
+                text = text.replace("\n## References\n", "\n## Sheet: References\n")
+        finished[filename] = text
+    return finished, citations
+
+
+def _result(board: Board, texts: dict[str, str], citations: list[dict[str, Any]],
+            started: float) -> dict[str, Any]:
+    declared = board.metadata["deliverables"]
+    if len(texts) == 1:
+        answer = next(iter(texts.values()))
+    else:
+        answer = "\n\n".join(f"# {name}\n\n{text}" for name, text in texts.items())
+    files: dict[str, str] = {}
+    if declared and board.output_dir:
+        from ..runner import _write_deliverables  # the one writer; runner imports this package
+        out = Path(board.output_dir)
+        files = {name: str(out / name) for name in _write_deliverables(texts, declared, out)}
+    known = board.usage_known
+    return {
+        "answer": answer,
+        "files": files,
+        "board": board,
+        "citations": citations,
+        "metrics": {
+            "iterations": board.iteration,
+            "tokens_input": board.tokens_input if known else None,
+            "tokens_output": board.tokens_output if known else None,
+            "tokens_total": board.total_tokens_used if known else None,
+            "usage_known": known,
+            "cost_usd": board.cost_usd if known else None,
+            "wall_seconds": round(time.monotonic() - started, 3),
+        },
+        "receipt": {
+            "stop_reason": board.stop_reason,
+            "sources": len(board.sources),
+            "sources_read": sum(1 for s in board.sources if s.read_status == "read"),
+            "claims": len(board.claims),
+            "targets": {status: sum(1 for t in board.targets if t.status == status)
+                        for status in ("open", "closed", "waived", "blocked")},
+            "tool_calls": len(board.observations),
+            "source_exclusions": list(board.metadata.get("source_exclusions") or []),
+            "metered_tokens": board.total_tokens_used,  # a lower bound if a call was unmetered
+            "unmetered_calls": board.unmetered_calls,
+        },
+    }
+
+
+def run_loop(task: Task, worker_caller: ModelCaller, smart_caller: ModelCaller | None = None, *,
+             config: LoopConfig | None = None, utilities: UtilityRegistry | None = None,
+             output_dir: Path | None = None, **kwargs) -> dict[str, Any]:
+    """Run the loop on a task.
+
+    worker_caller: runs the read, search, bind and verify executors.
+    smart_caller: runs seed, triage, controller, maintenance and analyze.
+    utilities: tools the operator allows; the caller opens and closes them.
+    output_dir: where deliverables and the ``loop/`` artifacts go; without it
+        nothing is written.
+    Further keywords: ``synthesis_caller`` (seed and synthesis, default smart)
+    and ``audit_caller`` (periodic audit, default synthesis).
+
+    Returns ``answer``, ``files`` (declared file name -> written path),
+    ``board``, ``citations``, ``metrics`` and ``receipt``. Token metrics are
+    None if any call did not report its usage.
     """
+    synth = kwargs.pop("synthesis_caller", None) or smart_caller or worker_caller
+    auditor = kwargs.pop("audit_caller", None) or synth
+    if kwargs:
+        raise TypeError(f"run_loop() got unexpected keyword arguments: {', '.join(sorted(kwargs))}")
     smart = smart_caller or worker_caller
-    synth = synthesis_caller or smart
-    auditor = audit_caller or synth
+    config = config or LoopConfig.from_env()
+    started = time.monotonic()
+    max_iterations = config.max_iterations
+    if not task.documents and not config.web_search_enabled and utilities is None:
+        raise ValueError("nothing to investigate: no documents, no web search and no tools")
+
+    metadata = dict(task.metadata or {})
+    metadata["deliverables"] = _checked_deliverables(task.deliverables or metadata.get("deliverables"))
+    metadata["web_search_enabled"] = config.web_search_enabled
+    metadata["verify_claims"] = config.verify_claims
     board = Board(
         instruction=task.instruction,
-        metadata=dict(task.metadata or {}),
-        output_dir=task.output_dir,
-        token_budget=int(os.getenv("LOOP_TOKEN_BUDGET", "3000000")),
+        metadata=metadata,
+        output_dir=str(output_dir) if output_dir else "",
+        token_budget=int(config.extra.get("token_budget") or os.getenv("LOOP_TOKEN_BUDGET") or 3_000_000),
+        utilities=utilities,
+        max_output_tokens=config.max_output_tokens,
     )
-    board.metadata["contract_enabled"] = CONTRACT_ENABLED
     for doc in task.documents:
-        board.add_source(Source(
-            id=doc.id, name=doc.name,
-            path=str(doc.metadata.get("path", "")),
-            size_bytes=doc.size_bytes,
-            _doc=doc,
+        _, added = board.register_source(Source(
+            id=doc.id, name=doc.name, path=doc.name, size_bytes=doc.size_bytes, _doc=doc,
         ))
+        if not added:
+            raise ValueError(f"two documents have the id {doc.id!r}")
+    if config.web_search_enabled:
+        # Known before anything is fetched, so an excluded page is never seen.
+        board.metadata["source_exclusions"] = extract_source_exclusions(
+            task.instruction, smart, on_result=board.record_usage)
 
     # Think before reading; triage before thinking about everything.
     seed_targets(synth, board)
     triage_sources(smart, board)
     # Large validated frontiers get one bulk extraction pass over every
     # definite candidate before the controller loop (dormant elsewhere).
-    bulk = bulk_extract_frontier(board, worker_caller)
+    bulk = bulk_extract_frontier(board, worker_caller, allowed=config.allow_bulk_admission)
     finalize_bulk_extraction(board, bulk, BUDGET_STOP_PCT)
     board.snapshot("seed")
 
@@ -154,9 +286,9 @@ def run_loop(task, worker_caller, smart_caller=None, synthesis_caller=None,
         # ── Entry-admission gates ──
         # Do not pay for a controller call when no transaction can begin.
         # Gates fire before the iteration increment so rejected entries
-        # leave board.iteration unchanged (Codex R8 finding 1).
-        if board.iteration >= MAX_ITERATIONS:
-            board.stop_reason = f"max_iterations_entry ({MAX_ITERATIONS})"
+        # leave board.iteration unchanged.
+        if board.iteration >= max_iterations:
+            board.stop_reason = f"max_iterations_entry ({max_iterations})"
             break
         if board.budget_used_pct() >= BUDGET_STOP_PCT:
             board.stop_reason = (
@@ -170,25 +302,22 @@ def run_loop(task, worker_caller, smart_caller=None, synthesis_caller=None,
         derived_before = sum(1 for c in board.claims if c.is_derived)
         resolved_before = len(board.resolved_targets())
 
+        every = config.smart_every
+        lead = smart if every <= 0 or board.iteration == 1 or board.iteration % every == 0 else worker_caller
         decision = controller_decide(
-            smart, board, last_summary,
-            max_iterations=MAX_ITERATIONS, closeout=closeout,
+            lead, board, last_summary,
+            max_iterations=max_iterations, closeout=closeout,
         )
 
         # ── Legacy hazard telemetry (shadow measurement of old ordering) ──
-        # Record what the pre-P1 stop ordering would have done at this point,
+        # Record what stopping before dispatch would have done at this point,
         # before dispatch. All three predicates are always present as booleans.
         pre_dispatch_open = board.material_open_targets()
-        pre_dispatch_mandatory = board.open_mandatory_obligations()
         budget_pct_before_dispatch = board.budget_used_pct()
-        converge_would_fire = bool(
-            decision["converge"]
-            and not pre_dispatch_open
-            and not pre_dispatch_mandatory
-        )
+        converge_would_fire = bool(decision["converge"] and not pre_dispatch_open)
         legacy_hazards = {
             "convergence": converge_would_fire,
-            "max_iterations": board.iteration >= MAX_ITERATIONS,
+            "max_iterations": board.iteration >= max_iterations,
             "budget": budget_pct_before_dispatch >= BUDGET_STOP_PCT,
         }
         legacy_first_stop = None
@@ -202,7 +331,7 @@ def run_loop(task, worker_caller, smart_caller=None, synthesis_caller=None,
         action_summary: dict = {}
         if actions:
             action_summary = execute_actions(
-                list(actions), board, worker_caller, smart_caller=smart,
+                list(actions), board, worker_caller, smart_caller=lead,
             )
 
         derived_added = sum(1 for c in board.claims if c.is_derived) - derived_before
@@ -220,6 +349,7 @@ def run_loop(task, worker_caller, smart_caller=None, synthesis_caller=None,
             derived_added > 0
             or resolved_delta > 0
             or action_summary.get("claims", 0) > 0
+            or action_summary.get("new_observations", 0) > 0
         )
         quiet_rounds = 0 if semantic_progress else quiet_rounds + 1
 
@@ -243,37 +373,31 @@ def run_loop(task, worker_caller, smart_caller=None, synthesis_caller=None,
 
         # ── Post-transaction stop predicates (read committed state) ──
         material_open = board.material_open_targets()
-        open_mandatory = board.open_mandatory_obligations()
-        open_history.append(len(material_open) + len(open_mandatory))
+        open_history.append(len(material_open))
         closeout = (
-            board.iteration >= MAX_ITERATIONS // 2
+            board.iteration >= max_iterations // 2
             and len(open_history) >= 2
             and open_history[-1] >= open_history[-2] > 0
         )
         if closeout:
             board.log(
                 "closeout",
-                f"{len(material_open)} material targets + "
-                f"{len(open_mandatory)} mandatory obligations not shrinking",
+                f"{len(material_open)} material targets not shrinking",
             )
 
         if decision["converge"]:
-            if not material_open and not open_mandatory:
+            if not material_open:
                 board.stop_reason = f"converged: {decision['converge_reason']}"
                 break
             board.log(
                 "converge_denied",
-                f"{len(material_open)} material targets, "
-                f"{len(open_mandatory)} mandatory obligations still open",
-                detail={
-                    "targets": [t.id for t in material_open],
-                    "obligations": [o.id for o in open_mandatory],
-                },
+                f"{len(material_open)} material targets still open",
+                detail={"targets": [t.id for t in material_open]},
             )
 
-        if board.iteration >= MAX_ITERATIONS:
+        if board.iteration >= max_iterations:
             board.stop_reason = (
-                f"max_iterations ({MAX_ITERATIONS}); "
+                f"max_iterations ({max_iterations}); "
                 f"{len(material_open)} material targets open"
             )
             break
@@ -337,14 +461,8 @@ def run_loop(task, worker_caller, smart_caller=None, synthesis_caller=None,
     if ANALYSIS_ENRICHMENT:
         _analysis_enrichment(board, worker_caller, smart)
 
-    resolutions = None
-    if CANONICAL_RESOLUTION:
-        from .resolution import resolve_all
-        resolutions = resolve_all(smart, board)
-        board.snapshot("resolved")
-
-    plan = plan_synthesis(smart, board, resolutions=resolutions)
-    deliverable = synthesize(synth, board, plan, repair_caller=smart,
-                             resolutions=resolutions)
+    plan = plan_synthesis(smart, board)
+    texts = synthesize(synth, board, plan, repair_caller=smart)
+    texts, citations = _finish_outputs(board, texts)
     write_final_state(board)
-    return deliverable, board
+    return _result(board, texts, citations, started)

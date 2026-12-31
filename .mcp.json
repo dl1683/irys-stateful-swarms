@@ -1,13 +1,5 @@
 {
   "mcpServers": {
-    "irys-state": {
-      "type": "stdio",
-      "command": "python",
-      "args": ["-m", "src.mcp_server"],
-      "env": {
-        "PYTHONPATH": "${CLAUDE_PROJECT_DIR:-.}"
-      }
-    },
     "blackboard": {
       "type": "stdio",
       "command": "node",

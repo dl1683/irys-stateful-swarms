@@ -5,7 +5,7 @@ import pytest
 
 from src.loop.actions import _run_verify
 from src.loop.state import Board, Claim, Source
-from src.swarm.section_index import build_section_index, resolve_section_text
+from src.section_index import build_section_index, resolve_section_text
 
 CONTRACT = """This Agreement is made between Alpha Inc. and Beta LLC on January 5, 2020.
 
@@ -230,3 +230,9 @@ def test_verifier_is_told_when_the_source_text_is_cut():
 
     _run_verify({"claim_ids": [board.claims[0].id]}, board, SimpleNamespace(complete=complete))
     assert "SOURCE TEXT:\n[First 10000 of 11009 characters.]\n2.1 Fees\n" in prompts[0]
+
+
+@pytest.mark.parametrize("text", ["", "  \n\t "])
+@pytest.mark.parametrize("name", ["", "Section 4", "all"])
+def test_document_without_text_yields_nothing(text, name):
+    assert resolve_section_text(text, build_section_index(text), name) == ""

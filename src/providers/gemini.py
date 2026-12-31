@@ -8,14 +8,16 @@ import time
 from google import genai
 from google.genai import types as genai_types
 
-from ..swarm.models import ModelCaller, ModelResult
+from ..models import ModelResult
 
 
 class GeminiCaller:
     """ModelCaller implementation for Google Gemini models."""
 
-    def __init__(self, model: str = "gemini-3.1-flash-lite",
-                 api_key: str | None = None):
+    supports_max_tokens = True
+    supports_usage_accounting = True
+
+    def __init__(self, model: str, api_key: str | None = None):
         key = api_key or os.environ.get("GEMINI_API_KEY") or os.environ.get("GOOGLE_API_KEY")
         timeout_ms = int(os.environ.get("GEMINI_TIMEOUT_MS", "180000"))
         self.timeout_s = max(1.0, timeout_ms / 1000)
@@ -117,8 +119,11 @@ class GeminiCaller:
                 continue
 
             usage = getattr(response, "usage_metadata", None)
-            tokens_in = getattr(usage, "prompt_token_count", 0) or 0
-            tokens_out = getattr(usage, "candidates_token_count", 0) or 0
+            tokens_in = getattr(usage, "prompt_token_count", None)
+            tokens_out = getattr(usage, "candidates_token_count", None)
+            known = tokens_in is not None and tokens_out is not None
+            if known:  # thinking is billed as output but counted apart
+                tokens_out += getattr(usage, "thoughts_token_count", None) or 0
 
             finish = "stop"
             candidates = getattr(response, "candidates", None)
@@ -131,7 +136,8 @@ class GeminiCaller:
                 text=text or "",
                 tokens_input=tokens_in,
                 tokens_output=tokens_out,
-                tokens_total=tokens_in + tokens_out,
+                tokens_total=tokens_in + tokens_out if known else None,
+                usage_known=known,
                 model=self.model,
                 latency_ms=latency_ms,
                 finish_reason=finish,

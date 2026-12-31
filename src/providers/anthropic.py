@@ -5,14 +5,16 @@ import time
 
 import anthropic
 
-from ..swarm.models import ModelCaller, ModelResult
+from ..models import ModelResult
 
 
 class AnthropicCaller:
     """ModelCaller implementation for Anthropic Claude models."""
 
-    def __init__(self, model: str = "claude-fable-5",
-                 api_key: str | None = None):
+    supports_max_tokens = True
+    supports_usage_accounting = True
+
+    def __init__(self, model: str, api_key: str | None = None):
         key = api_key or os.environ.get("ANTHROPIC_API_KEY")
         self.client = anthropic.Anthropic(api_key=key)
         self.model = model
@@ -79,8 +81,10 @@ class AnthropicCaller:
                     continue
                 raise last_err
 
-            tokens_in = response.usage.input_tokens
-            tokens_out = response.usage.output_tokens
+            usage = getattr(response, "usage", None)
+            tokens_in = getattr(usage, "input_tokens", None)
+            tokens_out = getattr(usage, "output_tokens", None)
+            known = tokens_in is not None and tokens_out is not None
 
             finish = getattr(response, "stop_reason", "end_turn") or "end_turn"
 
@@ -88,7 +92,8 @@ class AnthropicCaller:
                 text=text or "",
                 tokens_input=tokens_in,
                 tokens_output=tokens_out,
-                tokens_total=tokens_in + tokens_out,
+                tokens_total=tokens_in + tokens_out if known else None,
+                usage_known=known,
                 model=self.model,
                 latency_ms=latency_ms,
                 finish_reason=finish,

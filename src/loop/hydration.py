@@ -20,7 +20,7 @@ def source_claims_for_hydration(
     def visit(c: Claim) -> None:
         if c.id in visiting or c.id in emitted:
             return
-        if c.source_doc and c.source_span is not None:
+        if (c.source_id or c.source_doc) and c.source_span is not None:
             leaves.append((c, claim.id))
             emitted.add(c.id)
             return
@@ -68,10 +68,10 @@ def build_evidence_context(
             continue
 
         for source_claim, via_claim_id in source_claims:
-            if not source_claim.source_doc or source_claim.source_span is None:
+            if source_claim.source_span is None:
                 missing_span += 1
                 continue
-            src = next((s for s in board.sources if s.name == source_claim.source_doc), None)
+            src = board.source_of(source_claim)
             if src is None:
                 missing_source += 1
                 continue
@@ -84,6 +84,7 @@ def build_evidence_context(
             end = min(len(text), end + expansion)
             candidate_windows.append({
                 "source": src.name,
+                "source_id": src.id,
                 "text": text,
                 "start": start,
                 "end": end,
@@ -92,13 +93,13 @@ def build_evidence_context(
             })
             hydrated_claim_ids.add(source_claim.id)
 
-    candidate_windows.sort(key=lambda w: (w["source"], w["start"], w["end"]))
+    candidate_windows.sort(key=lambda w: (w["source"], w["source_id"], w["start"], w["end"]))
 
     merged: list[dict] = []
     for w in candidate_windows:
         if (
             merged
-            and merged[-1]["source"] == w["source"]
+            and merged[-1]["source_id"] == w["source_id"]
             and w["start"] <= merged[-1]["end"]
         ):
             merged[-1]["end"] = max(merged[-1]["end"], w["end"])
@@ -123,6 +124,7 @@ def build_evidence_context(
         blocks.append(
             f"SOURCE EXCERPT E{idx}\n"
             f"source: {w['source']}\n"
+            f"source_id: {w['source_id']}\n"
             f"span: {w['start']}-{w['end']}\n"
             f"source_claims: {', '.join(w['source_claim_ids'])}\n"
             f"included_for_bound_claims: {', '.join(w['via_claim_ids'])}\n"

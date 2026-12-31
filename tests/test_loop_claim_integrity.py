@@ -1,4 +1,4 @@
-"""Tests for deterministic source-evidence admission (cycle-4 treatment)."""
+"""Tests for deterministic source-evidence admission."""
 from dataclasses import dataclass
 
 from src.loop.state import Board, Source, Target
@@ -178,7 +178,7 @@ def test_evidence_supported_substring_and_threshold():
 
 
 def test_matcher_missing_first_token_still_covers():
-    # C4-1 counterexample 1: one absent leading token must not zero out the
+    # Counterexample 1: one absent leading token must not zero out the
     # rest — 4 of 5 tokens appear in order = 0.8 coverage = supported.
     ok, path = _evidence_supported("missing alpha beta gamma delta",
                                    "alpha beta gamma delta")
@@ -186,7 +186,7 @@ def test_matcher_missing_first_token_still_covers():
 
 
 def test_matcher_common_tokens_cannot_carry_threshold():
-    # C4-1 counterexample 2: four structural tokens with the only substantive
+    # Counterexample 2: four structural tokens with the only substantive
     # token invented must fail (distinct-token coverage guard).
     ok, _ = _evidence_supported("the and the and invented",
                                 "the and the and actual")

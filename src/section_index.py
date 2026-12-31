@@ -177,7 +177,10 @@ def resolve_section_text(text: str, index: SectionIndex, section_name: str,
     """Return the text of the section(s) asked for, with their sub-sections, cut at ``max_chars``.
 
     If that is not exactly what was asked for, bracketed lines before the text say why.
+    A document without text has no sections: the answer is "", never a note that looks like content.
     """
+    if not text or not text.strip():
+        return ""
     wanted = section_name.strip()
     is_heading = any(s.name.lower() == wanted.lower() for s in index.sections)
     notes: list[str] = []

@@ -1,6 +1,6 @@
-"""Action executors — read, search, bind, analyze, verify.
+"""Action executors — read, search, bind, analyze, verify, tool.
 
-Each executor is a bounded job for a cheap model: it receives exactly the
+Each executor is a bounded job for one model call: it receives exactly the
 state slice it needs and writes claims back to the board. Workers may
 propose new targets freely (discovery must never ask permission); the
 ledger maintenance pass grooms proposals later.
@@ -11,14 +11,19 @@ work, and rules would smuggle domain assumptions into the architecture.
 from __future__ import annotations
 
 import hashlib
+import json
+import math
 import os
 import re
+import time
 import unicodedata
 from concurrent.futures import ThreadPoolExecutor, as_completed
 
-from .hydration import build_evidence_context, source_claims_for_hydration
+from ..section_index import resolve_section_text
+from ..web_search import redact_excluded, search_and_fetch
+from .hydration import build_evidence_context
 from .llm import call_json
-from .state import CLAIM_KINDS, Board, Claim, Source, Target, Unit
+from .state import CLAIM_KINDS, Board, Claim, Source, Target
 
 # Smaller chunks = more parallel extraction calls, each with the full output
 # budget — dense documents (policies, schedules, tables) lose their tail when
@@ -26,6 +31,7 @@ from .state import CLAIM_KINDS, Board, Claim, Source, Target, Unit
 _CHUNK_CHARS = int(os.getenv("LOOP_READ_CHUNK_CHARS", "20000"))
 _MAX_PARALLEL = 8
 _BIND_BATCH = 60
+_VERIFY_CHARS = 10_000
 
 _ANALYZE_HYDRATE = os.getenv("LOOP_ANALYZE_HYDRATE", "0").strip().lower() in (
     "1", "true", "yes",
@@ -35,14 +41,17 @@ def execute_actions(actions: list[dict], board: Board, worker_caller,
                     smart_caller=None) -> dict:
     """Run an iteration's actions in parallel. Returns summary counts.
 
-    worker_caller: cheap tier for read/search/bind/verify.
-    smart_caller: judgment tier for analyze (falls back to worker_caller).
+    worker_caller: runs read, search, bind and verify.
+    smart_caller: runs analyze (falls back to worker_caller).
     """
     analyze_caller = smart_caller or worker_caller
     jobs = []
     for idx, action in enumerate(actions):
         action["_id"] = f"a{board.iteration}.{idx}"
         kind = action.get("kind", "")
+        if not board.allows(kind):
+            board.log("action_refused", f"{kind or '(no kind)'} is not available in this run")
+            continue
         if kind == "read":
             jobs.extend(_read_jobs(action, board))
         elif kind == "search":
@@ -51,8 +60,8 @@ def execute_actions(actions: list[dict], board: Board, worker_caller,
             jobs.extend(_bind_jobs(action, board))
         elif kind == "analyze":
             jobs.append(("analyze", action))
-        elif kind == "verify":
-            jobs.append(("verify", action))
+        elif kind in ("verify", "tool"):
+            jobs.append((kind, action))
 
     summary = {"claims": 0, "targets_proposed": 0, "bound": 0, "verified": 0,
                "jobs": len(jobs), "failed": 0}
@@ -68,6 +77,7 @@ def execute_actions(actions: list[dict], board: Board, worker_caller,
                 "bind_batch": _run_bind_batch,
                 "analyze": _run_analyze,
                 "verify": _run_verify,
+                "tool": _run_tool,
             }[kind]
             caller = analyze_caller if kind == "analyze" else worker_caller
             futures[pool.submit(fn, payload, board, caller)] = kind
@@ -107,8 +117,17 @@ def _read_jobs(action: dict, board: Board) -> list[tuple[str, dict]]:
                           "reason": "whitespace_only" if text else "empty"})
         return []
     source.read_status = "read"
-    focus = str(action.get("focus", ""))
-    target_ids = [str(t) for t in action.get("target_ids", [])]
+    return _chunk_jobs(
+        source, text, str(action.get("focus", "")),
+        [str(t) for t in action.get("target_ids") or []], action.get("_id", ""),
+        exhaustive=str(action.get("depth", "")).lower() == "exhaustive",
+    )
+
+
+def _chunk_jobs(source: Source, text: str, focus: str, target_ids: list[str],
+                action_id: str, *, exhaustive: bool = False,
+                bind_to: list[str] | None = None, tag: str = "read") -> list[tuple[str, dict]]:
+    """One extraction job per chunk; every chunk of the text is covered."""
     jobs = []
     for i in range(0, len(text), _CHUNK_CHARS):
         base = {
@@ -120,14 +139,15 @@ def _read_jobs(action: dict, board: Board) -> list[tuple[str, dict]]:
             "chunks_total": (len(text) - 1) // _CHUNK_CHARS + 1,
             "focus": focus,
             "target_ids": target_ids,
-            "action_id": action.get("_id", ""),
+            "action_id": action_id,
+            "bind_to": bind_to,
+            "tag": tag,
         }
         # Extraction depth is the controller's call: 'exhaustive' adds an
-        # inventory lens (funnel analysis: 58% of failed criteria were never
-        # extracted on completeness tasks), but the flood drowns drafting
-        # tasks — so the lens is chosen per read, not fixed policy.
+        # inventory lens, but its flood of facts drowns drafting tasks — so
+        # the lens is chosen per read, not fixed policy.
         jobs.append(("read_chunk", {**base, "mode": "guided"}))
-        if str(action.get("depth", "")).lower() == "exhaustive":
+        if exhaustive:
             jobs.append(("read_chunk", {**base, "mode": "inventory"}))
     return jobs
 
@@ -153,21 +173,9 @@ TASK CONTEXT:
 QUESTIONS THIS READ SERVES:
 {targets_text}{focus_note}"""
 
-    set_valued = [o for o in board.obligations if o.set_valued and o.status == "open"]
-    units_ask = ""
-    units_schema = ""
-    if set_valued:
-        ob_list = "\n".join(f"  {o.id}: {o.text}" for o in set_valued)
-        units_ask = f"""
-COVERAGE OBLIGATIONS (the answer must account for every repeated item under these):
-{ob_list}
-If this text contains the repeated items an obligation tracks (numbered categories, named provisions, listed terms, schedule rows, enumerated issues), report each as a unit with its source anchor. Units are source-native names, never speculative."""
-        units_schema = """,
- "units": [{"obligation_id": "...", "name": "<source-native item name>", "anchor": "<section/number/heading>"}]"""
-
     prompt = f"""{framing}
-{units_ask}
-DOCUMENT: {source.name}{chunk_note}
+
+DOCUMENT: {source.name}{f' ({source.title})' if source.title else ''}{chunk_note}
 ---
 {job['chunk']}
 ---
@@ -175,7 +183,7 @@ DOCUMENT: {source.name}{chunk_note}
 Return JSON:
 {{"claims": [{{"kind": "observation", "content": "<the fact, specific and self-contained>", "section": "<section/heading it came from>", "evidence": "<short exact quote copied verbatim from the document>", "confidence": 0.0-1.0}}],
  "proposed_targets": [{{"need": "<new question this document raises that the task must answer>", "materiality": "critical|high|medium|low"}}],
- "proposed_reads": [{{"source_hint": "<document/exhibit/schedule name, if stated>", "section_hint": "<section/page/clause to read next>", "reason": "<why this referenced material matters>", "target_ids": ["<target ids this would help, if known>"]}}]{units_schema}}}
+ "proposed_reads": [{{"source_hint": "<document/exhibit/schedule name, if stated>", "section_hint": "<section/page/clause to read next>", "reason": "<why this referenced material matters>", "target_ids": ["<target ids this would help, if known>"]}}]}}
 
 Rules:
 - kind is usually "observation". Use "contradiction" if this text conflicts with itself, "gap" if something expected is conspicuously absent, "issue" for a clear defect/risk stated in the text.
@@ -190,10 +198,11 @@ Rules:
     parsed = call_json(caller, board, prompt, kind="read", max_tokens=32768)
     if job.get("mode") == "inventory" and isinstance(parsed, dict):
         parsed.pop("proposed_targets", None)  # breadth lens has no task context
-    tag = "read_inv" if job.get("mode") == "inventory" else "read"
+    tag = "read_inv" if job.get("mode") == "inventory" else job.get("tag", "read")
     result = _ingest_claims(
         parsed, board, source=source,
         created_by=f"{tag}:{job.get('action_id', '')}",
+        bind_to=job.get("bind_to"),
         span_text=job["chunk"],
         span_start=int(job.get("chunk_start", 0)),
     )
@@ -215,7 +224,7 @@ def _run_completeness_pass(
     chunk_start = int(job.get("chunk_start", 0))
     existing = []
     for claim in board.claims[-200:]:
-        if claim.source_doc == source.name and claim.active:
+        if claim.source_id == source.id and claim.active:
             existing.append(f"- [{claim.kind}] {claim.content[:150]}")
     if not existing:
         return prior_result
@@ -266,52 +275,104 @@ Rules:
 # --- SEARCH ---
 
 def _run_search(action: dict, board: Board, caller) -> dict:
-    from ..swarm.web_search import search_and_browse
     query = str(action.get("query", "")).strip()
     if not query:
         return {}
-    results_text = search_and_browse(query)
-    if not results_text:
+    pages = search_and_fetch(query, exclusions=board.metadata.get("source_exclusions") or [])
+    if not pages:
         board.log("search", f"no results for: {query}")
         return {}
+    sources = [
+        Source(id=f"web_{hashlib.sha256(p.final_url.encode()).hexdigest()[:12]}",
+               name=p.final_url, kind="web", size_bytes=len(p.text.encode("utf-8")),
+               relevance="definite", relevance_reason=f"found by search: {query}",
+               web_text=p.text, title=p.title, requested_url=p.requested_url)
+        for p in pages
+    ]
+    return _extract_new_sources(sources, action, board, caller, tag="search")
 
-    src = Source(
-        id=f"web_{hashlib.md5(query.encode()).hexdigest()[:8]}",
-        name=f"web: {query[:60]}", kind="web",
-        read_status="read", relevance="definite",
-        relevance_reason="fetched for query",
-        web_text=results_text[:60_000],
-    )
-    board.add_source(src)
 
-    targets_text = _targets_brief(board, [str(t) for t in action.get("target_ids", [])])
-    prompt = f"""You are extracting facts from web search results to answer specific questions. Only extract claims the results actually support — attribute each to its page.
+def _extract_new_sources(sources: list[Source], action: dict, board: Board,
+                         caller, *, tag: str) -> dict:
+    """Register gathered sources and extract each one on its own.
 
-QUESTIONS:
-{targets_text}
+    Evidence is checked against the page it cites, never against a mix of
+    pages, and one failed page costs no other page its claims. A source that
+    is already known is not extracted twice; the controller can read it again.
+    """
+    target_ids = [str(t) for t in action.get("target_ids") or [] if board.find_target(str(t))]
+    jobs = []
+    for candidate in sources:
+        source, added = board.register_source(candidate)
+        if added:
+            jobs += _chunk_jobs(source, source.text(), "", target_ids,
+                                action.get("_id", ""), bind_to=target_ids, tag=tag)
+    totals = {"sources_added": len({job["source"].id for _, job in jobs})}
+    if not jobs:
+        return totals
+    # Several searches may run at once, each with its own pages.
+    with ThreadPoolExecutor(max_workers=_MAX_PARALLEL // 2) as pool:
+        futures = {pool.submit(_run_read_chunk, job, board, caller): job["source"] for _, job in jobs}
+        for fut in as_completed(futures):
+            source = futures[fut]
+            try:
+                result = fut.result()
+            except Exception as exc:
+                totals["failed"] = totals.get("failed", 0) + 1
+                board.log("action_error", f"{tag}: extracting {source.name} failed: {exc}")
+                continue
+            source.read_status = "read"
+            for k, v in result.items():
+                totals[k] = totals.get(k, 0) + v
+    if target_ids:
+        totals["bound"] = totals.get("bound", 0) + totals.get("claims", 0)
+    return totals
 
-SEARCH RESULTS:
----
-{src.web_text}
----
 
-Return JSON:
-{{"claims": [{{"kind": "observation", "content": "<fact with attribution>", "section": "<page title or url>", "evidence": "<short quote>", "confidence": 0.0-1.0}}]}}
+# --- TOOL ---
 
-External claims need lower default confidence than primary documents unless from an authoritative source."""
+def _run_tool(action: dict, board: Board, caller) -> dict:
+    """Call an operator-allowed tool; its result is an observation, not evidence.
 
-    parsed = call_json(caller, board, prompt, kind="search", max_tokens=8192)
-    out = _ingest_claims(
-        parsed, board, source=src,
-        created_by=f"search:{action.get('_id', '')}",
-    )
-    # Search results serve specific targets — bind directly.
-    tids = [str(t) for t in action.get("target_ids", [])]
-    if tids:
-        for c in board.claims:
-            if c.created_by.startswith("search") and c.source_doc == src.name and not c.target_refs:
-                board.bind_claim(c.id, tids)
-                out["bound"] = out.get("bound", 0) + 1
+    Only what the tool's client itself verified, an opened passage with its
+    exact pointer and hash, becomes a source and goes through extraction.
+    """
+    server, name = str(action.get("server", "")), str(action.get("name", ""))
+    arguments = action.get("arguments") if action.get("arguments") is not None else {}
+    result = board.utilities.call_tool(server, name, arguments)
+    exclusions = board.metadata.get("source_exclusions") or []
+    content, structured = result.content_text, result.structured
+    if exclusions:  # one redacted text; a structured copy could still name the source
+        content = redact_excluded(content or json.dumps(structured, default=str), exclusions)
+        structured = None
+
+    source = None
+    evidence = board.utilities.verified_evidence(server, name, arguments, result) if result.ok else None
+    if evidence:
+        key = f"{server}|{evidence['pointer']}|{evidence['sha256']}"
+        source = Source(
+            id=f"tool_{hashlib.sha256(key.encode()).hexdigest()[:12]}",
+            name=" ".join(p for p in (evidence["source_id"], evidence["locator"]) if p),
+            path=evidence["pointer"], kind="tool", size_bytes=len(evidence["text"].encode("utf-8")),
+            relevance="definite", relevance_reason=f"opened with {server}/{name}",
+            web_text=evidence["text"],
+        )
+    call = (server, name, json.dumps(arguments, sort_keys=True, default=str))
+    is_new = result.ok and not any(
+        o["ok"] and (o["server"], o["name"], json.dumps(o["arguments"], sort_keys=True, default=str)) == call
+        for o in list(board.observations))
+    board.add_observation({
+        "iteration": board.iteration, "server": server, "name": name, "arguments": arguments,
+        "target_ids": [str(t) for t in action.get("target_ids") or []],
+        "ok": result.ok, "is_error": result.is_error,
+        "content_text": content, "structured": structured, "error": result.error or (
+            content if not result.ok else None),
+        "source_id": source.id if source else None,
+    })
+    board.log("tool", f"{server}/{name}: {'ok' if result.ok else 'failed'}")
+    out = {"tool_calls": 1, "tool_failures": int(not result.ok), "new_observations": int(is_new)}
+    if source:
+        out |= _extract_new_sources([source], action, board, caller, tag="tool")
     return out
 
 
@@ -377,27 +438,16 @@ def _run_bind_batch(job: dict, board: Board, caller) -> dict:
     claims_text = "\n".join(
         f"{c.id} [{c.kind}] {c.content}" for c in claims
     )
-    active_units = [u for u in board.units if u.status != "waived"]
-    units_text = ""
-    units_schema = ""
-    if active_units:
-        units_text = "\nCOVERAGE UNITS (repeated items the answer must account for; attach claims that evidence a specific unit):\n" + "\n".join(
-            f"{u.id} [{board.find_obligation(u.obligation_ref).text if board.find_obligation(u.obligation_ref) else ''}] {u.name}"
-            for u in active_units
-        )
-        units_schema = ', "unit_ids": ["..."]'
-
     prompt = f"""You are connecting extracted evidence to the questions it helps answer. A claim can serve multiple questions. A claim that serves no current question gets an empty list — do NOT force-fit.
 
 QUESTIONS (id, materiality, need):
 {targets_text}
-{units_text}
 
 CLAIMS (id, kind, content):
 {claims_text}
 
 Return JSON:
-{{"bindings": [{{"claim_id": "...", "target_ids": ["..."]{units_schema}}}]}}
+{{"bindings": [{{"claim_id": "...", "target_ids": ["..."]}}]}}
 Include every claim id. Bind on substance, not keyword overlap."""
 
     parsed = call_json(caller, board, prompt, kind="bind", max_tokens=16384)
@@ -411,17 +461,10 @@ Include every claim id. Bind on substance, not keyword overlap."""
         tids = [str(t) for t in b.get("target_ids", []) if t]
         if tids and board.bind_claim(cid, tids):
             bound += 1
-        uids = [str(u) for u in b.get("unit_ids", []) if u]
-        if uids:
-            board.bind_claim_to_units(cid, uids)
     return {"bound": bound}
 
 
 # --- ANALYZE ---
-
-# Re-export for backward compat (tests import from actions)
-_source_claims_for_hydration = source_claims_for_hydration
-
 
 def _run_analyze(action: dict, board: Board, caller) -> dict:
     target = board.find_target(str(action.get("target_id", "")))
@@ -538,21 +581,21 @@ def _run_verify(action: dict, board: Board, caller) -> dict:
     blocks = []
     for c in claims:
         evidence_context = ""
-        src = next(
-            (s for s in board.sources if s.name == c.source_doc), None,
-        )
-        if src is None and c.support_refs:
-            sup = board.find_claim(c.support_refs[0])
-            if sup is not None:
-                src = next(
-                    (s for s in board.sources if s.name == sup.source_doc), None,
-                )
+        cited = c
+        src = board.source_of(c)
+        if src is None:
+            supports = (board.find_claim(r) for r in c.support_refs)
+            cited, src = next(((s, board.source_of(s)) for s in supports
+                               if s is not None and board.source_of(s) is not None), (c, None))
         if src is not None and src.kind == "document":
-            from ..swarm.section_index import resolve_section_text
-            section = c.source_section or ""
             evidence_context = resolve_section_text(
-                src.text(), src.section_index(), section, max_chars=10_000,
+                src.text(), src.section_index(), cited.source_section or "",
+                max_chars=_VERIFY_CHARS,
             )
+        elif src is not None:  # a page has no reliable headings: show what surrounds the quote
+            middle = sum(cited.source_span) // 2 if cited.source_span else 0
+            start = max(0, middle - _VERIFY_CHARS // 2)
+            evidence_context = src.text()[start:start + _VERIFY_CHARS]
         support_text = "\n".join(
             f"  support {s.id}: {s.content} | evidence: {s.evidence}"
             for s in (board.find_claim(r) for r in c.support_refs) if s
@@ -569,23 +612,47 @@ def _run_verify(action: dict, board: Board, caller) -> dict:
 Return JSON:
 {{"verdicts": [{{"claim_id": "...", "verified": true/false, "confidence": 0.0-1.0, "note": "<what the source shows>"}}]}}"""
 
-    parsed = call_json(caller, board, prompt, kind="verify", max_tokens=8192)
+    parsed = call_json(caller, board, prompt, kind="verify")
     if not isinstance(parsed, dict):
         return {}
-    verified = 0
-    for v in parsed.get("verdicts", []):
+    asked = {c.id: c for c in claims}
+    verdicts: dict[str, bool] = {}
+    ignored = []
+    answers = parsed.get("verdicts")
+    for v in answers if isinstance(answers, list) else []:
         if not isinstance(v, dict):
             continue
-        claim = board.find_claim(str(v.get("claim_id", "")))
-        if claim is None:
+        claim_id, verdict = str(v.get("claim_id", "")), _verdict(v.get("verified"))
+        claim = asked.get(claim_id)
+        if claim is None or verdict is None:  # not asked about, or not an answer
+            ignored.append({"claim_id": claim_id[:80], "verified": str(v.get("verified"))[:80],
+                            "reason": "not in the batch" if claim is None else "not a verdict"})
             continue
-        claim.verified = bool(v.get("verified"))
+        if verdicts.get(claim_id) is False:
+            continue  # contradictory answers: the refutation stands
+        verdicts[claim_id] = claim.verified = verdict
         try:
-            claim.confidence = max(0.05, min(0.98, float(v.get("confidence", claim.confidence))))
+            confidence = float(v.get("confidence", claim.confidence))
         except (TypeError, ValueError):
-            pass
-        verified += 1
-    return {"verified": verified}
+            continue
+        if math.isfinite(confidence):
+            claim.confidence = max(0.05, min(0.98, confidence))
+    disputed = [claim_id for claim_id, verdict in verdicts.items() if not verdict]
+    if ignored:
+        board.log("verify_ignored", f"{len(ignored)} verdicts ignored", detail={"verdicts": ignored})
+    if disputed:
+        board.log("claims_disputed", f"failed verification: {', '.join(disputed)}",
+                  detail={"claim_ids": disputed})
+    return {"verified": len(verdicts), "disputed": len(disputed)}
+
+
+def _verdict(value) -> bool | None:
+    """A verdict stated outright, or None. Truthiness would read "false" as true."""
+    if isinstance(value, bool):
+        return value
+    if isinstance(value, str):
+        return {"true": True, "pass": True, "false": False, "fail": False}.get(value.strip().lower())
+    return None
 
 
 # --- quote matching ---
@@ -638,14 +705,11 @@ def _find_quote_span(text: str, quote: str, base_offset: int = 0) -> tuple[int, 
     return (base_offset + start, base_offset + end)
 
 
-import math
-import re as _re
-
 _TFIDF_WINDOW = 600
 _TFIDF_STRIDE = 200
 _TFIDF_MIN_SCORE = 0.25
 _TFIDF_PAD = 1200
-_TOKENIZE_RE = _re.compile(r"[a-z0-9$%.,/:;'\"-]+", _re.IGNORECASE)
+_TOKENIZE_RE = re.compile(r"[a-z0-9$%.,/:;'\"-]+", re.IGNORECASE)
 
 
 def _tokenize(text: str) -> list[str]:
@@ -724,13 +788,13 @@ def _narrow_fallback_span(
 
 # --- shared ingestion ---
 
-# --- Deterministic source-evidence admission (cycle-4 treatment) ---
+# --- Deterministic source-evidence admission ---
 # Pure string checks between a claim, its quoted evidence, and the cited
 # source slice. No model calls, no benchmark knowledge, no repair.
 
 _MATCH_TOKEN_RE = re.compile(r"[^\W_]+", re.UNICODE)
 _DIGIT_RUN_RE = re.compile(r"\d+")
-_EVIDENCE_TOKEN_COVERAGE = 0.8  # fixed pre-smoke; never tuned against scores
+_EVIDENCE_TOKEN_COVERAGE = 0.8
 
 
 def _usable_source_text(text) -> bool:
@@ -846,7 +910,7 @@ def _ingest_claims(parsed, board: Board, *, source: Source | None,
             kind = "observation"
         support = [
             str(r) for r in (item.get("support_refs") or [])
-            if valid_support is None or str(r) in valid_support
+            if (board.find_claim(str(r)) is not None if valid_support is None else str(r) in valid_support)
         ]
         try:
             conf = max(0.05, min(0.98, float(item.get("confidence", 0.6))))
@@ -913,6 +977,7 @@ def _ingest_claims(parsed, board: Board, *, source: Source | None,
                 span_misses += 1
         claim = Claim(
             kind=kind, content=content,
+            source_id=source.id if source else None,
             source_doc=source.name if source else None,
             source_section=str(item.get("section", "")) or None,
             evidence=stored_evidence,
@@ -933,7 +998,7 @@ def _ingest_claims(parsed, board: Board, *, source: Source | None,
     any_rejected = sum(rejected.values()) > 0
     if any_rejected:
         parsed = {k: v for k, v in parsed.items()
-                  if k not in ("proposed_targets", "proposed_reads", "units")}
+                  if k not in ("proposed_targets", "proposed_reads")}
 
     proposed = 0
     for pt in parsed.get("proposed_targets") or []:
@@ -950,20 +1015,6 @@ def _ingest_claims(parsed, board: Board, *, source: Source | None,
             created_iteration=board.iteration, proposed_by=created_by,
         ))
         proposed += 1
-
-    units_added = 0
-    for un in parsed.get("units") or []:
-        if not isinstance(un, dict):
-            continue
-        name = str(un.get("name", "")).strip()
-        ob = board.find_obligation(str(un.get("obligation_id", "")))
-        if not name or ob is None or not ob.set_valued:
-            continue
-        board.add_unit(Unit(
-            name=name, obligation_ref=ob.id,
-            anchor=str(un.get("anchor", ""))[:120],
-        ))
-        units_added += 1
 
     proposed_reads_count = 0
     for pr in parsed.get("proposed_reads") or []:
@@ -995,10 +1046,10 @@ def _ingest_claims(parsed, board: Board, *, source: Source | None,
             detail={"items": proposed_reads_list},
         )
 
-    if added or proposed or units_added:
+    if added or proposed:
         board.log(
             "action_output",
-            f"{created_by}: {added} claims, {proposed} targets, {units_added} units",
+            f"{created_by}: {added} claims, {proposed} targets",
             detail={"by": created_by, "claim_ids": added_ids},
         )
 
@@ -1019,7 +1070,7 @@ def _ingest_claims(parsed, board: Board, *, source: Source | None,
         )
 
     return {
-        "claims": added, "targets_proposed": proposed, "units": units_added,
+        "claims": added, "targets_proposed": proposed,
         "span_hits": span_hits, "span_tfidf_hits": span_tfidf_hits,
         "span_misses": span_misses,
         "proposed_reads": proposed_reads_count,
@@ -1041,7 +1092,7 @@ def _targets_brief(board: Board, target_ids: list[str]) -> str:
     return "\n".join(f"- [{t.materiality}] {t.need}" for t in targets) or "- (general extraction)"
 
 
-# --- BULK FRONTIER EXTRACTION (cycle-3 treatment) ---
+# --- BULK FRONTIER EXTRACTION ---
 
 _BULK_WAVE = 30           # max parallel calls per wave
 _BULK_MAX_TOKENS = 16384  # bounded output budget per source call
@@ -1106,12 +1157,16 @@ def _valid_bulk_extraction(parsed) -> dict | None:
     return {"claims": cleaned}
 
 
-def bulk_extract_frontier(board: Board, worker_caller) -> dict:
+def bulk_extract_frontier(board: Board, worker_caller, *, allowed: bool = True) -> dict:
     """Extract every retained definite frontier candidate in one target-guided
     call per canonical source, in bounded parallel waves, before the
     controller loop. Claims bind immediately to ALL retained target
     associations for the source. Activates only on a validated large-corpus
     frontier; every other path is untouched.
+
+    Fails closed: the envelope only holds if this very caller limits its
+    output and reports its usage, so without both flags nothing is launched,
+    and a wave with a call of unknown usage is the last one.
 
     Emits the start event only; run_loop applies the budget offset and emits
     the single completion event via finalize_bulk_extraction so the completion
@@ -1126,6 +1181,13 @@ def bulk_extract_frontier(board: Board, worker_caller) -> dict:
     if (doc_count <= 60
             or not board.metadata.get("retrieval_frontier_enabled")
             or not _valid_frontier(board, frontier, fallback)):
+        return {}
+    if not (allowed
+            and getattr(worker_caller, "supports_max_tokens", False)
+            and getattr(worker_caller, "supports_usage_accounting", False)):
+        board.log("bulk_extraction_skipped",
+                  "disabled by configuration" if not allowed else
+                  "the worker cannot limit its output or report its usage")
         return {}
 
     # Pass 1: canonical source ids retained with a definite record anywhere.
@@ -1159,7 +1221,7 @@ def bulk_extract_frontier(board: Board, worker_caller) -> dict:
     envelope = board.token_budget  # hard bulk envelope = original loop budget
     stats = {"candidates": len(candidates), "attempted": 0, "calls": 0,
              "succeeded": 0, "parse_failed": 0, "call_failed": 0,
-             "text_load_failed": 0, "budget_skipped": 0, "claims_added": 0,
+             "text_load_failed": 0, "budget_skipped": 0, "unmetered_skipped": 0, "claims_added": 0,
              "claims_bound": 0, "span_exact": 0, "span_fuzzy": 0,
              "span_fallback": 0, "sources_read": 0,
              "sources_with_accepted_claims": 0, "waves": 0,
@@ -1172,8 +1234,7 @@ def bulk_extract_frontier(board: Board, worker_caller) -> dict:
              "numeric_claims_checked": 0,
              "integrity_failed_extractions": 0}
 
-    import time as _time
-    t0 = _time.time()  # includes preflight materialization time
+    t0 = time.time()  # includes preflight materialization time
 
     # Preflight: render every candidate's actual prompt once; keep the text
     # (documents cache their materialization) and hard per-call bounds.
@@ -1211,6 +1272,7 @@ def bulk_extract_frontier(board: Board, worker_caller) -> dict:
     tokens_before = board.total_tokens_used
     tin_before = board.tokens_input
     tout_before = board.tokens_output
+    unmetered_before = board.unmetered_calls
 
     board.log(
         "bulk_extraction",
@@ -1335,15 +1397,20 @@ def bulk_extract_frontier(board: Board, worker_caller) -> dict:
             src.read_status = "read"
             stats["sources_read"] += 1
         idx += len(wave)
+        if board.unmetered_calls > unmetered_before:
+            stats["unmetered_skipped"] = len(candidates) - idx
+            break
 
+    usage_known = board.unmetered_calls == unmetered_before
     bulk_tokens = board.total_tokens_used - tokens_before
     n = len(candidates)
     stats.update({
         "bulk_tokens": bulk_tokens,
         "bulk_tokens_input": board.tokens_input - tin_before,
         "bulk_tokens_output": board.tokens_output - tout_before,
-        "envelope_respected": bulk_tokens <= envelope,
-        "all_candidates_attempted": stats["budget_skipped"] == 0,
+        "usage_known": usage_known,
+        "envelope_respected": usage_known and bulk_tokens <= envelope,
+        "all_candidates_attempted": stats["attempted"] == n,
         "attempt_rate": round(stats["attempted"] / n, 4),
         # Criterion-facing: share of retained candidates that produced a
         # valid parsed extraction (text-load failures count against it).
@@ -1352,7 +1419,7 @@ def bulk_extract_frontier(board: Board, worker_caller) -> dict:
             stats["succeeded"] / stats["calls"], 4) if stats["calls"] else 0.0,
         "evidence_conversion_rate": round(
             stats["sources_with_accepted_claims"] / n, 4),
-        "wall_time_s": round(_time.time() - t0, 1),
+        "wall_time_s": round(time.time() - t0, 1),
         "original_budget": envelope,
     })
     return stats
@@ -1379,9 +1446,8 @@ def finalize_bulk_extraction(board: Board, stats: dict,
         f"done: {stats['succeeded']}/{stats['candidates']} sources, "
         f"{stats['claims_added']} claims, {stats['bulk_tokens']} tokens, "
         f"{stats['waves']} waves"
-        + ("" if stats["envelope_respected"] else " — ENVELOPE EXCEEDED")
+        + (" — USAGE UNKNOWN, HALTED" if not stats["usage_known"] else
+           "" if stats["envelope_respected"] else " — ENVELOPE EXCEEDED")
         + ("" if stats["all_candidates_attempted"] else " — CANDIDATES SKIPPED"),
         detail=detail,
     )
-
-

@@ -1,9 +1,13 @@
-"""Tests for bulk frontier extraction (cycle-3 treatment)."""
+"""Tests for bulk frontier extraction."""
 import json
 from dataclasses import dataclass
 
+import pytest
+
 from src.loop.state import Board, Source, Target
-from src.loop.actions import bulk_extract_frontier, _BULK_WAVE, _BULK_MAX_TOKENS
+from src.loop.actions import (
+    _BULK_MAX_TOKENS, _BULK_WAVE, bulk_extract_frontier, finalize_bulk_extraction,
+)
 from src.loop.triage import triage_sources
 
 
@@ -21,11 +25,15 @@ class _FakeResult:
     tokens_output: int = 200
     tokens_total: int = 1200
     model: str = "fake"
+    usage_known: bool = True
 
 
 class _FakeCaller:
     """Returns one payload per call; records prompts. Payload may be a
     callable(prompt) for prompt-dependent responses."""
+
+    supports_max_tokens = True
+    supports_usage_accounting = True
 
     def __init__(self, payload=None, fail_ids=()):
         self.payload = payload
@@ -441,3 +449,61 @@ def test_budget_offset_preserves_headroom_via_finalize():
     headroom_after = (board.token_budget * BUDGET_STOP_PCT / 100.0
                       - stats["bulk_tokens"])
     assert abs(headroom_after - headroom_before) < 2
+
+
+# --- fail-closed admission ------------------------------------------------------
+
+def _definite_board(n_docs=61, rows=5):
+    board = _make_board(n_docs)
+    _seed_valid_frontier(board, [(f"s{i}", ["t0"], "definite") for i in range(rows)])
+    return board
+
+
+@pytest.mark.parametrize("missing", ["supports_max_tokens", "supports_usage_accounting", "both"])
+def test_worker_without_affirmed_capabilities_is_never_launched(missing):
+    board = _definite_board()
+
+    class Bare:
+        prompts = []
+
+        def complete(self, prompt, **kwargs):
+            self.prompts.append(prompt)
+
+    caller = Bare()
+    for flag in ("supports_max_tokens", "supports_usage_accounting"):
+        if missing not in (flag, "both"):
+            setattr(caller, flag, True)
+    assert bulk_extract_frontier(board, caller) == {}
+    assert caller.prompts == []
+    assert any(e.kind == "bulk_extraction_skipped" for e in board.events)
+
+
+def test_configuration_disables_bulk_admission():
+    caller = _FakeCaller()
+    assert bulk_extract_frontier(_definite_board(), caller, allowed=False) == {}
+    assert caller.prompts == []
+
+
+def test_unknown_usage_halts_later_waves():
+    n = _BULK_WAVE + 10
+    docs = [f"s{i}" for i in range(n)]
+    board = _make_board(max(61, n), n_targets=n)
+    _seed_valid_frontier(board, [(sid, [f"t{i % 20}"], "definite") for i, sid in enumerate(docs)])
+
+    class Unmetered(_FakeCaller):
+        def complete(self, prompt, **kwargs):
+            result = super().complete(prompt, **kwargs)
+            if "DOCUMENT: doc-3\n" in prompt:
+                result.usage_known = False
+            return result
+
+    caller = Unmetered()
+    stats = bulk_extract_frontier(board, caller)
+    assert stats["candidates"] > _BULK_WAVE  # a second wave was due
+    assert stats["waves"] == 1 and len(caller.prompts) == _BULK_WAVE
+    assert stats["unmetered_skipped"] == stats["candidates"] - _BULK_WAVE
+    assert stats["succeeded"] == _BULK_WAVE  # what was paid for is kept
+    assert stats["usage_known"] is False and stats["envelope_respected"] is False
+    assert stats["all_candidates_attempted"] is False
+    finalize_bulk_extraction(board, stats, 85.0)
+    assert "USAGE UNKNOWN" in [e for e in board.events if e.kind == "bulk_extraction"][-1].summary

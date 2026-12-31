@@ -51,7 +51,7 @@ def triage_sources(smart_caller, board: Board) -> None:
     for i in range(0, len(docs), _BATCH):
         batch = docs[i:i + _BATCH]
         catalog = "\n".join(
-            f"{s.id} | {s.path_hint}/{s.name} | {s.size_bytes // 1024}KB"
+            f"{s.id} | {s.label} | {s.size_bytes // 1024}KB"
             for s in batch
         )
         prompt = f"""You are triaging a document corpus for a research task. You see ONLY metadata: file paths, names, and sizes. Directory names, file names, dates and form types embedded in names carry strong signal (e.g. "sec/10-K/2025" vs "ir/news-releases/2019").
@@ -119,7 +119,7 @@ def _triage_frontier(smart_caller, board: Board, docs: list[Source]) -> None:
         batch_count += 1
         batch_ids = {s.id for s in batch}
         catalog = "\n".join(
-            f"{s.id} | {s.path_hint}/{s.name} | {s.size_bytes // 1024}KB"
+            f"{s.id} | {s.label} | {s.size_bytes // 1024}KB"
             for s in batch
         )
         prompt = f"""You are triaging one batch of a large document corpus for a research task. You see ONLY metadata: file paths, names, and sizes. Directory names, file names, dates and form types embedded in names carry strong signal.
@@ -374,7 +374,7 @@ def catalog_summary(board: Board, limit: int = 60) -> str:
     lines = []
     for s in docs[:limit]:
         lines.append(
-            f"{s.id} [{s.read_status}/{s.relevance}] {s.path_hint}/{s.name}"
+            f"{s.id} [{s.read_status}/{s.relevance}] {s.label}"
             f" ({s.size_bytes // 1024}KB)"
         )
     if len(docs) > limit:
@@ -486,7 +486,7 @@ def _frontier_page(board: Board, frontier: dict, limit: int) -> str:
             fallback_fills += 1
         tag = f" -> {','.join(assoc)}" if assoc else ""
         lines.append(
-            f"{src.id} [{src.read_status}/{src.relevance}] {src.path_hint}/{src.name}"
+            f"{src.id} [{src.read_status}/{src.relevance}] {src.label}"
             f" ({src.size_bytes // 1024}KB){tag}"
         )
     total = len(board.sources)

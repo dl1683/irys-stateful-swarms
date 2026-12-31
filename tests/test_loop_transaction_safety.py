@@ -1,4 +1,4 @@
-"""P1 transaction-safety invariant tests.
+"""Transaction-safety invariant tests.
 
 Verifies that every admitted controller action envelope executes before any
 stop predicate is honored.  Stop checks (convergence, max_iterations, budget)
@@ -7,54 +7,23 @@ Shadow telemetry records what the legacy pre-dispatch ordering would have done.
 """
 from __future__ import annotations
 
-import types
-from dataclasses import dataclass
-from unittest.mock import MagicMock, patch, call
+from contextlib import nullcontext
+from unittest.mock import MagicMock, patch
 
 import pytest
 
-from src.loop.state import Board, Source, Target
-from src.loop import (
-    run_loop, MAX_ITERATIONS, BUDGET_STOP_PCT, DIMINISHING_ROUNDS,
-)
+from src.loop import LoopConfig, run_loop
+from src.loop.state import Board, Target
+from src.models import Document, Task
 
 
 # ---------------------------------------------------------------------------
 # Helpers
 # ---------------------------------------------------------------------------
 
-@dataclass
-class _FakeDoc:
-    id: str = "d0"
-    name: str = "doc.txt"
-    size_bytes: int = 100
-    text: str = "test document content"
-    metadata: dict = None
-
-    def __post_init__(self):
-        if self.metadata is None:
-            self.metadata = {"path": "corpus/test/doc.txt"}
-
-
-@dataclass
-class _FakeTask:
-    instruction: str = "analyze the documents"
-    documents: list = None
-    metadata: dict = None
-    output_dir: str = ""
-
-    def __post_init__(self):
-        if self.documents is None:
-            self.documents = [_FakeDoc()]
-        if self.metadata is None:
-            self.metadata = {}
-
-
-def _make_board(**kwargs) -> Board:
-    board = Board(instruction="test", **kwargs)
-    board.add_source(Source(id="s0", name="d0", path="test.txt", size_bytes=100))
-    board.add_target(Target(id="t0", need="find facts", materiality="critical"))
-    return board
+def _task() -> Task:
+    return Task(id="t", instruction="analyze the documents", documents=[
+        Document(id="d0", name="doc.txt", text="test document content", size_bytes=100)])
 
 
 def _stub_caller(response=None):
@@ -67,7 +36,7 @@ _NOOP_PATCHES = {
     "src.loop.bulk_extract_frontier": lambda *a, **kw: {},
     "src.loop.finalize_bulk_extraction": lambda *a, **kw: None,
     "src.loop.plan_synthesis": lambda *a, **kw: {"sections": []},
-    "src.loop.synthesize": lambda *a, **kw: "deliverable",
+    "src.loop.synthesize": lambda *a, **kw: {"output.docx": "deliverable"},
     "src.loop.write_final_state": lambda *a, **kw: None,
     "src.loop.reframe_ledger": lambda *a, **kw: None,
     "src.loop.maintain_ledger": lambda *a, **kw: None,
@@ -78,7 +47,7 @@ _NOOP_PATCHES = {
 
 def _run_with_patches(controller_decisions, execute_side_effect=None,
                       auto_bind_side_effect=None, board_setup=None,
-                      budget_pcts=None):
+                      budget_pcts=None, max_iterations=12):
     """Run the loop with controlled controller decisions and action execution.
 
     controller_decisions: list of dicts, one per iteration.
@@ -126,12 +95,13 @@ def _run_with_patches(controller_decisions, execute_side_effect=None,
     patches["src.loop.execute_actions"] = fake_execute
     patches["src.loop.auto_bind"] = fake_auto_bind
 
-    task = _FakeTask()
+    task = _task()
+    config = LoopConfig(max_iterations=max_iterations)
 
     budget_ctx = (
         patch.object(Board, "budget_used_pct", fake_budget_pct)
         if budget_pcts is not None
-        else _nullcontext()
+        else nullcontext()
     )
 
     with (
@@ -149,19 +119,11 @@ def _run_with_patches(controller_decisions, execute_side_effect=None,
                 board_setup(self)
 
             with patch.object(Board, "__post_init__", patched_init):
-                result = run_loop(task, _stub_caller(), smart_caller=_stub_caller())
+                result = run_loop(task, _stub_caller(), smart_caller=_stub_caller(), config=config)
         else:
-            result = run_loop(task, _stub_caller(), smart_caller=_stub_caller())
+            result = run_loop(task, _stub_caller(), smart_caller=_stub_caller(), config=config)
 
-    return result, call_log
-
-
-class _nullcontext:
-    def __enter__(self):
-        return self
-
-    def __exit__(self, *args):
-        pass
+    return (result["answer"], result["board"]), call_log
 
 
 # ---------------------------------------------------------------------------
@@ -199,7 +161,7 @@ def test_convergence_with_actions_dispatches_before_stop():
 # ---------------------------------------------------------------------------
 
 def test_max_boundary_dispatches_before_stop():
-    """Set MAX_ITERATIONS=1; controller returns actions.  Assert envelope
+    """With max_iterations=1, controller returns actions.  Assert envelope
     executes once, then max stop.  No second controller call."""
     action = {"kind": "analyze", "target_id": "t0", "instruction": "test"}
     decisions = [
@@ -207,8 +169,7 @@ def test_max_boundary_dispatches_before_stop():
         {"converge": True, "converge_reason": "fallback", "actions": []},
     ]
 
-    with patch("src.loop.MAX_ITERATIONS", 1):
-        (deliverable, board), log = _run_with_patches(decisions)
+    (deliverable, board), log = _run_with_patches(decisions, max_iterations=1)
 
     assert len(log["execute_calls"]) == 1
     assert log["controller_calls"] == 1
@@ -272,17 +233,15 @@ def test_budget_exhausted_on_entry_skips_controller():
 # ---------------------------------------------------------------------------
 
 def test_max_exhausted_on_entry_skips_controller():
-    """Start with board.iteration == MAX_ITERATIONS.  Assert zero controller
+    """Start with board.iteration == max_iterations.  Assert zero controller
     calls and zero action dispatches."""
     decisions = [
         {"converge": False, "converge_reason": "",
          "actions": [{"kind": "analyze"}]},
     ]
 
-    # MAX_ITERATIONS defaults to 12.  board.iteration starts at 0.
-    # With MAX_ITERATIONS=0, entry gate 0 >= 0 triggers immediately.
-    with patch("src.loop.MAX_ITERATIONS", 0):
-        (deliverable, board), log = _run_with_patches(decisions)
+    # With max_iterations=0 the entry gate 0 >= 0 triggers immediately.
+    (deliverable, board), log = _run_with_patches(decisions, max_iterations=0)
 
     assert log["controller_calls"] == 0
     assert len(log["execute_calls"]) == 0
@@ -314,11 +273,11 @@ def test_overlapping_hazards_convergence_wins():
     # shadow=90, post-transaction=90
     budget_sequence = [50.0, 90.0, 90.0, 90.0]
 
-    with patch("src.loop.MAX_ITERATIONS", 1):
-        (deliverable, board), log = _run_with_patches(
-            decisions, execute_side_effect=execute_and_resolve,
-            budget_pcts=budget_sequence,
-        )
+    (deliverable, board), log = _run_with_patches(
+        decisions, execute_side_effect=execute_and_resolve,
+        budget_pcts=budget_sequence,
+        max_iterations=1,
+    )
 
     assert len(log["execute_calls"]) == 1
     assert board.stop_reason.startswith("converged:")
@@ -356,11 +315,11 @@ def test_convergence_denied_when_actions_open_targets():
          "actions": []},
     ]
 
-    with patch("src.loop.MAX_ITERATIONS", 3):
-        (deliverable, board), log = _run_with_patches(
-            decisions, execute_side_effect=execute_and_open_target,
-            board_setup=board_resolve_all,
-        )
+    (deliverable, board), log = _run_with_patches(
+        decisions, execute_side_effect=execute_and_open_target,
+        board_setup=board_resolve_all,
+        max_iterations=3,
+    )
 
     assert log["controller_calls"] >= 2
     converge_denied = any(
@@ -399,18 +358,18 @@ def test_controller_only_resolution_is_semantic_progress():
     patches["src.loop.execute_actions"] = lambda *a, **kw: {"claims": 0}
     patches["src.loop.auto_bind"] = lambda *a, **kw: {"bound": 0}
 
-    task = _FakeTask()
+    task = _task()
 
     with (
         patch.multiple("src.loop", **{
             k.split(".")[-1]: v for k, v in patches.items()
         }),
         patch.object(Board, "snapshot", lambda self, label="": None),
-        patch("src.loop.MAX_ITERATIONS", 10),
     ):
-        deliverable, board = run_loop(
+        board = run_loop(
             task, _stub_caller(), smart_caller=_stub_caller(),
-        )
+            config=LoopConfig(max_iterations=10),
+        )["board"]
 
     assert "diminishing" not in board.stop_reason
     shadow_events = [
@@ -516,10 +475,10 @@ def test_final_snapshot_observes_committed_mutations():
         {"converge": False, "converge_reason": "", "actions": [action]},
     ]
 
-    with patch("src.loop.MAX_ITERATIONS", 1):
-        (deliverable, board), log = _run_with_patches(
-            decisions, execute_side_effect=execute_and_add_claim,
-        )
+    (deliverable, board), log = _run_with_patches(
+        decisions, execute_side_effect=execute_and_add_claim,
+        max_iterations=1,
+    )
 
     assert any(c.content == "derived fact" for c in board.claims)
     assert "max_iterations" in board.stop_reason
@@ -548,11 +507,11 @@ def test_shadow_telemetry_records_legacy_hazards():
     # At max boundary with budget also exhausted
     budget_sequence = [50.0, 90.0, 90.0, 90.0]
 
-    with patch("src.loop.MAX_ITERATIONS", 1):
-        (deliverable, board), log = _run_with_patches(
-            decisions, execute_side_effect=execute_and_resolve,
-            budget_pcts=budget_sequence,
-        )
+    (deliverable, board), log = _run_with_patches(
+        decisions, execute_side_effect=execute_and_resolve,
+        budget_pcts=budget_sequence,
+        max_iterations=1,
+    )
 
     shadow_events = [
         e for e in board.events if e.kind == "action_transaction_shadow"
@@ -614,3 +573,98 @@ def test_no_regression_without_hazards():
         if ev.detail.get("selected_action_count", 0) > 0:
             assert ev.detail.get("legacy_first_stop") is None
         assert ev.detail.get("selected_but_undispatched") == 0
+
+
+# ---------------------------------------------------------------------------
+# Configuration, input checks and the return schema
+# ---------------------------------------------------------------------------
+
+def _final_result(task=None, seed=None, config=None, texts=None, **kwargs):
+    patches = {k.split(".")[-1]: v for k, v in _NOOP_PATCHES.items()}
+    patches["seed_targets"] = seed or patches["seed_targets"]
+    patches["synthesize"] = lambda *a, **kw: dict(texts or {"output.docx": "deliverable"})
+    patches["controller_decide"] = lambda *a, **kw: {
+        "converge": True, "converge_reason": "done", "actions": []}
+    with patch.multiple("src.loop", **patches):
+        return run_loop(task or _task(), _stub_caller(), config=config or LoopConfig(), **kwargs)
+
+
+def test_return_schema_without_output_dir():
+    result = _final_result()
+    assert set(result) == {"answer", "files", "board", "citations", "metrics", "receipt"}
+    assert result["answer"] == "deliverable"
+    assert result["files"] == {} and result["citations"] == []
+    assert set(result["metrics"]) == {
+        "iterations", "tokens_input", "tokens_output", "tokens_total",
+        "usage_known", "cost_usd", "wall_seconds"}
+    assert result["metrics"]["usage_known"] is True
+    assert result["metrics"]["tokens_total"] == 0
+
+
+def test_unmetered_call_makes_every_token_metric_unknown():
+    def seed(caller, board):
+        board.add_tokens(100, 20, "m")
+        board.record_usage(object())  # a result without usage
+
+    result = _final_result(seed=seed)
+    metrics = result["metrics"]
+    assert metrics["usage_known"] is False
+    assert all(metrics[k] is None for k in ("tokens_input", "tokens_output", "tokens_total", "cost_usd"))
+    assert result["receipt"]["metered_tokens"] == 120
+    assert result["receipt"]["unmetered_calls"] == 1
+
+
+def test_nothing_to_investigate_and_unknown_keywords_are_rejected():
+    empty = Task(id="t", instruction="x")
+    with pytest.raises(ValueError, match="nothing to investigate"):
+        run_loop(empty, _stub_caller(), config=LoopConfig())
+    with pytest.raises(TypeError, match="surprise"):
+        run_loop(_task(), _stub_caller(), config=LoopConfig(), surprise=1)
+
+
+@pytest.mark.parametrize("name", ["../out.docx", "a/../../b.md", "/etc/x", "C:\\x.docx", "..\\x.md", ""])
+def test_deliverables_must_stay_inside_the_output_directory(name):
+    task = _task()
+    task.deliverables = {"main": name}
+    with pytest.raises(ValueError, match="output directory"):
+        run_loop(task, _stub_caller(), config=LoopConfig())
+
+
+def test_duplicate_document_ids_are_rejected():
+    task = _task()
+    task.documents = task.documents * 2
+    with pytest.raises(ValueError, match="two documents"):
+        run_loop(task, _stub_caller(), config=LoopConfig())
+
+
+def test_smart_every_alternates_the_controller_tier():
+    worker, smart = _stub_caller(), _stub_caller()
+    seen = []
+
+    def controller(caller, board, last_summary, **kwargs):
+        seen.append("smart" if caller is smart else "worker")
+        board.add_target(Target(need=f"q{board.iteration}"))
+        board.resolve_target(board.targets[-1].id, "closed", "x")
+        return {"converge": False, "converge_reason": "", "actions": []}
+
+    patches = {k.split(".")[-1]: v for k, v in _NOOP_PATCHES.items()}
+    with patch.multiple("src.loop", **{**patches, "controller_decide": controller}):
+        run_loop(_task(), worker, smart, config=LoopConfig(max_iterations=6, smart_every=3))
+        assert seen == ["smart", "worker", "smart", "worker", "worker", "smart"]
+        seen.clear()
+        run_loop(_task(), worker, smart, config=LoopConfig(max_iterations=2))
+        assert seen == ["smart", "smart"]
+
+
+def test_config_from_env(monkeypatch):
+    for name in ("LOOP_MAX_ITERATIONS", "IRYS_WEB_SEARCH", "SWARM_WEB_SEARCH", "LOOP_BULK_ADMISSION",
+                 "LOOP_VERIFY_CLAIMS", "LOOP_MAX_OUTPUT_TOKENS", "LOOP_SMART_EVERY"):
+        monkeypatch.delenv(name, raising=False)
+    assert LoopConfig.from_env() == LoopConfig()
+    monkeypatch.setenv("LOOP_MAX_ITERATIONS", "4")
+    monkeypatch.setenv("SWARM_WEB_SEARCH", "1")
+    monkeypatch.setenv("LOOP_VERIFY_CLAIMS", "0")
+    config = LoopConfig.from_env()
+    assert (config.max_iterations, config.web_search_enabled, config.verify_claims) == (4, True, False)
+    monkeypatch.setenv("IRYS_WEB_SEARCH", "0")  # the current name wins over the old one
+    assert LoopConfig.from_env().web_search_enabled is False

@@ -1,239 +1,123 @@
 #!/usr/bin/env python3
-"""DELTA benchmark judge -- scores answers against binary criteria.
-
-Evaluates each answer against the task's binary pass/fail criteria using
-a single judge model, grading blind. Override --judge-model to run a
-cross-provider validation pass.
-
-Usage:
-  python judge_delta.py --answers results/answers_run1.jsonl --output results/scores_run1.jsonl
-  python judge_delta.py --answers results/answers_run1.jsonl --judge-model claude-haiku-4-5-20251001 --output results/scores_run1_claude.jsonl
-"""
-
+"""Score DELTA answers against their binary criteria."""
 from __future__ import annotations
 
 import argparse
 import json
 import os
 import sys
-import time
 from pathlib import Path
 
-from dotenv import load_dotenv
-load_dotenv(Path(__file__).resolve().parent.parent.parent / ".env")
-
-from google import genai
-from google.genai import types as genai_types
-import anthropic
-from openai import OpenAI
+PROJECT_ROOT = Path(__file__).resolve().parents[2]
+sys.path.insert(0, str(PROJECT_ROOT))
 
 ROOT = Path(__file__).resolve().parent
 TASKS_JSONL = ROOT / "data" / "tasks.jsonl"
 
 JUDGE_SYSTEM = (
-    "You are a legal evaluation judge. You will be given a legal answer "
-    "and a single binary pass/fail criterion. Determine whether the answer "
-    "meets the criterion.\n\n"
-    "Rules:\n"
-    "- Apply the criterion exactly as written; do not introduce unstated preferences.\n"
-    "- Grade blind to the system that produced the answer.\n"
-    "- Dutch text (pass_criteria.nl) is normative; use the English translation "
-    "only as a reference.\n"
-    "- Accommodate defensible legal approaches -- do not auto-fail novel but "
-    "correct reasoning.\n"
-    "- Respond with ONLY a JSON object: {\"verdict\": \"PASS\" or \"FAIL\", "
-    "\"reasoning\": \"one sentence\"}"
+    "You are a legal evaluation judge. Apply the criterion exactly as written. "
+    "The Dutch criterion is normative and the English text is a reference. "
+    "Return only a JSON object with verdict (PASS or FAIL) and reasoning."
 )
 
-JUDGE_MODEL = os.environ.get("DELTA_JUDGE_MODEL", "gemini-3.5-flash-lite")
 
-
-def detect_provider(model: str) -> str:
-    if model.startswith("claude-"):
-        return "anthropic"
-    if model.startswith("gpt-"):
-        return "openai"
-    return "gemini"
-
-
-def make_client(provider: str = "gemini"):
-    if provider == "anthropic":
-        return anthropic.Anthropic()
-    if provider == "openai":
-        return OpenAI()
-    key = os.environ.get("GEMINI_API_KEY") or os.environ.get("GOOGLE_API_KEY")
-    http_options = genai_types.HttpOptions(timeout=180_000)
-    if key:
-        return genai.Client(api_key=key, http_options=http_options)
-    return genai.Client(http_options=http_options)
-
-
-def load_tasks_index() -> dict[str, dict]:
+def load_tasks_index(path: Path = TASKS_JSONL) -> dict[str, dict]:
     index = {}
-    with open(TASKS_JSONL, encoding="utf-8") as f:
-        for line in f:
-            line = line.strip()
-            if line:
+    with path.open(encoding="utf-8") as handle:
+        for line in handle:
+            if line.strip():
                 task = json.loads(line)
                 index[task["task_id"]] = task
     return index
 
 
-def load_answers(path: str) -> list[dict]:
-    answers = []
-    with open(path, encoding="utf-8") as f:
-        for line in f:
-            line = line.strip()
-            if line:
-                answers.append(json.loads(line))
-    return answers
+def load_answers(path: str | Path) -> list[dict]:
+    with Path(path).open(encoding="utf-8") as handle:
+        return [json.loads(line) for line in handle if line.strip()]
+
+
+def validate_answer_completeness(
+    answers: list[dict], tasks: dict[str, dict], selected_task: str | None = None
+) -> None:
+    if not answers:
+        raise ValueError("No DELTA answers selected")
+    answer_ids = [str(answer.get("task_id", "")) for answer in answers]
+    if any(not task_id for task_id in answer_ids):
+        raise ValueError("Every DELTA answer must have a task_id")
+    if len(answer_ids) != len(set(answer_ids)):
+        raise ValueError("DELTA answers contain duplicate task IDs")
+    expected = {selected_task} if selected_task else set(tasks)
+    supplied = set(answer_ids)
+    missing = sorted(expected - supplied)
+    unknown = sorted(supplied - set(tasks))
+    if missing or unknown or supplied != expected:
+        details = []
+        if missing:
+            details.append(f"missing tasks: {', '.join(missing)}")
+        if unknown:
+            details.append(f"unknown tasks: {', '.join(unknown)}")
+        if not details:
+            details.append("answer set does not match selected tasks")
+        raise ValueError(f"Incomplete DELTA answer set ({'; '.join(details)})")
 
 
 def _build_user_msg(answer_text: str, criterion: dict) -> str:
-    cid = criterion["id"]
-    ctype = criterion["type"]
-    pass_nl = criterion["pass_criteria"]["nl"]
-    pass_en = criterion["pass_criteria"]["en"]
+    passing = criterion["pass_criteria"]
     return (
-        f"## Answer to evaluate\n\n{answer_text}\n\n"
-        f"## Criterion {cid} ({ctype})\n\n"
-        f"**Dutch (normative):** {pass_nl}\n\n"
-        f"**English (reference):** {pass_en}\n\n"
-        f"Does the answer meet this criterion? Respond with JSON only."
+        f"## Answer\n\n{answer_text}\n\n"
+        f"## Criterion {criterion['id']} ({criterion['type']})\n\n"
+        f"Dutch (normative): {passing['nl']}\n\n"
+        f"English (reference): {passing['en']}\n\n"
+        "Does the answer meet this criterion?"
     )
 
 
-def _judge_gemini(client, user_msg: str, model: str) -> str:
-    config = genai_types.GenerateContentConfig(
-        system_instruction=JUDGE_SYSTEM,
-        max_output_tokens=256,
+def judge_criterion(caller, answer_text: str, criterion: dict, model: str) -> dict:
+    response = caller.complete(
+        f"{JUDGE_SYSTEM}\n\n{_build_user_msg(answer_text, criterion)}",
+        max_tokens=512,
         temperature=0.0,
-        response_mime_type="application/json",
-    )
-    response = client.models.generate_content(
-        model=model, contents=user_msg, config=config,
-    )
-    return (response.text or "").strip()
-
-
-def _judge_anthropic(client, user_msg: str, model: str) -> str:
-    response = client.messages.create(
-        model=model,
-        max_tokens=256,
-        temperature=0.0,
-        system=JUDGE_SYSTEM,
-        messages=[{"role": "user", "content": user_msg}],
-    )
-    text = ""
-    for block in response.content:
-        if block.type == "text":
-            text = block.text
-    return text.strip()
-
-
-def _judge_openai(client, user_msg: str, model: str) -> str:
-    response = client.chat.completions.create(
-        model=model,
-        max_completion_tokens=256,
-        messages=[
-            {"role": "system", "content": JUDGE_SYSTEM},
-            {"role": "user", "content": user_msg},
-        ],
-        response_format={"type": "json_object"},
-    )
-    return (response.choices[0].message.content or "").strip()
-
-
-JUDGE_FNS = {
-    "anthropic": _judge_anthropic,
-    "openai": _judge_openai,
-    "gemini": _judge_gemini,
-}
-
-
-def judge_criterion(client, answer_text: str,
-                    criterion: dict, model: str, *, provider: str = "gemini") -> dict:
-    cid = criterion["id"]
-    ctype = criterion["type"]
-    user_msg = _build_user_msg(answer_text, criterion)
-
-    judge_fn = JUDGE_FNS.get(provider, _judge_gemini)
-
-    for attempt in range(3):
-        try:
-            text = judge_fn(client, user_msg, model)
-            if text.startswith("```"):
-                text = text.split("\n", 1)[1].rsplit("```", 1)[0].strip()
-
-            result = json.loads(text)
-            return {
-                "criterion_id": cid,
-                "type": ctype,
-                "verdict": result.get("verdict", "FAIL"),
-                "reasoning": result.get("reasoning", ""),
-                "judge_model": model,
-            }
-        except (json.JSONDecodeError, Exception) as e:
-            if attempt < 2:
-                time.sleep(5 * (2 ** attempt))
-                continue
-            return {
-                "criterion_id": cid,
-                "type": ctype,
-                "verdict": "ERROR",
-                "reasoning": str(e),
-                "judge_model": model,
-            }
+        json_mode=True,
+    ).text.strip()
+    result = json.loads(response)
+    verdict = result.get("verdict")
+    if verdict not in {"PASS", "FAIL"}:
+        raise ValueError("DELTA judge verdict must be exactly PASS or FAIL")
     return {
-        "criterion_id": cid,
-        "type": ctype,
-        "verdict": "ERROR",
-        "reasoning": "max retries exceeded",
+        "criterion_id": criterion["id"],
+        "type": criterion["type"],
+        "verdict": verdict,
+        "reasoning": str(result.get("reasoning", "")),
         "judge_model": model,
     }
 
 
-def score_answer(client, answer: dict, task: dict,
-                 judge_model: str, *, provider: str = "gemini",
-                 criteria_type: str | None = None) -> dict:
+def score_answer(
+    caller,
+    answer: dict,
+    task: dict,
+    judge_model: str,
+    *,
+    criteria_type: str | None = None,
+) -> dict:
     criteria = task.get("criteria", [])
     if criteria_type:
-        criteria = [c for c in criteria if c["type"] == criteria_type]
+        criteria = [criterion for criterion in criteria if criterion["type"] == criteria_type]
+    if not criteria:
+        raise ValueError(f"No criteria selected for {answer['task_id']}")
     answer_text = answer.get("answer", "")
     if not answer_text:
-        return {
-            "task_id": answer["task_id"],
-            "run": answer.get("run"),
-            "system": answer.get("system"),
-            "judge_model": judge_model,
-            "criteria_results": [
-                {"criterion_id": c["id"], "type": c["type"],
-                 "verdict": "FAIL", "reasoning": "empty answer"}
-                for c in criteria
-            ],
-            "criteria_met": 0,
-            "criteria_total": len(criteria),
-            "criteria_pct": 0.0,
-            "task_pass": False,
-        }
-
-    results = []
-    for criterion in criteria:
-        r = judge_criterion(client, answer_text, criterion, judge_model, provider=provider)
-        results.append(r)
-
-    passed = sum(1 for r in results if r["verdict"] == "PASS")
-    total = len(criteria)
-
+        raise ValueError(f"Empty answer for {answer['task_id']}")
+    results = [
+        judge_criterion(caller, answer_text, criterion, judge_model)
+        for criterion in criteria
+    ]
+    passed = sum(result["verdict"] == "PASS" for result in results)
     by_type: dict[str, dict] = {}
-    for r in results:
-        ct = r["type"]
-        if ct not in by_type:
-            by_type[ct] = {"passed": 0, "total": 0}
-        by_type[ct]["total"] += 1
-        if r["verdict"] == "PASS":
-            by_type[ct]["passed"] += 1
-
+    for result in results:
+        aggregate = by_type.setdefault(result["type"], {"passed": 0, "total": 0})
+        aggregate["total"] += 1
+        aggregate["passed"] += result["verdict"] == "PASS"
     return {
         "task_id": answer["task_id"],
         "run": answer.get("run"),
@@ -241,126 +125,155 @@ def score_answer(client, answer: dict, task: dict,
         "judge_model": judge_model,
         "criteria_results": results,
         "criteria_met": passed,
-        "criteria_total": total,
-        "criteria_pct": round(100.0 * passed / total, 1) if total else 0.0,
-        "task_pass": passed == total,
+        "criteria_total": len(criteria),
+        "criteria_pct": round(100.0 * passed / len(criteria), 1) if criteria else 0.0,
+        "task_pass": bool(criteria) and passed == len(criteria),
         "by_type": {
-            k: {**v, "pct": round(100.0 * v["passed"] / v["total"], 1) if v["total"] else 0.0}
-            for k, v in by_type.items()
+            key: {
+                **value,
+                "pct": round(100.0 * value["passed"] / value["total"], 1),
+            }
+            for key, value in by_type.items()
         },
     }
 
 
-def summarize(scores: list[dict]) -> None:
-    total_criteria_met = sum(s["criteria_met"] for s in scores)
-    total_criteria = sum(s["criteria_total"] for s in scores)
-    tasks_passed = sum(1 for s in scores if s["task_pass"])
+def validate_resume_score(
+    score: dict,
+    *,
+    expected_criteria: list[dict] | None = None,
+) -> None:
+    if not isinstance(score, dict) or not score:
+        raise ValueError("DELTA resume score must be a non-empty object")
+    if "error" in score:
+        raise ValueError("DELTA resume score contains an error")
+    task_id = score.get("task_id")
+    if not isinstance(task_id, str) or not task_id.strip():
+        raise ValueError("DELTA resume score requires a non-empty task_id")
+    criteria = score.get("criteria_results")
+    if not isinstance(criteria, list) or any(
+        not isinstance(item, dict) or item.get("verdict") not in {"PASS", "FAIL"}
+        for item in criteria
+    ):
+        raise ValueError(f"Invalid DELTA criteria results for {task_id}")
+    for key in ("criteria_met", "criteria_total"):
+        value = score.get(key)
+        if isinstance(value, bool) or not isinstance(value, int) or value < 0:
+            raise ValueError(f"Invalid {key} for {task_id}")
+    if score["criteria_total"] <= 0 or len(criteria) != score["criteria_total"]:
+        raise ValueError(f"Inconsistent criteria total for {task_id}")
+    passed = sum(item["verdict"] == "PASS" for item in criteria)
+    if score["criteria_met"] != passed:
+        raise ValueError(f"Inconsistent criteria_met for {task_id}")
+    if not isinstance(score.get("task_pass"), bool) or score["task_pass"] != (
+        passed == score["criteria_total"]
+    ):
+        raise ValueError(f"Inconsistent task_pass for {task_id}")
+    if expected_criteria is not None:
+        expected_ids = [str(c.get("id", "")) for c in expected_criteria]
+        actual_ids = [str(item.get("criterion_id", "")) for item in criteria]
+        if len(actual_ids) != len(expected_ids) or set(actual_ids) != set(expected_ids):
+            raise ValueError(
+                f"DELTA resume score for {task_id} does not match expected criteria set "
+                f"(got {len(actual_ids)}, expected {len(expected_ids)})"
+            )
 
-    print("\n" + "=" * 60)
-    print("DELTA BENCHMARK RESULTS")
-    print("=" * 60)
-    print(f"  Tasks:        {len(scores)}")
-    print(f"  Criteria met: {total_criteria_met}/{total_criteria} "
-          f"({100.0 * total_criteria_met / total_criteria:.1f}%)")
-    print(f"  Task pass:    {tasks_passed}/{len(scores)} "
-          f"({100.0 * tasks_passed / len(scores):.1f}%)")
 
-    type_agg: dict[str, dict] = {}
-    for s in scores:
-        for ct, vals in s.get("by_type", {}).items():
-            if ct not in type_agg:
-                type_agg[ct] = {"passed": 0, "total": 0}
-            type_agg[ct]["passed"] += vals["passed"]
-            type_agg[ct]["total"] += vals["total"]
-
-    print("\n  By criterion type:")
-    for ct in ("substance", "citation", "form"):
-        if ct in type_agg:
-            v = type_agg[ct]
-            pct = 100.0 * v["passed"] / v["total"] if v["total"] else 0.0
-            print(f"    {ct:12s}: {v['passed']:3d}/{v['total']:3d} ({pct:.1f}%)")
-
-    print("\n  Per task:")
-    for s in scores:
-        status = "PASS" if s["task_pass"] else "FAIL"
-        print(f"    {s['task_id']:60s} {s['criteria_met']:2d}/{s['criteria_total']:2d} "
-              f"({s['criteria_pct']:5.1f}%) [{status}]")
-    print()
-
-
-def main():
-    parser = argparse.ArgumentParser(description="Judge DELTA answers")
-    parser.add_argument("--answers", type=str, required=True,
-                        help="Path to answers JSONL from run_delta.py")
-    parser.add_argument("--output", type=str, default=None,
-                        help="Output scores JSONL (default: results/scores_run{N}.jsonl)")
-    parser.add_argument("--judge-model", type=str, default=None,
-                        help=f"Judge model override (default: {JUDGE_MODEL})")
-    parser.add_argument("--task", type=str, default=None,
-                        help="Score a single task only")
-    parser.add_argument("--criteria-type", type=str, default=None,
-                        help="Score only criteria of this type (substance/citation/form)")
-    args = parser.parse_args()
-
-    judge_model = args.judge_model or JUDGE_MODEL
-    provider = detect_provider(judge_model)
-
-    tasks_index = load_tasks_index()
-    answers = load_answers(args.answers)
-
-    if args.task:
-        answers = [a for a in answers if a["task_id"] == args.task]
-
-    run_num = answers[0].get("run", 1) if answers else 1
-    output = args.output or f"results/scores_run{run_num}.jsonl"
-    os.makedirs(os.path.dirname(output) or ".", exist_ok=True)
-
+def load_existing_scores(
+    path: Path,
+    tasks: dict[str, dict] | None = None,
+    *,
+    criteria_type: str | None = None,
+) -> set[str]:
     existing = set()
-    if os.path.exists(output):
-        with open(output, encoding="utf-8") as f:
-            for line in f:
-                line = line.strip()
-                if line:
-                    rec = json.loads(line)
-                    existing.add(rec["task_id"])
-
-    client = make_client(provider)
-    print(f"DELTA judge -- model={judge_model}, provider={provider}, {len(answers)} answers\n")
-
-    all_scores = []
-    for i, answer in enumerate(answers):
-        tid = answer["task_id"]
-        if tid in existing:
-            print(f"  [{i+1}/{len(answers)}] {tid} -- skipped (already scored)")
+    if not path.is_file():
+        return existing
+    for line_number, line in enumerate(
+        path.read_text(encoding="utf-8").splitlines(), start=1
+    ):
+        if not line.strip():
             continue
-        if tid not in tasks_index:
-            print(f"  [{i+1}/{len(answers)}] {tid} -- task not found, skipping")
-            continue
+        try:
+            score = json.loads(line)
+            expected_criteria = None
+            if tasks is not None:
+                tid = score.get("task_id")
+                if not isinstance(tid, str) or tid not in tasks:
+                    raise ValueError(f"Unknown task_id in DELTA resume score: {tid!r}")
+                expected_criteria = tasks[tid].get("criteria", [])
+                if criteria_type:
+                    expected_criteria = [
+                        c for c in expected_criteria if c.get("type") == criteria_type
+                    ]
+            validate_resume_score(score, expected_criteria=expected_criteria)
+        except (json.JSONDecodeError, ValueError) as exc:
+            raise ValueError(f"Invalid DELTA resume score on line {line_number}: {exc}") from exc
+        task_id = score["task_id"]
+        if task_id in existing:
+            raise ValueError(f"Duplicate DELTA resume score for {task_id}")
+        existing.add(task_id)
+    return existing
 
-        task = tasks_index[tid]
-        n_criteria = len(task.get("criteria", []))
-        print(f"  [{i+1}/{len(answers)}] {tid} ({n_criteria} criteria)...",
-              end=" ", flush=True)
 
-        score = score_answer(client, answer, task, judge_model, provider=provider,
-                             criteria_type=args.criteria_type)
-        all_scores.append(score)
+def summarize(scores: list[dict]) -> None:
+    met = sum(score["criteria_met"] for score in scores)
+    total = sum(score["criteria_total"] for score in scores)
+    passed = sum(score["task_pass"] for score in scores)
+    print(f"Tasks: {len(scores)}; criteria: {met}/{total}; all-pass: {passed}/{len(scores)}")
 
-        with open(output, "a", encoding="utf-8") as f:
-            f.write(json.dumps(score, ensure_ascii=False) + "\n")
 
-        print(f"{score['criteria_met']}/{score['criteria_total']} "
-              f"({'PASS' if score['task_pass'] else 'FAIL'})")
+def main() -> None:
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--answers", required=True)
+    parser.add_argument("--output")
+    parser.add_argument("--judge-model")
+    parser.add_argument("--task")
+    parser.add_argument("--criteria-type")
+    args = parser.parse_args()
+    if os.getenv("IRYS_NO_DOTENV", "").strip().lower() not in {"1", "true", "yes"}:
+        from dotenv import load_dotenv
 
-    if not all_scores and existing:
-        with open(output, encoding="utf-8") as f:
-            for line in f:
-                line = line.strip()
-                if line:
-                    all_scores.append(json.loads(line))
+        load_dotenv(ROOT.parent.parent / ".env", override=False)
+    judge_model = args.judge_model or os.getenv("IRYS_JUDGE_MODEL")
+    if not judge_model:
+        parser.error("--judge-model or IRYS_JUDGE_MODEL is required")
 
-    if all_scores:
-        summarize(all_scores)
+    from src.providers import make_caller
+
+    tasks = load_tasks_index()
+    answers = load_answers(args.answers)
+    if args.task:
+        answers = [answer for answer in answers if answer["task_id"] == args.task]
+    validate_answer_completeness(answers, tasks, args.task)
+    output = Path(args.output or f"results/scores_run{answers[0].get('run', 1)}.jsonl")
+    output.parent.mkdir(parents=True, exist_ok=True)
+    existing = load_existing_scores(output, tasks, criteria_type=args.criteria_type)
+    caller = make_caller(judge_model)
+    scores = []
+    errors = []
+    with output.open("a", encoding="utf-8") as handle:
+        for answer in answers:
+            task_id = answer["task_id"]
+            if task_id in existing:
+                continue
+            try:
+                if task_id not in tasks:
+                    raise ValueError("task not found")
+                score = score_answer(
+                    caller, answer, tasks[task_id], judge_model,
+                    criteria_type=args.criteria_type,
+                )
+                handle.write(json.dumps(score, ensure_ascii=False) + "\n")
+                handle.flush()
+                scores.append(score)
+                print(f"OK {task_id}: {score['criteria_met']}/{score['criteria_total']}")
+            except Exception as exc:
+                errors.append((task_id, str(exc)))
+                print(f"ERROR {task_id}: {exc}")
+    if scores:
+        summarize(scores)
+    if errors:
+        raise SystemExit(1)
 
 
 if __name__ == "__main__":

@@ -4,9 +4,12 @@ from dataclasses import dataclass, field
 
 import pytest
 
+from src.loop import LoopConfig, funnel
 from src.loop.state import Board, Claim, Source, Target
-from src.loop.actions import _find_quote_span, _normalize_with_map, _tfidf_span
+from src.loop.actions import _find_quote_span, _normalize_with_map, _run_verify, _tfidf_span
 from src.loop.hydration import build_evidence_context, source_claims_for_hydration
+from src.loop.synthesis import _eligible_section_items, requirement_block, target_packet
+from src.models import ModelResult
 
 
 # --- helpers ---
@@ -373,24 +376,171 @@ def test_target_packet_claim_objects_stripped_by_pop():
     json.dumps(pkt)  # must not raise
 
 
-def test_unit_packet_claim_objects_stripped_by_pop():
-    """_claim_objects in unit rows must be poppable before json.dumps."""
-    import json
-    from src.loop.synthesis import unit_packets
-    from src.loop.state import Obligation, Unit
+# --- verification verdicts --------------------------------------------------------
 
-    board = _make_board()
-    ob = Obligation(text="list all items", coverage="exhaustive", mandatory=True)
-    board.add_obligation(ob)
-    u = Unit(obligation_ref=ob.id, name="item-1", anchor="sec1")
-    u = board.add_unit(u)
-    c1 = Claim(content="item detail", kind="observation")
-    board.add_claim(c1)
-    u.claim_refs.append(c1.id)
+def _verified_board(*verdicts, claim_ids=("c1", "c2")):
+    board = Board(instruction="x")
+    board.add_source(Source(id="s1", name="a.txt"))
+    board.add_target(Target(id="t1", need="q", materiality="critical"))
+    for i in (1, 2, 3):
+        board.add_claim(Claim(id=f"c{i}", content=f"fact number {i}", source_id="s1", source_doc="a.txt",
+                              target_refs=["t1"], confidence=0.6))
+    board._claim_counter = 3  # the ids above were not drawn from it
 
-    packets = unit_packets(board, obligation_ids=[ob.id])
-    assert len(packets) == 1
-    for row in packets[0]["units"]:
-        objs = row.pop("_claim_objects", [])
-        assert isinstance(objs, list)
-    json.dumps(packets)  # must not raise
+    class Caller:
+        def complete(self, prompt, **kwargs):
+            return ModelResult(text=json.dumps({"verdicts": list(verdicts)}), usage_known=True,
+                               tokens_input=1, tokens_output=1)
+
+    return board, _run_verify({"claim_ids": list(claim_ids)}, board, Caller())
+
+
+def test_verdict_on_a_claim_outside_the_batch_is_ignored_and_logged():
+    board, out = _verified_board({"claim_id": "c3", "verified": False, "confidence": 0.1},
+                                 {"claim_id": "c1", "verified": True, "confidence": 0.9})
+    assert (board.find_claim("c3").verified, board.find_claim("c3").confidence) == (None, 0.6)
+    assert board.find_claim("c1").verified is True and out == {"verified": 1, "disputed": 0}
+    ignored = next(e for e in board.events if e.kind == "verify_ignored")
+    assert ignored.detail["verdicts"][0]["claim_id"] == "c3"
+
+
+@pytest.mark.parametrize("said, meant", [
+    (True, True), ("true", True), ("PASS", True), (False, False), ("false", False), ("fail", False),
+    ("yes", None), (1, None), (0, None), (None, None), ("", None), ([True], None)])
+def test_verdicts_are_read_strictly(said, meant):
+    board, _ = _verified_board({"claim_id": "c1", "verified": said, "confidence": 0.2})
+    claim = board.find_claim("c1")
+    assert claim.verified is meant and claim.confidence == (0.6 if meant is None else 0.2)
+
+
+def test_contradictory_verdicts_count_as_a_refutation():
+    board, _ = _verified_board({"claim_id": "c1", "verified": False}, {"claim_id": "c1", "verified": True})
+    assert board.find_claim("c1").verified is False
+
+
+def test_refuted_claim_is_disputed_and_kept_out_of_synthesis():
+    board, out = _verified_board({"claim_id": "c1", "verified": "false"}, {"claim_id": "c2", "verified": "true"})
+    board.add_claim(Claim(id="r1", kind="requirement", content="must be signed", verified=False))
+    assert out["disputed"] == 1
+    assert (board.find_claim("c1").status, board.find_claim("c2").status) == ("disputed", "active")
+    assert [c["id"] for c in target_packet(board, board.find_target("t1"))["claims"]] == ["c2", "c3"]
+    section, = _eligible_section_items(board, {"sections": [{"title": "S", "target_ids": ["t1"]}]})
+    assert [i["claims"][0].id for i in section["items"]] == ["c2", "c3"] and section["requirements"] == []
+    assert requirement_block(board) == ""
+    restored = Board.from_dict(json.loads(json.dumps(board.to_dict())))
+    assert restored.find_claim("c1").status == "disputed"
+    board.find_claim("c1").verified = True  # a later pass can reinstate it
+    assert board.find_claim("c1").active
+
+
+def test_refuted_basis_makes_a_closed_target_a_reopen_candidate():
+    board, _ = _verified_board()
+    board.resolve_target("t1", "closed", "done")
+    assert board.reopen_candidates() == []
+    board.find_claim("c1").verified = False
+    assert board.reopen_candidates()[0]["disturbed_basis"] == 1
+
+
+def test_audit_findings_only_cite_claims_that_exist():
+    """Models also name targets and files; such a reference made the snapshot unreadable."""
+    from src.loop.control import blackboard_audit
+    board, _ = _verified_board()
+
+    class Caller:
+        def complete(self, prompt, **kwargs):
+            return ModelResult(text=json.dumps({"cross_doc_findings": [
+                {"kind": "comparison", "content": "a differs from b", "support_refs": ["c1", "t1", "a.txt"]}]}),
+                usage_known=True, tokens_input=1, tokens_output=1)
+
+    blackboard_audit(Caller(), board)
+    assert board.claims[-1].support_refs == ["c1"]
+    Board.from_dict(board.to_dict())
+
+
+# --- corroboration ----------------------------------------------------------------
+
+def test_the_same_finding_in_two_sources_keeps_both():
+    board = Board(instruction="x")
+    board.add_target(Target(id="t1", need="q", materiality="critical"))
+    for i, (sid, content) in enumerate([("s1", "The fee is 40."), ("s2", "the fee is 40. "), ("s1", "The fee is 40.")]):
+        if board.find_source(sid) is None:
+            board.add_source(Source(id=sid, name="terms.txt"))  # one name, two documents
+        board.add_claim(Claim(id=f"c{i}", content=content, source_id=sid, source_doc="terms.txt",
+                              source_span=(i, i + 1), target_refs=["t1"]))
+    packet = target_packet(board, board.find_target("t1"))
+    assert [(c["id"], c["source_id"]) for c in packet["claims"]] == [("c0", "s1"), ("c1", "s2")]
+
+
+# --- funnel -----------------------------------------------------------------------
+
+def _batch(root):
+    for name in ("a/one", "a/two"):
+        loop = root / name / "state" / "loop"
+        loop.mkdir(parents=True)
+        (loop / "board_iter_1_final.json").write_text(json.dumps({"claims": []}))
+        (root / name / "status.json").write_text("{}")
+        (root / name / "scores.json").write_text(json.dumps(
+            {"task_id": name, "n_criteria": 1, "criteria_results": [{"title": "x", "verdict": "pass"}]}))
+    return root
+
+
+def test_funnel_accepts_a_complete_batch(tmp_path, monkeypatch):
+    monkeypatch.setattr("src.providers.make_caller", lambda spec: None)
+    funnel.analyze_batch(str(_batch(tmp_path)), "judge", expected_tasks=2)
+    assert len(json.loads((tmp_path / "funnel_report.json").read_text())["per_task"]) == 2
+
+
+@pytest.mark.parametrize("scores, error", [
+    (None, "a/two: not scored"), ("{", "unreadable"), ("[]", "no criteria"), ("{}", "no criteria"),
+    ('{"criteria_results": []}', "no criteria"),
+    ('{"criteria_results": [{"verdict": "error"}]}', "pass or fail"),
+    ('{"n_criteria": 3, "criteria_results": [{"verdict": "pass"}]}', "1 of 3 criteria"),
+    ('{"criteria_results": [{"verdict": "pass"}]}', "no valid task_id"),
+    ('{"task_id": " ", "criteria_results": [{"verdict": "pass"}]}', "no valid task_id"),
+    ('{"task_id": 7, "criteria_results": [{"verdict": "pass"}]}', "no valid task_id"),
+    ('{"task_id": "a/two", "task": "a/one", "criteria_results": [{"verdict": "pass"}]}', "no valid task_id"),
+    ('{"task_id": "a/one", "criteria_results": [{"verdict": "pass"}]}', "already scored in a/one")])
+def test_funnel_refuses_missing_and_invalid_scores(tmp_path, monkeypatch, scores, error):
+    monkeypatch.setattr("src.providers.make_caller", lambda spec: pytest.fail("nothing may be spent"))
+    path = _batch(tmp_path) / "a" / "two" / "scores.json"
+    path.unlink() if scores is None else path.write_text(scores)
+    with pytest.raises(funnel.IncompleteBatchError, match=error):
+        funnel.analyze_batch(str(tmp_path), "judge", expected_tasks=2)
+    assert not (tmp_path / "funnel_report.json").exists()
+
+
+def test_funnel_refuses_a_wrong_task_count_and_a_missing_board(tmp_path):
+    _batch(tmp_path)
+    with pytest.raises(funnel.IncompleteBatchError, match="found 2 tasks, expected 3"):
+        funnel.complete_batch(tmp_path, 3)
+    (tmp_path / "a" / "one" / "state" / "loop" / "board_iter_1_final.json").unlink()
+    with pytest.raises(funnel.IncompleteBatchError, match="a/one: no final board"):
+        funnel.complete_batch(tmp_path, 2)
+
+
+def test_funnel_requires_exactly_the_expected_tasks(tmp_path):
+    _batch(tmp_path)
+    assert len(funnel.complete_batch(tmp_path, {"a/one", "a/two"})) == 2
+    with pytest.raises(ValueError, match="a/three: expected, but not scored\na/two: task 'a/two' is not expected"):
+        funnel.complete_batch(tmp_path, ["a/one", "a/three"])
+    for bad in ([], [""], ["a/one", "a/one"], "a/one", 0, True, None):
+        with pytest.raises(ValueError, match="expected_tasks must be"):
+            funnel.complete_batch(tmp_path, bad)
+
+
+def test_funnel_reads_the_id_the_scorer_writes_and_compares_it_with_the_run(tmp_path):
+    run = _batch(tmp_path) / "a" / "two"
+    scores = {"run_id": "a/two", "task": "a/two", "criteria_results": [{"title": "x", "verdict": "pass"}]}
+    (run / "scores.json").write_text(json.dumps(scores))
+    assert len(funnel.complete_batch(tmp_path, {"a/one", "a/two"})) == 2
+    (run / "status.json").write_text(json.dumps({"task_id": "a/other"}))
+    with pytest.raises(ValueError, match="is for task 'a/two', the run is 'a/other'"):
+        funnel.complete_batch(tmp_path, 2)
+
+
+def test_iteration_limit_is_read_from_the_conventional_name(monkeypatch):
+    # Windows ignores case in variable names, so look at the name that is asked for.
+    asked = []
+    monkeypatch.setattr("src.loop.os.getenv", lambda name, default=None: asked.append(name) or (
+        "5" if name == "LOOP_MAX_ITERATIONS" else default))
+    assert LoopConfig.from_env().max_iterations == 5 and "LOOP_max_iterations" not in asked

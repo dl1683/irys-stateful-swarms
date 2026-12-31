@@ -14,6 +14,7 @@ from src.scoring import (
     FileCheckScorer,
     create_scorer,
     load_manifest_for_scoring,
+    validate_score_payload,
 )
 
 
@@ -30,6 +31,21 @@ def test_score_result_fields():
     )
     assert r.scorer_type == "test"
     assert r.judge_model is None
+
+
+def test_validate_score_payload_rejects_error_and_inconsistent_all_pass():
+    with pytest.raises(ValueError, match="contains an error"):
+        validate_score_payload({"error": "no score"})
+    with pytest.raises(ValueError, match="non-empty"):
+        validate_score_payload({})
+
+    payload = {
+        "score": 0, "max_score": 1, "all_pass": True,
+        "n_criteria": 1, "n_passed": 0,
+        "criteria_results": [{"verdict": "fail"}], "scorer_type": "test",
+    }
+    with pytest.raises(ValueError, match="all_pass"):
+        validate_score_payload(payload)
 
 
 # ---------------------------------------------------------------------------
@@ -272,6 +288,80 @@ def test_criteria_never_in_generation_context():
                 )
 
 
+def test_runner_routes_loop_with_nullable_usage_and_safe_task(tmp_path, monkeypatch):
+    from src.runner import run_single_task
+
+    task_dir = tmp_path / "family" / "task1"
+    docs = task_dir / "source_documents"
+    docs.mkdir(parents=True)
+    (docs / "source.txt").write_text("source")
+    (task_dir / "task.json").write_text(json.dumps({
+        "instructions": "analyze", "criteria": [{"title": "judge only"}],
+    }))
+    captured = {}
+
+    def fake_loop(task, worker, smart_caller=None, **kwargs):
+        captured["task"] = task
+        captured["output_dir"] = kwargs["output_dir"]
+        loop_dir = kwargs["output_dir"] / "loop"
+        loop_dir.mkdir(parents=True)
+        (loop_dir / "board_snapshot_1.json").write_text("judge-only board state")
+        return {
+            "answer": "answer", "files": {}, "citations": [], "receipt": {},
+            "metrics": {
+                "tokens_input": None, "tokens_output": None, "tokens_total": None,
+                "usage_known": False, "cost_usd": None, "wall_seconds": 0.1,
+            },
+        }
+
+    monkeypatch.setattr("src.runner.make_caller", lambda spec: object())
+    monkeypatch.setattr("src.runner.run_loop", fake_loop)
+    result = run_single_task(
+        task_dir, tmp_path / "results", worker_model="offline", task_id="family/task1"
+    )
+    assert result.error is None
+    assert result.tokens_used is None
+    assert result.cost_usd is None
+    assert captured["task"].id != "family/task1"
+    assert "criteria" not in captured["task"].metadata
+    status = json.loads((tmp_path / "results" / "family" / "task1" / "status.json").read_text())
+    assert status["tokens_used"] is None
+    assert status["usage_known"] is False
+    run_dir = tmp_path / "results" / "family" / "task1"
+    assert captured["output_dir"] == run_dir / "state"
+    assert (run_dir / "state" / "loop" / "board_snapshot_1.json").is_file()
+    assert (run_dir / "state" / "receipt.json").is_file()
+    assert not (run_dir / "receipt.json").exists()
+    assert not (run_dir / "output" / "loop").exists()
+
+
+def test_runner_clears_stale_deliverables_from_reused_output_dir(tmp_path, monkeypatch):
+    from src.runner import run_single_task
+
+    task_dir = tmp_path / "family" / "task1"
+    task_dir.mkdir(parents=True)
+    (task_dir / "source.txt").write_text("source")
+    (task_dir / "task.json").write_text(json.dumps({
+        "instructions": "analyze", "deliverables": {"report": "fresh.md"},
+    }))
+    output_dir = tmp_path / "results" / "family" / "task1" / "output"
+    (output_dir / "stale").mkdir(parents=True)
+    (output_dir / "stale.md").write_text("previous deliverable")
+    (output_dir / "stale" / "nested.md").write_text("previous nested deliverable")
+
+    monkeypatch.setattr("src.runner.make_caller", lambda spec: object())
+    monkeypatch.setattr("src.runner.run_loop", lambda *args, **kwargs: {
+        "answer": "fresh deliverable", "files": {}, "receipt": {}, "metrics": {},
+    })
+    result = run_single_task(
+        task_dir, tmp_path / "results", worker_model="offline", task_id="family/task1"
+    )
+    assert result.error is None
+    assert (output_dir / "fresh.md").read_text() == "fresh deliverable"
+    assert not (output_dir / "stale.md").exists()
+    assert not (output_dir / "stale").exists()
+
+
 def test_document_discovery_excludes_task_json():
     """discover_documents must skip task.json to prevent criteria leakage."""
     import inspect
@@ -300,3 +390,50 @@ def test_scorer_without_criteria_and_no_explicit_scorer_raises(tmp_path):
     }
     with pytest.raises(ValueError, match="no scorer specified"):
         TaskResolver(manifest).resolve({"task_id": "t1", "source": "community"})
+
+
+def test_runner_rejects_docs_path_outside_task_dir(tmp_path):
+    from src.runner import run_single_task
+
+    task_dir = tmp_path / "tasks" / "t1"
+    task_dir.mkdir(parents=True)
+    outside = tmp_path / "outside"
+    outside.mkdir()
+    (outside / "secret.txt").write_text("outside")
+    (task_dir / "task.json").write_text(json.dumps({
+        "instructions": "analyze", "docs_path": "../../outside",
+    }))
+    result = run_single_task(task_dir, tmp_path / "results", worker_model="offline")
+    assert result.error is not None
+    assert "escapes task_dir" in result.error
+
+
+def test_runner_rejects_symlink_docs_path_escape(tmp_path):
+    from src.runner import run_single_task
+
+    task_dir = tmp_path / "tasks" / "t1"
+    task_dir.mkdir(parents=True)
+    outside = tmp_path / "outside"
+    outside.mkdir()
+    (outside / "secret.txt").write_text("outside")
+    link = task_dir / "docs"
+    try:
+        link.symlink_to(outside, target_is_directory=True)
+    except OSError as exc:
+        import os
+        import subprocess
+
+        if os.name != "nt":
+            pytest.skip(f"directory symlinks unavailable: {exc}")
+        result = subprocess.run(
+            ["cmd", "/c", "mklink", "/J", str(link), str(outside)],
+            capture_output=True, text=True,
+        )
+        if result.returncode != 0:
+            pytest.skip(f"directory links unavailable: {result.stderr or result.stdout}")
+    (task_dir / "task.json").write_text(json.dumps({
+        "instructions": "analyze", "docs_path": "docs",
+    }))
+    result = run_single_task(task_dir, tmp_path / "results", worker_model="offline")
+    assert result.error is not None
+    assert "escapes task_dir" in result.error

@@ -11,12 +11,17 @@ For every failed scorer criterion, walk the pipeline funnel:
 The histogram of death stages across a batch IS the structural diagnosis:
 a modal stage is a structural bottleneck; a uniform scatter is noise.
 
-Usage: python -m src.cli funnel <results_dir> [--judge-model MODEL]
+A histogram over part of a batch would name the wrong bottleneck, so the
+batch must be complete: every task run, scored and with its loop artifacts,
+and every score must say which task it belongs to.
+
+Usage: ``analyze_batch(results_dir, judge_model=<model spec>, expected_tasks=<task ids or count>)``
 """
 from __future__ import annotations
 
 import json
 import re
+from collections.abc import Collection
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from pathlib import Path
 
@@ -63,19 +68,24 @@ def _windows(text: str, terms: set[str], k: int = 3,
     return [w for score, w in spans[:k] if score > 0]
 
 
+def _loop_dir(task_dir: Path) -> Path:
+    places = [task_dir / parent / "loop" for parent in ("state", "output", "")]
+    return next((d for d in places if d.exists()), places[0])
+
+
 def analyze_task(task_dir: Path, caller) -> dict | None:
     """Funnel-analyze every failed criterion of one task."""
     scores_path = task_dir / "scores.json"
-    loop_dir = task_dir / "loop"
+    loop_dir = _loop_dir(task_dir)
     if not scores_path.exists() or not loop_dir.exists():
         return None
-    scores = json.loads(scores_path.read_text(encoding="utf-8"))
+    scores = json.loads(scores_path.read_text(encoding="utf-8-sig"))
     fails = [
         c for c in scores.get("criteria_results", [])
         if c.get("verdict") != "pass"
     ]
     if not fails:
-        return {"task": scores.get("task", str(task_dir)), "results": []}
+        return {"task": _task_id(scores) or str(task_dir), "results": []}
 
     # Load funnel artifacts
     finals = sorted(loop_dir.glob("board_iter_*final*.json"))
@@ -95,7 +105,9 @@ def analyze_task(task_dir: Path, caller) -> dict | None:
     deliverable = ""
     out_dir = task_dir / "output"
     if out_dir.exists():
-        for f in out_dir.iterdir():
+        for f in out_dir.rglob("*"):
+            if not f.is_file() or loop_dir in f.parents:
+                continue
             deliverable += _file_text(f) + "\n"
 
     def classify(crit: dict) -> dict:
@@ -156,18 +168,98 @@ Return JSON: {{"stage": "<one of the five>", "note": "<one sentence>"}}"""
                 results.append({"criterion": "(error)", "stage": "QUALITY",
                                 "note": str(e)[:120]})
 
-    out = {"task": scores.get("task", str(task_dir)), "results": results}
+    out = {"task": _task_id(scores) or str(task_dir), "results": results}
     (loop_dir / "funnel_analysis.json").write_text(
         json.dumps(out, indent=1), encoding="utf-8",
     )
     return out
 
 
-def analyze_batch(results_dir: str, judge_model: str = "gemini-3.1-flash-lite") -> None:
-    from ..providers.gemini import GeminiCaller
-    caller = GeminiCaller(model=judge_model)
+class IncompleteBatchError(ValueError):
+    """The batch has missing or invalid results."""
+
+
+def _task_id(record: dict) -> str | None:
+    """The task a record names. The scorer writes the id as ``task``. None if absent or ambiguous."""
+    named = [record[key] for key in ("task_id", "task") if key in record]
+    if not named or not all(isinstance(n, str) and n.strip() for n in named) or len(set(named)) > 1:
+        return None
+    return named[0]
+
+
+def _read_object(path: Path) -> dict:
+    data = json.loads(path.read_text(encoding="utf-8-sig"))
+    return data if isinstance(data, dict) else {}
+
+
+def _score_error(path: Path) -> str | None:
+    """Why a score file cannot be used, or None."""
+    try:
+        scores = _read_object(path)
+        status_path = path.with_name("status.json")
+        status = _read_object(status_path) if status_path.is_file() else {}
+    except (OSError, ValueError) as exc:
+        return f"unreadable scores.json or status.json ({type(exc).__name__})"
+    results = scores.get("criteria_results")
+    if not isinstance(results, list) or not results:
+        return "scores.json has no criteria results"
+    if not all(isinstance(c, dict) and c.get("verdict") in ("pass", "fail") for c in results):
+        return "scores.json has a criterion without a pass or fail verdict"
+    if scores.get("n_criteria", len(results)) != len(results):
+        return f"scores.json has {len(results)} of {scores['n_criteria']} criteria"
+    if (task_id := _task_id(scores)) is None:
+        return "scores.json has no valid task_id"
+    if "task_id" in status and status["task_id"] != task_id:
+        return f"scores.json is for task {task_id!r}, the run is {status['task_id']!r}"
+    return None
+
+
+def complete_batch(root: Path, expected_tasks: int | Collection[str]) -> list[Path]:
+    """The task folders of a complete batch, or IncompleteBatchError.
+
+    With the ids of the expected tasks, exactly those must have been scored.
+    With only their number, there must be that many different ones.
+    """
+    expected_ids = None
+    if isinstance(expected_tasks, Collection) and not isinstance(expected_tasks, (str, bytes)):
+        expected_ids = set(expected_tasks)
+        if not all(isinstance(i, str) and i.strip() for i in expected_ids) or len(expected_ids) != len(expected_tasks):
+            raise ValueError("expected_tasks must be different, non-empty task ids")
+        expected_tasks = len(expected_ids)
+    if type(expected_tasks) is not int or expected_tasks < 1:
+        raise ValueError("expected_tasks must be the task ids of the batch or their number")
+    tasks = sorted({p.parent for name in ("scores.json", "status.json") for p in root.rglob(name)})
+    problems = []
+    found: dict[str, str] = {}  # task id -> folder
+    for task_dir in tasks:
+        name = task_dir.relative_to(root).as_posix()
+        if not (task_dir / "scores.json").is_file():
+            problems.append(f"{name}: not scored")
+        elif error := _score_error(task_dir / "scores.json"):
+            problems.append(f"{name}: {error}")
+        elif (task_id := _task_id(_read_object(task_dir / "scores.json"))) in found:
+            problems.append(f"{name}: task {task_id!r} was already scored in {found[task_id]}")
+        elif not any(_loop_dir(task_dir).glob("board_iter_*final*.json")):
+            found[task_id] = name
+            problems.append(f"{name}: no final board")
+        else:
+            found[task_id] = name
+    if expected_ids is not None:
+        problems += [f"{i}: expected, but not scored" for i in sorted(expected_ids - found.keys())]
+        problems += [f"{found[i]}: task {i!r} is not expected" for i in sorted(found.keys() - expected_ids)]
+    if len(tasks) != expected_tasks:
+        problems.insert(0, f"found {len(tasks)} tasks, expected {expected_tasks}")
+    if problems:
+        raise IncompleteBatchError(f"batch {root} is not complete:\n" + "\n".join(problems))
+    return tasks
+
+
+def analyze_batch(results_dir: str, judge_model: str,
+                  expected_tasks: int | Collection[str]) -> None:
+    from ..providers import make_caller
     root = Path(results_dir)
-    task_dirs = sorted({p.parent for p in root.rglob("scores.json")})
+    task_dirs = complete_batch(root, expected_tasks)  # before anything is spent
+    caller = make_caller(judge_model)
     print(f"Funnel-analyzing {len(task_dirs)} tasks")
 
     histogram: dict[str, int] = {s: 0 for s in STAGES}
@@ -175,7 +267,7 @@ def analyze_batch(results_dir: str, judge_model: str = "gemini-3.1-flash-lite") 
     for td in task_dirs:
         out = analyze_task(td, caller)
         if out is None:
-            continue
+            raise IncompleteBatchError(f"{td}: its results disappeared during the analysis")
         counts: dict[str, int] = {}
         for r in out["results"]:
             counts[r["stage"]] = counts.get(r["stage"], 0) + 1

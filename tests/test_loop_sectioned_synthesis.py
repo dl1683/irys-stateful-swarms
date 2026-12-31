@@ -1,8 +1,8 @@
-"""Tests for section-local packet serialization (cycle-5 treatment)."""
+"""Tests for section-local packet serialization."""
 import json
 from dataclasses import dataclass
 
-from src.loop.state import Board, Claim, Obligation, Source, Target, Unit
+from src.loop.state import Board, Claim, Source, Target
 from src.loop.synthesis import (
     synthesize, target_packet, _eligible_section_items, _chunk_section_items,
     _assemble_sections, _SECTION_CHUNK_CAP,
@@ -21,6 +21,7 @@ class _FakeResult:
     tokens_output: int = 1000
     tokens_total: int = 6000
     model: str = "fake"
+    usage_known: bool = True
 
 
 class _EchoCaller:
@@ -81,7 +82,7 @@ def _plan(two_sections=True):
                        "sections": sections}]}
 
 
-# --- 1. section isolation -------------------------------------------------------
+# --- section isolation -------------------------------------------------------
 
 def test_sections_cannot_see_each_others_claims():
     board = _make_board()
@@ -97,7 +98,7 @@ def test_sections_cannot_see_each_others_claims():
     assert alpha_prompts and all("c200" not in p for p in alpha_prompts)
 
 
-# --- 2. one-section file, same path ------------------------------------------------
+# --- one-section file, same path ------------------------------------------------
 
 def test_single_section_file_single_call():
     board = _make_board()
@@ -109,7 +110,7 @@ def test_single_section_file_single_call():
     assert "## Alpha" in out["output.docx"]
 
 
-# --- 3. >48 claims all assigned -----------------------------------------------------
+# --- >48 claims all assigned -----------------------------------------------------
 
 def test_uncapped_claims_all_reach_chunks():
     board = _make_board(n_claims_t0=60, n_claims_t1=1)
@@ -122,7 +123,7 @@ def test_uncapped_claims_all_reach_chunks():
     assert chunk_ids == ids
 
 
-# --- 4. atomic chunk splitting -------------------------------------------------------
+# --- atomic chunk splitting -------------------------------------------------------
 
 def test_chunks_split_between_objects_without_loss():
     board = _make_board(n_claims_t0=6, n_claims_t1=6)
@@ -166,7 +167,7 @@ def test_max_items_per_chunk_splits_before_char_cap():
     assert chunk_ids == all_ids
 
 
-# --- 5/13. manifest completeness and exact model inputs ------------------------------
+# --- manifest completeness and exact model inputs ------------------------------
 
 def test_manifest_contains_all_eligible_ids_and_exact_payloads(tmp_path):
     board = _make_board()
@@ -199,7 +200,7 @@ def test_unbound_claims_never_enter_manifests(tmp_path):
     assert "c999" not in manifest
 
 
-# --- 6. dedup within section; target reusable across sections ------------------------
+# --- dedup within section; target reusable across sections ------------------------
 
 def test_target_allocated_to_two_sections_serves_both():
     board = _make_board()
@@ -212,7 +213,7 @@ def test_target_allocated_to_two_sections_serves_both():
     assert text.count("c100") == 2  # both sections rendered the claim
 
 
-# --- 7. determinism -------------------------------------------------------------------
+# --- determinism -------------------------------------------------------------------
 
 def test_ordering_deterministic_across_runs():
     outs = []
@@ -225,57 +226,7 @@ def test_ordering_deterministic_across_runs():
     assert outs[0] == outs[1]
 
 
-# --- 8. coverage routing and fallback ---------------------------------------------------
-
-def _add_obligation_with_units(board, section_name):
-    board.add_obligation(Obligation(id="o1", text="account for every item",
-                                    coverage="exhaustive", mandatory=True))
-    # coverage="exhaustive" makes the obligation set-valued (derived property)
-    for i in range(2):
-        u = board.add_unit(Unit(name=f"item-{i}", obligation_ref="o1",
-                                anchor=f"{i}.0"))
-        c = Claim(id=f"c{300 + i}", content=f"unit fact {300 + i}",
-                  kind="observation", confidence=0.9)
-        board.add_claim(c)
-        u.claim_refs.append(c.id)
-    return {"files": [{"filename": "output.docx", "form": "memo",
-                       "sections": [{"title": "Alpha", "target_ids": ["t0"],
-                                     "guidance": "deep"}],
-                       "coverage": [{"obligation_id": "o1",
-                                     "section": section_name,
-                                     "unit_mode": "row",
-                                     "required_slots": []}]}]}
-
-
-def test_coverage_routes_to_named_section():
-    board = _make_board()
-    plan = _add_obligation_with_units(board, "Alpha")
-    caller = _EchoCaller()
-    synthesize(caller, board, plan)
-    alpha_prompts = [p for p in caller.prompts if "SECTION: Alpha" in p]
-    assert any("item-0" in p and "item-1" in p for p in alpha_prompts)
-
-
-def test_unmatched_coverage_routes_to_coverage_appendix():
-    board = _make_board()
-    plan = _add_obligation_with_units(board, "Nonexistent Section")
-    caller = _EchoCaller()
-    out = synthesize(caller, board, plan)
-    assert any("SECTION: Coverage Appendix" in p for p in caller.prompts)
-    assert "## Coverage Appendix" in out["output.docx"]
-
-
-def test_coverage_case_whitespace_variant_routes_to_planned_section():
-    board = _make_board()
-    plan = _add_obligation_with_units(board, "  alpha ")  # planned is "Alpha"
-    caller = _EchoCaller()
-    synthesize(caller, board, plan)
-    alpha_prompts = [p for p in caller.prompts if "SECTION: Alpha" in p]
-    assert any("item-0" in p for p in alpha_prompts)  # routed, not appended
-    assert not any("SECTION: Coverage Appendix" in p for p in caller.prompts)
-
-
-# --- 9. requirements visible without consuming packet space ---------------------------
+# --- requirements visible without consuming packet space ---------------------------
 
 def test_requirements_visible_in_every_section_call():
     board = _make_board()
@@ -289,7 +240,7 @@ def test_requirements_visible_in_every_section_call():
     assert all("must be addressed to the court" in p for p in drafts)
 
 
-# --- 11. scoped repair -------------------------------------------------------------------
+# --- scoped repair -------------------------------------------------------------------
 
 def test_repair_scoped_to_single_section(monkeypatch):
     import src.loop.synthesis as syn
@@ -303,7 +254,7 @@ def test_repair_scoped_to_single_section(monkeypatch):
         assert not ("c100" in p and "c200" in p)  # never both sections
 
 
-# --- 12. deterministic assembly -------------------------------------------------------------
+# --- deterministic assembly -------------------------------------------------------------
 
 def test_assembly_preserves_section_outputs_verbatim():
     outputs = [("Alpha", ["body A1", "body A2"]), ("Beta", ["body B"])]
@@ -330,7 +281,7 @@ def test_assembly_appends_deterministic_limitations():
     assert "- [open] unresolved question" in text
 
 
-# --- reviewer round-1 gap tests -----------------------------------------------------------
+# --- scoping and packing edges -----------------------------------------------------------
 
 def test_repair_receives_complete_untruncated_payload(monkeypatch):
     import src.loop.synthesis as syn
@@ -416,23 +367,6 @@ def test_target_bound_requirement_not_duplicated_as_claim_item():
     assert "c600" not in item_ids  # governs, never repeats as ordinary claim
 
 
-def test_target_unit_overlap_serializes_once_per_section():
-    board = _make_board(n_claims_t0=1, n_claims_t1=0)
-    plan = _add_obligation_with_units(board, "Alpha")
-    shared = board.find_claim("c300")  # unit claim also bound to the target
-    shared.target_refs.append("t0")
-    board.find_target("t0").claim_refs.append("c300")
-    sections = _eligible_section_items(board, plan["files"][0])
-    sec = sections[0]
-    ids = [c.id for it in sec["items"] for c in it["claims"]]
-    assert ids.count("c300") == 1
-    # the unit that lost the duplicate records the reference explicitly
-    unit_payloads = [it["payload"] for it in sec["items"]
-                     if it["type"] == "unit"]
-    assert any("claims_rendered_elsewhere_in_section" in p.get("unit", {})
-               or "c300" in json.dumps(p) for p in unit_payloads)
-
-
 def test_requirements_visible_in_every_chunk_of_split_section():
     board = _make_board(n_claims_t0=30, n_claims_t1=0)
     rc = Claim(id="c700", content="every row must carry severity",
@@ -448,20 +382,6 @@ def test_requirements_visible_in_every_chunk_of_split_section():
     for ch in chunks:  # the governing requirement rides in EVERY chunk
         assert any(it["type"] == "requirement"
                    and it["claims"][0].id == "c700" for it in ch)
-
-
-def test_coverage_appendix_carries_requirements():
-    board = _make_board()
-    rc = Claim(id="c800", content="cite the governing statute",
-               kind="requirement", confidence=0.9)
-    board.add_claim(rc)
-    plan = _add_obligation_with_units(board, "Unknown Place")
-    caller = _EchoCaller()
-    synthesize(caller, board, plan)
-    appendix_prompts = [p for p in caller.prompts
-                        if "SECTION: Coverage Appendix" in p]
-    assert appendix_prompts
-    assert all("cite the governing statute" in p for p in appendix_prompts)
 
 
 def test_thrown_draft_call_logs_assembly_failure(tmp_path):
@@ -524,42 +444,18 @@ def test_oversized_item_without_preamble_still_travels_alone():
     assert all(len(ch) == 1 for ch in chunks)  # indivisible items go alone
 
 
-def test_unit_call_resolves_context_claims_across_chunk_boundary():
-    board = _make_board(n_claims_t0=1, n_claims_t1=0)
-    plan = _add_obligation_with_units(board, "Alpha")
-    shared = board.find_claim("c300")
-    shared.target_refs.append("t0")
-    board.find_target("t0").claim_refs.append("c300")
-    sections = _eligible_section_items(board, plan["files"][0])
-    sec = sections[0]
-    # force target claim item and unit items into different chunks
-    one_item = max(len(json.dumps(it["payload"], indent=1))
-                   for it in sec["items"])
-    chunks = _chunk_section_items(sec["items"], one_item + 2)
-    assert len(chunks) > 1
-    # the unit's chunk must carry the shared claim's CONTENT even though the
-    # canonical serialization lives in another chunk
-    unit_chunks = [ch for ch in chunks
-                   if any(it["type"] == "unit" and
-                          "c300" in json.dumps(it["payload"])
-                          for it in ch)]
-    assert unit_chunks
-    for ch in unit_chunks:
-        blob = "\n".join(it["serialized"] for it in ch)
-        if '"context_claims_canonical_elsewhere"' in blob:
-            assert "unit fact 300" in blob  # full content, not a bare pointer
-
-
-def test_hydration_covers_requirement_and_context_only_chunks(monkeypatch):
+def test_hydration_covers_requirement_only_chunk(monkeypatch):
     import src.loop.synthesis as syn
     monkeypatch.setattr(syn, "_SYNTHESIS_HYDRATE", True)
     board = _make_board(n_claims_t0=0, n_claims_t1=0)
     rc = Claim(id="c700", content="governing rule text",
                kind="requirement", source_doc="doc-0", confidence=0.9)
     board.add_claim(rc)
-    plan = _add_obligation_with_units(board, "Alpha")
-    caller = _EchoCaller()
-    syn.synthesize(caller, board, plan)
+    # The section's only target has just a requirement: nothing but the preamble.
+    board.find_target("t0").claim_refs.append("c700")
+    board.add_claim(Claim(id="c701", content="supported fact", kind="observation",
+                          source_doc="doc-0", target_refs=["t0"], confidence=0.9))
+    syn.synthesize(_EchoCaller(), board, _plan(two_sections=False))
     hyd = [e for e in board.events if e.kind == "synthesis_hydrate"]
     assert hyd
 
@@ -585,36 +481,6 @@ def test_capacity_failure_persists_failure_manifest(tmp_path, monkeypatch):
                            "preamble_plus_item_exceeds_cap")
     assert "c700" in f["requirement_ids"]
     assert failed[0]["chunks"] == []  # never claims an unsent chunk was sent
-
-
-def test_requirement_referenced_by_unit_not_duplicated_in_call(tmp_path):
-    board = _make_board(n_claims_t0=0, n_claims_t1=0)
-    rc = Claim(id="c700", content="the governing statute must be cited",
-               kind="requirement", confidence=0.9)
-    board.add_claim(rc)
-    plan = _add_obligation_with_units(board, "Alpha")
-    # unit references the requirement claim too
-    unit = board.units[0]
-    unit.claim_refs.append("c700")
-    board.output_dir = str(tmp_path)
-    caller = _EchoCaller()
-    synthesize(caller, board, plan)
-    manifest = json.loads(
-        (tmp_path / "loop" / "assembly_output.docx.json").read_text(
-            encoding="utf-8"))
-    for s in manifest["sections"]:
-        for ch in s["chunks"]:
-            req = set(ch.get("requirement_ids", []))
-            can = set(ch.get("claim_ids", []))
-            ctx = set(ch.get("context_claim_ids", []))
-            # all three role sets are pairwise disjoint
-            assert not (req & can) and not (req & ctx) and not (can & ctx)
-            # the requirement content appears exactly once in the payload
-            payload = ch.get("serialized_payload", "")
-            assert payload.count("the governing statute must be cited") <= 1
-            if "c700" in payload:
-                assert '"requirement_claims_in_preamble"' in payload or \
-                    '"requirement"' in payload
 
 
 def test_all_empty_sections_raise_instead_of_completing(tmp_path):
@@ -659,7 +525,7 @@ def test_empty_plan_fails_loudly():
     assert fails  # structural failure surfaced, not silent
 
 
-# --- 14. empty section calls create explicit failure events -----------------------------
+# --- empty section calls create explicit failure events -----------------------------
 
 def test_empty_section_call_logs_assembly_failure():
     board = _make_board()
@@ -671,7 +537,7 @@ def test_empty_section_call_logs_assembly_failure():
     assert "(no packet-supported content" in out["output.docx"]
 
 
-# --- 16. file guards unchanged ---------------------------------------------------------------
+# --- file guards unchanged ---------------------------------------------------------------
 
 def test_required_file_guards_still_apply():
     board = _make_board()

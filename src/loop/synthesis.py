@@ -33,11 +33,14 @@ _SYNTHESIS_HYDRATE_MAX = int(os.getenv("LOOP_SYNTHESIS_HYDRATE_MAX_CHARS", "4000
 
 
 def _dedup_claims(claims, cap: int) -> list:
-    """Remove near-duplicate claims by content fingerprint, keep highest-confidence."""
-    seen: set[str] = set()
+    """Remove near-duplicate claims from the same source, keep highest-confidence.
+
+    The same finding in two sources is corroboration, so both claims stay.
+    """
+    seen: set[tuple] = set()
     out = []
     for c in claims:
-        key = c.content[:200].lower().strip()
+        key = (c.content[:200].lower().strip(), c.source_id or c.source_doc)
         if key not in seen:
             seen.add(key)
             out.append(c)
@@ -78,6 +81,7 @@ def target_packet(board: Board, target: Target,
                 "content": c.content[:_CONTENT_CAP],
                 "evidence": c.evidence[:_EVIDENCE_CAP],
                 "source": c.source_doc,
+                "source_id": c.source_id,
                 "section": c.source_section,
                 "verified": c.verified,
                 "confidence": round(c.confidence, 2),
@@ -88,53 +92,6 @@ def target_packet(board: Board, target: Target,
         ],
         "_claim_objects": picked,
     }
-
-
-def unit_packets(board: Board, obligation_ids: list[str] | None = None) -> list[dict]:
-    """Unit-preserving packets: every non-waived unit survives into
-    synthesis. Within-unit summarization is allowed; unit omission is not.
-    """
-    packets = []
-    for ob in board.obligations:
-        if not ob.set_valued or ob.status == "waived":
-            continue
-        if obligation_ids is not None and ob.id not in obligation_ids:
-            continue
-        units = [u for u in board.units_for(ob.id) if u.status != "waived"]
-        if not units:
-            continue
-        # Per-unit claim budget shrinks as unit count grows — units are
-        # never dropped, their evidence is just summarized harder.
-        per_unit = max(3, min(8, 240 // max(len(units), 1)))
-        rows = []
-        for u in units:
-            claims = [
-                c for c in (board.find_claim(cid) for cid in u.claim_refs)
-                if c is not None and c.active
-            ]
-            claims.sort(key=lambda c: (not c.is_derived, -c.confidence))
-            picked = claims[:per_unit]
-            rows.append({
-                "unit": u.name,
-                "unit_id": u.id,
-                "anchor": u.anchor,
-                "status": u.status,
-                "claims": [
-                    {"id": c.id, "kind": c.kind, "content": c.content,
-                     "evidence": c.evidence, "source": c.source_doc,
-                     "support_refs": c.support_refs,
-                     "source_span": list(c.source_span) if c.source_span else None}
-                    for c in picked
-                ] or [{"kind": "gap", "content": "no evidence gathered for this unit"}],
-                "_claim_objects": picked,
-            })
-        packets.append({
-            "obligation": ob.text,
-            "obligation_id": ob.id,
-            "coverage": ob.coverage,
-            "units": rows,
-        })
-    return packets
 
 
 def requirement_block(board: Board) -> str:
@@ -150,25 +107,14 @@ def requirement_block(board: Board) -> str:
     )
 
 
-def plan_synthesis(smart_caller, board: Board, resolutions=None) -> dict:
+def plan_synthesis(smart_caller, board: Board) -> dict:
     """Allocate targets to deliverables — form is decided late, by judgment."""
     deliverables = board.metadata.get("deliverables", {})
     files = list(deliverables.values()) if deliverables else ["output.docx"]
 
-    def _target_line(t):
-        base = (f"{t.id} [{t.status}/{t.materiality}] {t.need}"
-                f" ({len(t.claim_refs)} claims)")
-        if resolutions:
-            r = resolutions.get(t.id)
-            if r:
-                base += f" [resolution:{r.status}]"
-        return base
-
-    target_lines = "\n".join(_target_line(t) for t in board.targets)
-    ob_lines = "\n".join(
-        f"{o.id} [{o.status}/{o.coverage}/{'mandatory' if o.mandatory else 'optional'}]"
-        f" {o.text} | {len([u for u in board.units_for(o.id) if u.status != 'waived'])} units"
-        for o in board.obligations
+    target_lines = "\n".join(
+        f"{t.id} [{t.status}/{t.materiality}] {t.need} ({len(t.claim_refs)} claims)"
+        for t in board.targets
     )
 
     prompt = f"""You are planning the final deliverable(s) of a completed investigation. All analytical work is done — your job is allocation and structure: which resolved questions feed which file, in what order, at what depth, in what form.
@@ -180,9 +126,6 @@ ANSWER SHAPE: {board.metadata.get('answer_shape', '')}
 
 OUTPUT FILES REQUIRED: {json.dumps(files)}
 
-ANSWER CONTRACT (obligations the deliverables must satisfy; set-valued ones track units):
-{ob_lines or '(none)'}
-
 RESOLVED AND OPEN QUESTIONS:
 {target_lines}
 
@@ -193,39 +136,16 @@ Rules:
 - The same question can feed multiple files DIFFERENTLY (summary in a memo, full table in a spreadsheet, clause edits in a redline). Allocate accordingly.
 - .xlsx files need data-shaped sections (tables); .docx files need prose/structured documents. Match form to file type and to what the request actually asks for.
 - Closed targets carry the substance. Waived/blocked/open targets with critical/high materiality must appear in a limitations note, never silently dropped.
-- COVERAGE PLAN: every mandatory exhaustive/material/native-complete obligation MUST be placed — say where its units are rendered (one row/subsection/clause per unit, in the source's own order/numbering when one exists), and list the required slots each unit must carry IF the obligation demands repeated fields (e.g. identifier, both sources' positions, difference, severity, quantified impact, recommendation). Derive slots from what the obligation's language demands — never invent ceremony for a summary obligation.
 
 Return JSON:
 {{"files": [{{
   "filename": "<exact filename>",
   "form": "<what kind of document this is, in plain words>",
-  "sections": [{{"title": "...", "target_ids": ["..."], "guidance": "<depth/form for this section>"}}],
-  "coverage": [{{"obligation_id": "...", "section": "<which section renders its units>", "unit_mode": "row|subsection|clause|inline", "required_slots": ["..."]}}]
+  "sections": [{{"title": "...", "target_ids": ["..."], "guidance": "<depth/form for this section>"}}]
 }}]}}
-Every required file must appear. Every mandatory set-valued obligation must appear in some file's coverage list."""
+Every required file must appear."""
 
-    parsed = call_json(smart_caller, board, prompt, kind="synthesis_plan",
-                       max_tokens=8192)
-    # Coverage guard: a mandatory set-valued obligation with units may not be
-    # left unplaced — fail loudly into the plan, never silently.
-    if isinstance(parsed, dict) and parsed.get("files"):
-        covered = {
-            str(c.get("obligation_id", ""))
-            for f in parsed["files"] if isinstance(f, dict)
-            for c in f.get("coverage", []) if isinstance(c, dict)
-        }
-        for ob in board.obligations:
-            if (ob.set_valued and ob.mandatory and ob.status != "waived"
-                    and board.units_for(ob.id) and ob.id not in covered):
-                first = parsed["files"][0]
-                first.setdefault("coverage", []).append({
-                    "obligation_id": ob.id,
-                    "section": "Coverage Appendix",
-                    "unit_mode": "subsection",
-                    "required_slots": [],
-                })
-                board.log("synthesis_plan",
-                          f"coverage guard: {ob.id} unplaced — appended fallback")
+    parsed = call_json(smart_caller, board, prompt, kind="synthesis_plan")
     if not isinstance(parsed, dict) or not parsed.get("files"):
         # Fallback: all material targets into each file, flat.
         closed_ids = [t.id for t in board.targets if t.status == "closed"]
@@ -239,12 +159,8 @@ Every required file must appear. Every mandatory set-valued obligation must appe
     return parsed
 
 
-_SECTION_CHUNK_CAP = 400_000  # existing packet ceiling, now per-call, fixed pre-smoke
+_SECTION_CHUNK_CAP = 400_000  # existing packet ceiling, per call
 _MAX_ITEMS_PER_CHUNK = int(os.getenv("LOOP_SYNTHESIS_MAX_ITEMS_PER_CHUNK", "300"))
-
-
-def _norm_section_key(name: str) -> str:
-    return " ".join(str(name).split()).casefold()
 
 
 def _claim_row(c) -> dict:
@@ -252,7 +168,7 @@ def _claim_row(c) -> dict:
         "id": c.id, "kind": c.kind,
         "content": c.content[:_CONTENT_CAP],
         "evidence": c.evidence[:_EVIDENCE_CAP],
-        "source": c.source_doc, "section": c.source_section,
+        "source": c.source_doc, "source_id": c.source_id, "section": c.source_section,
         "verified": c.verified, "confidence": round(c.confidence, 2),
         "support_refs": c.support_refs,
         "source_span": list(c.source_span) if c.source_span else None,
@@ -260,17 +176,10 @@ def _claim_row(c) -> dict:
 
 
 def _eligible_section_items(board: Board, file_plan: dict) -> list[dict]:
-    """Enumerate individually atomic claim/unit/requirement items eligible for
-    each planned section, each carrying its target/obligation context.
-    Eligible = active claims bound to the section's targets (uncapped,
-    deduplicated per section) + units for coverage obligations routed to that
-    section + binding requirement claims. Unbound claims stay out of scope."""
-    coverage = [c for c in file_plan.get("coverage", []) if isinstance(c, dict)]
-    cov_by_section: dict[str, list[dict]] = {}
-    for c in coverage:
-        cov_by_section.setdefault(
-            _norm_section_key(c.get("section", "")), []).append(c)
-
+    """Enumerate the atomic claim items of each planned section, each carrying
+    its target context: the active claims bound to the section's targets
+    (uncapped, deduplicated per section) plus binding requirement claims.
+    Unbound claims stay out of scope."""
     req_claims = [c for c in board.claims
                   if c.active and c.kind == "requirement"]
 
@@ -279,61 +188,12 @@ def _eligible_section_items(board: Board, file_plan: dict) -> list[dict]:
     # never mixed into the serialize-once claim-item stream).
     requirement_items = [
         {"type": "requirement", "payload": {"requirement": _claim_row(rc)},
-         "claims": [rc], "unit_ids": []}
+         "claims": [rc]}
         for rc in req_claims
     ]
     req_ids = {rc.id for rc in req_claims}
 
-    def _unit_items(cov_entry: dict, seen_obligations: set[str],
-                    seen_claim_ids: set[str],
-                    governing_req_ids: set[str]) -> list[dict]:
-        ob_id = str(cov_entry.get("obligation_id", ""))
-        if ob_id in seen_obligations:
-            return []  # an obligation's units render exactly once per file
-        seen_obligations.add(ob_id)
-        out = []
-        for up in unit_packets(board, obligation_ids=[ob_id]):
-            header = {"obligation": up["obligation"],
-                      "obligation_id": up["obligation_id"],
-                      "coverage": up["coverage"],
-                      "coverage_plan": cov_entry}
-            for row in up.get("units", []):
-                claim_objs = row.pop("_claim_objects", [])
-                # Section-wide identity distinguishes CANONICAL serialization
-                # from per-call resolved CONTEXT: a claim already canonical in
-                # this section keeps its full row inside the unit (every unit
-                # call must be self-resolvable), but is charged and observed
-                # as context, never double-counted in the canonical stream.
-                canonical = [c for c in claim_objs
-                             if c.id not in seen_claim_ids]
-                # A governing requirement is ALREADY fully present in every
-                # call via the preamble — a unit referencing it resolves
-                # in-call by reference, never by a second serialized copy.
-                req_refs = [c.id for c in claim_objs
-                            if c.id in governing_req_ids]
-                context = [c for c in claim_objs
-                           if c.id in seen_claim_ids
-                           and c.id not in governing_req_ids]
-                for c in canonical:
-                    seen_claim_ids.add(c.id)
-                row = dict(row)
-                if req_refs:
-                    row["claims"] = [cr for cr in row.get("claims", [])
-                                     if cr.get("id") not in req_refs]
-                    row["requirement_claims_in_preamble"] = req_refs
-                if context:
-                    row["context_claims_canonical_elsewhere"] = [
-                        c.id for c in context]
-                unit_id = str(row.get("unit_id", "")) or str(row.get("unit", ""))
-                out.append({"type": "unit",
-                            "payload": {**header, "unit": row},
-                            "claims": canonical,
-                            "context_claims": context,
-                            "unit_ids": [unit_id]})
-        return out
-
     sections_out: list[dict] = []
-    seen_obligations: set[str] = set()
     for sec in file_plan.get("sections", []):
         title = str(sec.get("title", ""))
         items: list[dict] = []
@@ -360,30 +220,12 @@ def _eligible_section_items(board: Board, file_plan: dict) -> list[dict]:
                 items.append({"type": "claim",
                               "payload": {"target": header,
                                           "claim": _claim_row(c)},
-                              "claims": [c], "unit_ids": []})
-        for c in cov_by_section.get(_norm_section_key(title), []):
-            items.extend(_unit_items(c, seen_obligations, seen_claim_ids, req_ids))
+                              "claims": [c]})
         sections_out.append({"title": title,
                              "guidance": str(sec.get("guidance", "")),
                              "requirements": requirement_items,
                              "items": items})
 
-    # Coverage routed to an unknown section name uses the existing Coverage
-    # Appendix fallback — deterministic, never dropped, never misrouted, and
-    # governed by the same binding requirements as every other section.
-    known = {_norm_section_key(s["title"]) for s in sections_out}
-    appendix_items: list[dict] = []
-    appendix_seen: set[str] = set(req_ids)
-    for c in coverage:
-        if _norm_section_key(c.get("section", "")) in known:
-            continue
-        appendix_items.extend(
-            _unit_items(c, seen_obligations, appendix_seen, req_ids))
-    if appendix_items:
-        sections_out.append({"title": "Coverage Appendix",
-                             "guidance": "render every unit exactly once",
-                             "requirements": requirement_items,
-                             "items": appendix_items})
     return sections_out
 
 
@@ -410,7 +252,7 @@ def _chunk_section_items(items: list[dict], char_cap: int,
                          requirements: list[dict] | None = None,
                          max_items: int = 0,
                          ) -> list[list[dict]]:
-    """Deterministic atomic chunks: each item (one claim, one unit) is
+    """Deterministic atomic chunks: each item (one claim) is
     serialized whole; packing accounts for the exact joined payload length
     including separators; the split is always BETWEEN items. Requirements are
     per-call governing context prepended to EVERY chunk, and their length is
@@ -451,8 +293,7 @@ def _chunk_section_items(items: list[dict], char_cap: int,
                 detail={"reason": "preamble_plus_item_exceeds_cap",
                         "preamble_chars": req_len, "item_chars": length,
                         "cap": char_cap, "item_type": it.get("type"),
-                        "item_claim_ids": [c.id for c in it.get("claims", [])],
-                        "item_unit_ids": it.get("unit_ids", [])})
+                        "item_claim_ids": [c.id for c in it.get("claims", [])]})
         cur.append({**it, "serialized": s})
         cur_len += length
     if cur:
@@ -476,36 +317,11 @@ def _synthesize_section(caller, repairer, board: Board, *, filename: str,
                        for c in it.get("claims", [])]
     claim_ids = [c.id for it in chunk if it["type"] != "requirement"
                  for c in it.get("claims", [])]
-    context_claim_ids = [c.id for it in chunk
-                         for c in it.get("context_claims", [])]
-    unit_ids = [u for it in chunk for u in it.get("unit_ids", [])]
-
-    seen_cov: set[str] = set()
-    cov_entries = []
-    for it in chunk:
-        if it["type"] != "unit":
-            continue
-        cp = it["payload"].get("coverage_plan", {})
-        ob = str(cp.get("obligation_id"))
-        if ob in seen_cov:
-            continue
-        seen_cov.add(ob)
-        cov_entries.append(cp)
-    coverage_lines = "\n".join(
-        f"- {cp.get('obligation_id')}: render every unit exactly once as "
-        f"{cp.get('unit_mode', 'subsection')}"
-        + (", each unit carrying: "
-           + ", ".join(str(s) for s in cp.get('required_slots', []))
-           if cp.get("required_slots") else "")
-        for cp in cov_entries
-    )
 
     hydration_stats: dict = {}
     source_text_block = ""
-    # Hydration covers every claim object physically present in this call:
-    # ordinary claims, requirement claims, and resolved context copies.
+    # Hydration covers every claim present in this call, requirements included.
     chunk_claims = [c for it in chunk for c in it.get("claims", [])]
-    chunk_claims += [c for it in chunk for c in it.get("context_claims", [])]
     if _SYNTHESIS_HYDRATE and chunk_claims:
         evidence_context, hydration_stats = build_evidence_context(
             board, chunk_claims, max_chars=_SYNTHESIS_HYDRATE_MAX,
@@ -543,10 +359,7 @@ FILE: {filename} - {file_form}
 SECTION: {section['title']}{chunk_note}
 SECTION GUIDANCE: {section['guidance']}
 
-{f'''COVERAGE PLAN for units in this chunk (binding structure — fill it, do not reorganize):
-{coverage_lines}
-''' if coverage_lines else ''}
-ITEMS (binding requirements, resolved questions with their claims, and coverage units — a "requirement" item is a constraint on the work product and must be satisfied wherever it applies):
+ITEMS (binding requirements and resolved questions with their claims — a "requirement" item is a constraint on the work product and must be satisfied wherever it applies):
 {payloads if payloads.strip() else '(no packet-supported content for this section)'}
 {source_text_block}
 
@@ -560,7 +373,6 @@ Write ONLY this section's content (no document title, no other sections, no meta
         "chunk_index": chunk_index, "chunk_count": chunk_count,
         "items": len(chunk), "claim_ids": claim_ids,
         "requirement_ids": requirement_ids,
-        "context_claim_ids": context_claim_ids, "unit_ids": unit_ids,
         "serialized_chars": len(payloads),  # exact joined payload length
         "hydration_stats": hydration_stats,
         "hydration_chars": hydration_stats.get("chars", 0),
@@ -601,7 +413,6 @@ Write ONLY this section's content (no document title, no other sections, no meta
             repaired = _repair_section(
                 repairer, board, filename=filename, format_rules=format_rules,
                 section=section, payloads=payloads,
-                coverage_lines=coverage_lines,
                 source_text_block=source_text_block, draft=text,
             )
         except Exception:
@@ -621,7 +432,7 @@ Write ONLY this section's content (no document title, no other sections, no meta
 
 
 def _repair_section(caller, board: Board, *, filename: str, format_rules: str,
-                    section: dict, payloads: str, coverage_lines: str,
+                    section: dict, payloads: str,
                     source_text_block: str, draft: str) -> str:
     """Scoped coverage editor: repair one section chunk against exactly its
     own items. Never sees or rewrites other sections."""
@@ -637,7 +448,6 @@ EDITORIAL RULES:
 - Preserve correct draft content, names, dates, amounts, citations, structure.
 - Do not invent outside the items. Exact numbers, dates, thresholds, parties, defined terms, and section names are high-risk facts — include them verbatim when material.
 - If the items contain a material fact the draft missed, add it in place; never append a generic note.
-{f'''- COVERAGE: {coverage_lines}''' if coverage_lines else ''}
 
 ITEMS (the exact population the draft was written from — atomic, never truncated):
 {payloads}
@@ -685,12 +495,11 @@ def _assemble_sections(filename: str, section_outputs: list[tuple[str, list[str]
 
 
 def synthesize(smart_caller, board: Board, plan: dict,
-               repair_caller=None, resolutions=None) -> dict[str, str]:
+               repair_caller=None) -> dict[str, str]:
     """Generate each deliverable section-locally: atomic section-scoped packet
     chunks, section-scoped drafting/repair, deterministic assembly.
 
-    smart_caller is used for the drafting calls (the premium model).
-    repair_caller, if provided, handles scoped repair passes (cheaper model).
+    smart_caller drafts. repair_caller, if provided, does the scoped repair passes.
     """
     repairer = repair_caller or smart_caller
     results: dict[str, str] = {}
@@ -749,7 +558,8 @@ def synthesize(smart_caller, board: Board, plan: dict,
             "FORMAT: Markdown that converts to a professional document. "
             "'##'/'###' for headings within this section, '-' for bullets, "
             "plain paragraphs for prose. Concrete numbers, exact names, "
-            "citations to source documents inline like (Source: <doc>, <section>)."
+            "citations to sources inline like (Source: <source>, <section>), "
+            "copying the item's source exactly."
         )
         sections = _eligible_section_items(board, file_plan)
         file_manifest: dict = {"filename": filename, "sections": []}
@@ -961,20 +771,8 @@ def write_final_state(board: Board) -> None:
             "derived": sum(1 for c in board.claims if c.is_derived),
             "unbound": len(board.unbound_claims()),
         },
-        "contract": {
-            "obligations": len(board.obligations),
-            "satisfied": sum(1 for o in board.obligations if o.status == "satisfied"),
-            "waived": sum(1 for o in board.obligations if o.status == "waived"),
-            "open_mandatory_at_stop": [
-                {"id": o.id, "text": o.text, "coverage": o.coverage}
-                for o in board.open_mandatory_obligations()
-            ],
-            "units": len(board.units),
-            "units_evidenced": sum(
-                1 for u in board.units if u.status in ("evidenced", "analyzed")
-            ),
-        },
         "tokens": board.total_tokens_used,
+        "unmetered_calls": board.unmetered_calls,
         "cost_by_model": board.cost_by_model,
     }
     (d / "final_state.json").write_text(

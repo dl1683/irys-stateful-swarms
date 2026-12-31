@@ -1,4 +1,4 @@
-"""Tests for cycle-6 same-iteration binding barrier (auto_bind wiring)."""
+"""Tests for the same-iteration binding barrier (auto_bind wiring)."""
 from unittest.mock import patch, MagicMock
 
 from src.loop.state import Board, Claim, Source, Target

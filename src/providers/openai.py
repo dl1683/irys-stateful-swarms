@@ -5,14 +5,16 @@ import time
 
 import openai
 
-from ..swarm.models import ModelCaller, ModelResult
+from ..models import ModelResult
 
 
 class OpenAICaller:
     """ModelCaller implementation for OpenAI models."""
 
-    def __init__(self, model: str = "gpt-5.5",
-                 api_key: str | None = None):
+    supports_max_tokens = True
+    supports_usage_accounting = True
+
+    def __init__(self, model: str, api_key: str | None = None):
         key = api_key or os.environ.get("OPENAI_API_KEY")
         self.client = openai.OpenAI(api_key=key)
         self.model = model
@@ -75,14 +77,16 @@ class OpenAICaller:
                 raise last_err
 
             usage = response.usage
-            tokens_in = usage.prompt_tokens if usage else 0
-            tokens_out = usage.completion_tokens if usage else 0
+            tokens_in = getattr(usage, "prompt_tokens", None)
+            tokens_out = getattr(usage, "completion_tokens", None)
+            known = tokens_in is not None and tokens_out is not None
 
             return ModelResult(
                 text=text or "",
                 tokens_input=tokens_in,
                 tokens_output=tokens_out,
-                tokens_total=tokens_in + tokens_out,
+                tokens_total=tokens_in + tokens_out if known else None,
+                usage_known=known,
                 model=self.model,
                 latency_ms=latency_ms,
                 finish_reason=choice.finish_reason if choice else "stop",
