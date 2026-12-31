@@ -190,6 +190,7 @@ class Signal:
             "id": self.id, "type": self.type, "content": self.content,
             "origin_entry": self.origin_entry, "priority": self.priority,
             "status": self.status, "addressed_by": self.addressed_by,
+            "iteration_created": self.iteration_created,
         }
 
 
