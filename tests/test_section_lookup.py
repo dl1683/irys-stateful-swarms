@@ -260,6 +260,12 @@ def test_bold_and_underlined_headings_are_found(wanted, heading, text):
     assert "Section 2.05            Fees" not in got  # the contents table
 
 
+def test_marks_are_left_out_of_the_section_name():
+    names = [s.name for s in build_section_index(WORD_CONTRACT).sections]
+    assert names[-4:] == ["Section 2.06 --- Interest", "ARTICLE III --- \\[RESERVED\\]",
+                          "9.1 Standing. The Borrower is validly existing.", "9.2 Notices"]
+
+
 def test_bold_and_underlined_heading_ends_the_section_before_it():
     assert "Interest" not in _get("Section 2.05", WORD_CONTRACT)
     assert "RESERVED" not in _get("Article II", WORD_CONTRACT)

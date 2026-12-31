@@ -7,7 +7,7 @@ from .models import SectionIndex, SectionRange
 
 
 # Bold, and pandoc's [underlined text]{.underline}, which can hold escaped brackets
-_MARKUP = re.compile(r"\*{2,3}|\[(?=(?:\\.|[^\[\]\\])*\]\{)|\]\{[^{}]*\}")
+_MARKUP = re.compile(r"\*{2,3}|(?<!\\)\[(?=(?:\\.|[^\[\]\\])*\]\{)|\]\{[^{}]*\}")
 
 
 def build_section_index(text: str) -> SectionIndex:
