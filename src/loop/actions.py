@@ -131,19 +131,38 @@ def _read_jobs(action: dict, board: Board) -> list[tuple[str, dict]]:
     )
 
 
+def _chunk_spans(text: str) -> list[tuple[int, int]]:
+    """Where to cut a text into chunks: near the limit, after a line or else after a word.
+
+    A cut through 1,250,000 would begin the next chunk with 50,000, a figure
+    the source does not state but the chunk does.
+    """
+    spans = []
+    start = 0
+    while start < len(text):
+        end = start + _CHUNK_CHARS
+        if end < len(text):
+            near = end - _CHUNK_CHARS // 10
+            end = text.rfind("\n", near, end) + 1 or text.rfind(" ", near, end) + 1 or end
+        spans.append((start, min(end, len(text))))
+        start = end
+    return spans
+
+
 def _chunk_jobs(source: Source, text: str, focus: str, target_ids: list[str],
                 action_id: str, *, exhaustive: bool = False,
                 bind_to: list[str] | None = None, tag: str = "read") -> list[tuple[str, dict]]:
     """One extraction job per chunk; every chunk of the text is covered."""
     jobs = []
-    for i in range(0, len(text), _CHUNK_CHARS):
+    spans = _chunk_spans(text)
+    for chunk_no, (start, end) in enumerate(spans, 1):
         base = {
             "source": source,
-            "chunk": text[i:i + _CHUNK_CHARS],
-            "chunk_start": i,
-            "chunk_end": min(i + _CHUNK_CHARS, len(text)),
-            "chunk_no": i // _CHUNK_CHARS + 1,
-            "chunks_total": (len(text) - 1) // _CHUNK_CHARS + 1,
+            "chunk": text[start:end],
+            "chunk_start": start,
+            "chunk_end": end,
+            "chunk_no": chunk_no,
+            "chunks_total": len(spans),
             "focus": focus,
             "target_ids": target_ids,
             "action_id": action_id,
