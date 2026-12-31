@@ -603,11 +603,15 @@ def irys_add_entries(
         worker_id: Identifier for who created these entries.
         worker_description: Description of the analysis pass.
     """
-    with _get_lock(blackboard_id):
+    try:
+        lock = _get_lock(blackboard_id)
+    except ValueError as e:
+        return json.dumps({"error": str(e)})
+    with lock:
         try:
             bb = _load_state(blackboard_id)
-        except FileNotFoundError:
-            return json.dumps({"error": f"Blackboard not found: {blackboard_id}"})
+        except (FileNotFoundError, ValueError) as e:
+            return json.dumps({"error": str(e)})
 
         from .swarm.models import Entry, EntrySource, EpistemicStatus, WorkerRecord, gen_entry_id
 
@@ -852,11 +856,15 @@ def irys_search_documents(
         max_results: Maximum results to return.
         context_chars: Characters of context around each match.
     """
-    with _get_lock(blackboard_id):
+    try:
+        lock = _get_lock(blackboard_id)
+    except ValueError as e:
+        return json.dumps({"error": str(e)})
+    with lock:
         try:
             bb = _load_state(blackboard_id)
-        except FileNotFoundError:
-            return json.dumps({"error": f"Blackboard not found: {blackboard_id}"})
+        except (FileNotFoundError, ValueError) as e:
+            return json.dumps({"error": str(e)})
 
         if not query or not query.strip():
             return json.dumps({"query": query, "results": [], "total": 0})
@@ -896,11 +904,15 @@ def irys_set_iteration(
         increment: Increment iteration by 1 (default: true).
         expire_old_signals: Expire stale low/medium signals (default: true).
     """
-    with _get_lock(blackboard_id):
+    try:
+        lock = _get_lock(blackboard_id)
+    except ValueError as e:
+        return json.dumps({"error": str(e)})
+    with lock:
         try:
             bb = _load_state(blackboard_id)
-        except FileNotFoundError:
-            return json.dumps({"error": f"Blackboard not found: {blackboard_id}"})
+        except (FileNotFoundError, ValueError) as e:
+            return json.dumps({"error": str(e)})
 
         if increment:
             bb.iteration += 1
@@ -926,11 +938,15 @@ def irys_convergence_report(blackboard_id: str) -> str:
     Returns deterministic convergence blockers: open critical signals,
     unresolved contradictions, unread documents, and thin coverage.
     """
-    with _get_lock(blackboard_id):
+    try:
+        lock = _get_lock(blackboard_id)
+    except ValueError as e:
+        return json.dumps({"error": str(e)})
+    with lock:
         try:
             bb = _load_state(blackboard_id)
-        except FileNotFoundError:
-            return json.dumps({"error": f"Blackboard not found: {blackboard_id}"})
+        except (FileNotFoundError, ValueError) as e:
+            return json.dumps({"error": str(e)})
 
         open_sigs = [s for s in bb.signals if s.status == "open"]
         critical = [s for s in open_sigs if s.priority == "critical"]
@@ -966,11 +982,15 @@ def irys_synthesis_packet(blackboard_id: str) -> str:
     Returns the task instruction, must-include entries, open signals,
     and disputed entries for Claude Code to draft the deliverable.
     """
-    with _get_lock(blackboard_id):
+    try:
+        lock = _get_lock(blackboard_id)
+    except ValueError as e:
+        return json.dumps({"error": str(e)})
+    with lock:
         try:
             bb = _load_state(blackboard_id)
-        except FileNotFoundError:
-            return json.dumps({"error": f"Blackboard not found: {blackboard_id}"})
+        except (FileNotFoundError, ValueError) as e:
+            return json.dumps({"error": str(e)})
 
         active = [e for e in bb.entries if e.status == "active"]
         high_conf = [e for e in active if e.confidence >= 0.6]

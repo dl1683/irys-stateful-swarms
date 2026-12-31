@@ -623,9 +623,18 @@ def test_instructions_contain_workflow():
 
 @pytest.mark.parametrize("bad_id", ["../../etc", "a/b", "a\\b", ""])
 def test_invalid_blackboard_id_rejected(bad_id):
-    from src.mcp_server import irys_get_state, irys_save_snapshot
+    from src.mcp_server import (
+        irys_get_state, irys_save_snapshot, irys_add_entries,
+        irys_search_documents, irys_set_iteration,
+        irys_convergence_report, irys_synthesis_packet,
+    )
     assert "error" in json.loads(irys_get_state(bad_id))
     assert "error" in json.loads(irys_save_snapshot(bad_id))
+    assert "error" in json.loads(irys_add_entries(bad_id, "[]"))
+    assert "error" in json.loads(irys_search_documents(bad_id, "q"))
+    assert "error" in json.loads(irys_set_iteration(bad_id))
+    assert "error" in json.loads(irys_convergence_report(bad_id))
+    assert "error" in json.loads(irys_synthesis_packet(bad_id))
 
 
 def test_create_blackboard_blank_instruction():
