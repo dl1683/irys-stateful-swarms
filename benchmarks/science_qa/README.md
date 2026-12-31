@@ -1,12 +1,12 @@
 # Science QA Benchmark Harness
 
-Multi-document quantitative Science QA benchmark for comparing a single-pass baseline against **Irys Stateful Swarms** (`src.swarm.run_swarm`), reporting **accuracy** and **token usage per task**.
+Multi-document quantitative Science QA benchmark wired into the unified `EvalAdapter` (`src/evals/adapters.py`) and `src/loop/` runner, reporting **accuracy** and **token usage per task**.
 
 ## Layout & Custody
 
 - `data/tasks.jsonl`: generation inputs only (`task_id`, `domain`, `title`, `question`, `docs`) — no gold answers or scoring metadata.
-- `data/gold.jsonl`: evaluation targets (`expected` numeric value, unit, and tolerance) kept separate from generation inputs.
-- `run_science_qa.py`: uses the repository's configured caller (`SWARM_WORKER_MODEL` or `--model`) and unit-aware exact numeric scoring.
+- `data/gold.jsonl`: evaluation targets (`expected` numeric value, unit, and tolerance) kept separate in `EvalTask.judge_data`.
+- `ScienceQAEvalAdapter` (`src/evals/adapters.py`, `get_eval_adapter("science_qa", ...)`): subclasses `LoopEvalAdapter` (`src/loop/`) and scores via unit-aware exact numeric parsing (`ScoreResult`).
 
 ## Usage
 

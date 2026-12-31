@@ -1,9 +1,9 @@
 #!/usr/bin/env python3
-"""Science QA benchmark harness for irys stateful swarms.
+"""Science QA benchmark runner wired through `ScienceQAEvalAdapter` and `src/loop/`.
 
-Evaluates a single-pass baseline vs. Irys stateful swarm on multi-document
-scientific reasoning tasks using the repo's configured model caller, reporting:
-  - Accuracy (% of tasks matching unit-aware exact numeric targets)
+Evaluates a single-pass baseline vs. the unified `LoopEvalAdapter` (`src/loop/`)
+on multi-document scientific reasoning tasks, reporting:
+  - Accuracy (% of tasks passing unit-aware exact numeric scoring)
   - Token usage and wall-clock latency per task
 
 Usage:
@@ -16,43 +16,22 @@ from __future__ import annotations
 import argparse
 import json
 import os
-import re
 import sys
 import time
+from dataclasses import asdict
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent
 REPO_ROOT = ROOT.parent.parent
 sys.path.insert(0, str(REPO_ROOT))
 
-from src.swarm import run_swarm
-from src.swarm.models import Document, ModelResult, Task
+from src.evals import EvalTask, ScienceQAEvalAdapter
+from src.evals.adapters import extract_science_quantities, match_science_target
+from src.models import ModelResult
+from src.providers import make_caller
 
 TASKS_PATH = ROOT / "data" / "tasks.jsonl"
 GOLD_PATH = ROOT / "data" / "gold.jsonl"
-
-# Match standalone numeric quantities with optional adjacent unit token.
-# Prevents substring false positives (e.g. 60 matching 160).
-_NUM_UNIT_RE = re.compile(
-    r"(?<![A-Za-z0-9_.])(-?\d+(?:\.\d+)?)\s*(%|umol/min|ppm|nm|x|K)?(?![A-Za-z0-9_.])",
-    re.IGNORECASE,
-)
-
-
-def make_caller(model: str | None = None, mock: bool = False):
-    if mock:
-        return _MockCaller()
-    target = model or os.getenv("SWARM_WORKER_MODEL", "")
-    if not target:
-        raise RuntimeError("Set --model or SWARM_WORKER_MODEL when running without --mock")
-    if target.startswith("claude-"):
-        from src.providers.anthropic import AnthropicCaller
-        return AnthropicCaller(model=target)
-    if target.startswith("gpt-") or target.startswith("o3") or target.startswith("o4"):
-        from src.providers.openai import OpenAICaller
-        return OpenAICaller(model=target)
-    from src.providers.gemini import GeminiCaller
-    return GeminiCaller(model=target)
 
 
 class _MockCaller:
@@ -60,7 +39,18 @@ class _MockCaller:
 
     def complete(self, prompt: str, *, max_tokens: int = 2048,
                  temperature: float = 0.05, json_mode: bool = True) -> ModelResult:
-        text = json.dumps({"answer": "mock", "entries": [], "signals": []}) if json_mode else "mock"
+        text = (
+            json.dumps({
+                "answer": "mock",
+                "entries": [],
+                "signals": [],
+                "observations": [],
+                "sections": [{"title": "Answer", "content": "mock output"}],
+                "done": True,
+            })
+            if json_mode
+            else "mock output"
+        )
         return ModelResult(
             text=text,
             tokens_input=120,
@@ -71,52 +61,29 @@ class _MockCaller:
         )
 
 
-def extract_quantities(answer: str) -> list[tuple[float, str]]:
-    """Extract (numeric_value, normalized_unit) pairs from model output."""
-    norm = answer.replace(",", "")
-    out: list[tuple[float, str]] = []
-    for num_str, unit in _NUM_UNIT_RE.findall(norm):
-        try:
-            out.append((float(num_str), (unit or "").lower()))
-        except ValueError:
-            continue
-    return out
-
-
 def score_answer(answer: str, expected: list[dict]) -> bool:
     """Check that every expected (value, unit, tol) target appears accurately."""
-    quantities = extract_quantities(answer)
-    for target in expected:
-        val = float(target["value"])
-        tol = float(target.get("tol", 0.01))
-        req_unit = str(target.get("unit", "")).lower()
-        matched = False
-        for q_val, q_unit in quantities:
-            if abs(q_val - val) <= tol:
-                # If a unit is present on the extracted quantity, it must match req_unit.
-                if not req_unit or not q_unit or q_unit == req_unit:
-                    matched = True
-                    break
-        if not matched:
-            return False
-    return True
+    quantities = extract_science_quantities(answer)
+    return all(match_science_target(quantities, target) for target in expected)
 
 
-def run_baseline(task_row: dict, gold_row: dict, caller) -> dict:
-    docs_blob = "\n\n".join(f"### {d['name']}\n{d['text']}" for d in task_row["docs"])
+def run_baseline(eval_task: EvalTask, adapter: ScienceQAEvalAdapter, caller, run_dir: Path) -> dict:
+    docs_blob = "\n\n".join(
+        f"### {d.name}\n{d.text}" for d in eval_task.generation.documents
+    )
     prompt = (
-        "Answer the scientific question accurately using ONLY the provided documents. "
-        "State your final numerical values with units clearly.\n\n"
-        f"Documents:\n{docs_blob}\n\nQuestion: {task_row['question']}"
+        "Answer the scientific question accurately using ONLY the provided documents.\n\n"
+        f"Documents:\n{docs_blob}\n\nQuestion: {eval_task.generation.instruction}"
     )
     t0 = time.time()
     res = caller.complete(prompt, max_tokens=1024, temperature=0.05, json_mode=False)
     elapsed = time.time() - t0
-    passed = score_answer(res.text, gold_row["expected"])
+    score_res = adapter.score_task(eval_task, run_dir, result={"answer": res.text})
     return {
-        "task_id": task_row["task_id"],
+        "task_id": eval_task.id,
         "mode": "baseline",
-        "passed": passed,
+        "passed": score_res["all_pass"],
+        "score": score_res,
         "tokens_in": res.tokens_input,
         "tokens_out": res.tokens_output,
         "tokens_total": res.tokens_total,
@@ -125,36 +92,38 @@ def run_baseline(task_row: dict, gold_row: dict, caller) -> dict:
     }
 
 
-def run_irys_swarm(task_row: dict, gold_row: dict, caller, out_dir: Path) -> dict:
-    docs = [
-        Document(
-            id=f"doc_{i+1}",
-            name=d["name"],
-            text=d["text"],
-        )
-        for i, d in enumerate(task_row["docs"])
-    ]
-    task_out = out_dir / task_row["task_id"]
-    task_out.mkdir(parents=True, exist_ok=True)
-    task = Task(
-        instruction=f"{task_row['question']}\nState final numerical values with units clearly.",
-        documents=docs,
-        metadata={"title": task_row["title"], "domain": task_row["domain"]},
-        output_dir=str(task_out),
-    )
+def run_loop_eval(
+    eval_task: EvalTask,
+    adapter: ScienceQAEvalAdapter,
+    model_spec: str,
+    caller,
+    run_dir: Path,
+) -> dict:
+    run_dir.mkdir(parents=True, exist_ok=True)
     t0 = time.time()
-    deliverable, bb = run_swarm(task, caller, synthesis_caller=caller, reviewer_caller=None)
+    generated = adapter.run_task(
+        eval_task.generation,
+        run_dir,
+        worker_model=model_spec,
+        worker_caller=caller,
+        smart_caller=caller,
+    )
     elapsed = time.time() - t0
-    passed = score_answer(deliverable, gold_row["expected"])
+    score_res = adapter.score_task(eval_task, run_dir, result=generated)
+    metrics = generated.get("metrics") or {}
+    tokens_in = int(metrics.get("tokens_input", 0))
+    tokens_out = int(metrics.get("tokens_output", 0))
+    tokens_total = int(metrics.get("tokens_total", tokens_in + tokens_out))
     return {
-        "task_id": task_row["task_id"],
-        "mode": "swarm",
-        "passed": passed,
-        "tokens_in": bb.tokens_input,
-        "tokens_out": bb.tokens_output,
-        "tokens_total": bb.total_tokens_used,
+        "task_id": eval_task.id,
+        "mode": "loop",
+        "passed": score_res["all_pass"],
+        "score": score_res,
+        "tokens_in": tokens_in,
+        "tokens_out": tokens_out,
+        "tokens_total": tokens_total,
         "wall_clock_s": elapsed,
-        "answer": deliverable,
+        "answer": generated.get("answer", ""),
     }
 
 
@@ -170,52 +139,57 @@ def summarize(rows: list[dict]) -> dict:
     }
 
 
-def load_tasks_and_gold(tasks_path: Path, gold_path: Path) -> tuple[list[dict], dict[str, dict]]:
-    tasks = [json.loads(line) for line in tasks_path.read_text(encoding="utf-8").splitlines() if line.strip()]
-    gold_rows = [json.loads(line) for line in gold_path.read_text(encoding="utf-8").splitlines() if line.strip()]
-    gold_by_id = {g["task_id"]: g for g in gold_rows}
-    return tasks, gold_by_id
-
-
 def main() -> None:
-    p = argparse.ArgumentParser(description="Run Science QA benchmark on baseline vs Irys swarm.")
-    p.add_argument("--tasks", type=Path, default=TASKS_PATH)
-    p.add_argument("--gold", type=Path, default=GOLD_PATH)
-    p.add_argument("--mode", choices=("baseline", "swarm", "both"), default="both")
+    p = argparse.ArgumentParser(description="Run Science QA benchmark via ScienceQAEvalAdapter.")
+    p.add_argument("--mode", choices=("baseline", "loop", "both"), default="both")
     p.add_argument("--model", default=None, help="Override SWARM_WORKER_MODEL")
     p.add_argument("--out", type=Path, default=ROOT / "results")
     p.add_argument("--limit", type=int, default=0)
     p.add_argument("--mock", action="store_true", help="Run offline smoke test with mock caller")
     args = p.parse_args()
 
-    tasks, gold_by_id = load_tasks_and_gold(args.tasks, args.gold)
+    adapter = ScienceQAEvalAdapter(ROOT)
+    eval_tasks = adapter.load_tasks()
     if args.limit > 0:
-        tasks = tasks[: args.limit]
+        eval_tasks = eval_tasks[: args.limit]
+
+    if args.mock:
+        from src.evals import adapters as eval_adapters
+
+        model_spec = "mock"
+        caller = _MockCaller()
+        eval_adapters.run_loop = lambda task, worker, smart_caller=None, config=None, output_dir=None: {
+            "answer": "mock output",
+            "metrics": {"tokens_input": 400, "tokens_output": 100, "tokens_total": 500},
+        }
+    else:
+        model_spec = args.model or os.getenv("SWARM_WORKER_MODEL", "")
+        if not model_spec:
+            raise RuntimeError("Set --model or SWARM_WORKER_MODEL when running without --mock")
+        caller = make_caller(model_spec)
 
     args.out.mkdir(parents=True, exist_ok=True)
-    caller = make_caller(args.model, mock=args.mock)
-
     all_rows: list[dict] = []
     summary: dict[str, dict] = {}
-    modes = ["baseline", "swarm"] if args.mode == "both" else [args.mode]
-    for m in modes:
+    modes = ["baseline", "loop"] if args.mode == "both" else [args.mode]
+    for mode in modes:
         mode_rows: list[dict] = []
-        for row in tasks:
-            gold_row = gold_by_id[row["task_id"]]
+        for eval_task in eval_tasks:
+            run_dir = args.out / mode / eval_task.id
             res = (
-                run_baseline(row, gold_row, caller)
-                if m == "baseline"
-                else run_irys_swarm(row, gold_row, caller, args.out / "swarm_runs")
+                run_baseline(eval_task, adapter, caller, run_dir)
+                if mode == "baseline"
+                else run_loop_eval(eval_task, adapter, model_spec, caller, run_dir)
             )
             mode_rows.append(res)
             all_rows.append(res)
-            summary[m] = summarize(mode_rows)
+            summary[mode] = summarize(mode_rows)
             (args.out / "science_qa_answers.jsonl").write_text(
                 "\n".join(json.dumps(r) for r in all_rows) + "\n", encoding="utf-8"
             )
             (args.out / "science_qa_summary.json").write_text(json.dumps(summary, indent=2), encoding="utf-8")
             print(
-                f"[{m}] {row['task_id']}: pass={res['passed']} tokens={res['tokens_total']} ({res['wall_clock_s']:.1f}s)",
+                f"[{mode}] {eval_task.id}: pass={res['passed']} tokens={res['tokens_total']} ({res['wall_clock_s']:.1f}s)",
                 flush=True,
             )
 

@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import json
+import re
 from dataclasses import asdict, dataclass, field, replace
 from pathlib import Path
 from hashlib import sha256
@@ -12,7 +13,7 @@ def _generation_id() -> str:
     return f"generation-{uuid4().hex}"
 
 from ..loop import LoopConfig, run_loop
-from ..models import Task
+from ..models import Document, Task
 from ..providers import make_caller
 from ..runner import _clear_deliverables, _generation_documents, _persist_loop_outputs
 from ..scoring import ScoreResult, create_scorer, validate_score_payload
@@ -250,6 +251,121 @@ class DeepResearchEvalAdapter(LoopEvalAdapter):
         return scorer.score_task(data, run_dir)
 
 
+_SCIENCE_NUM_UNIT_RE = re.compile(
+    r"(?<![A-Za-z0-9_.])(-?\d+(?:\.\d+)?)\s*(%|umol/min|ppm|nm|x|K)?(?![A-Za-z0-9_.])",
+    re.IGNORECASE,
+)
+
+
+def extract_science_quantities(answer: str) -> list[tuple[float, str]]:
+    """Extract (numeric_value, normalized_unit) pairs from model output."""
+    norm = answer.replace(",", "")
+    out: list[tuple[float, str]] = []
+    for num_str, unit in _SCIENCE_NUM_UNIT_RE.findall(norm):
+        try:
+            out.append((float(num_str), (unit or "").lower()))
+        except ValueError:
+            continue
+    return out
+
+
+def match_science_target(quantities: list[tuple[float, str]], target: dict[str, Any]) -> bool:
+    """Check whether a single expected (value, unit, tol) target is matched."""
+    val = float(target["value"])
+    tol = float(target.get("tol", 0.01))
+    req_unit = str(target.get("unit", "")).lower()
+    for q_val, q_unit in quantities:
+        if abs(q_val - val) <= tol:
+            if not req_unit or not q_unit or q_unit == req_unit:
+                return True
+    return False
+
+
+class ScienceQAEvalAdapter(LoopEvalAdapter):
+    name = "science_qa"
+    web_search = False
+
+    def __init__(self, root: Path):
+        self.root = Path(root)
+
+    def load_tasks(self) -> list[EvalTask]:
+        tasks_path = self.root / "data" / "tasks.jsonl"
+        gold_path = self.root / "data" / "gold.jsonl"
+        gold_by_id: dict[str, dict[str, Any]] = {}
+        if gold_path.is_file():
+            with gold_path.open(encoding="utf-8") as handle:
+                for line in handle:
+                    if line.strip():
+                        row = json.loads(line)
+                        gold_by_id[str(row["task_id"])] = row
+        tasks: list[EvalTask] = []
+        with tasks_path.open(encoding="utf-8") as handle:
+            for line in handle:
+                if not line.strip():
+                    continue
+                data = json.loads(line)
+                task_id = str(data["task_id"])
+                docs = [
+                    Document(
+                        id=f"doc_{idx + 1}",
+                        name=str(d["name"]),
+                        text=str(d["text"]),
+                    )
+                    for idx, d in enumerate(data.get("docs", []))
+                ]
+                generation = Task(
+                    id=_generation_id(),
+                    instruction=(
+                        f"{data['question']}\n"
+                        "State final numerical values with units clearly."
+                    ),
+                    documents=docs,
+                    metadata={
+                        "title": data.get("title", ""),
+                        "domain": data.get("domain", ""),
+                    },
+                )
+                gold_row = gold_by_id.get(task_id, {})
+                tasks.append(EvalTask(task_id, generation, {"gold": gold_row}))
+        return tasks
+
+    def score_task(self, task: EvalTask, run_dir: Path, **kwargs) -> dict[str, Any]:
+        result = kwargs.get("result") or {}
+        answer = result.get("answer") or ""
+        if not answer:
+            report = run_dir / "output" / "report.md"
+            if report.is_file():
+                answer = report.read_text(encoding="utf-8")
+        gold = task.judge_data.get("gold") or {}
+        expected = list(gold.get("expected") or [])
+        quantities = extract_science_quantities(str(answer))
+        criteria_results = []
+        for idx, target in enumerate(expected):
+            passed = match_science_target(quantities, target)
+            criteria_results.append(
+                {
+                    "title": f"target_{idx + 1}",
+                    "expected": target,
+                    "verdict": "pass" if passed else "fail",
+                }
+            )
+        n_criteria = len(criteria_results)
+        n_passed = sum(1 for item in criteria_results if item["verdict"] == "pass")
+        payload = asdict(
+            ScoreResult(
+                score=n_passed,
+                max_score=n_criteria,
+                all_pass=(n_criteria > 0 and n_passed == n_criteria),
+                n_criteria=n_criteria,
+                n_passed=n_passed,
+                criteria_results=criteria_results,
+                scorer_type="science_qa_numeric",
+            )
+        )
+        payload["task"] = task.id
+        return payload
+
+
 def get_eval_adapter(name: str, root: Path, **kwargs) -> EvalAdapter:
     normalized = name.strip().lower()
     if normalized == "local":
@@ -258,6 +374,8 @@ def get_eval_adapter(name: str, root: Path, **kwargs) -> EvalAdapter:
         return HarveyEvalAdapter(root)
     if normalized == "delta":
         return DeltaEvalAdapter(root)
+    if normalized in {"science_qa", "scienceqa"}:
+        return ScienceQAEvalAdapter(root)
     if normalized in {"deepresearch", "drb1", "drb2"}:
         bench = kwargs.get("bench") or ("drb2" if normalized == "drb2" else "drb1")
         return DeepResearchEvalAdapter(root, bench=bench)

@@ -7,6 +7,7 @@ from .adapters import (
     HarveyEvalAdapter,
     LocalEvalAdapter,
     LoopEvalAdapter,
+    ScienceQAEvalAdapter,
     get_eval_adapter,
     run_eval_batch,
 )
@@ -20,6 +21,7 @@ __all__ = [
     "HarveyEvalAdapter",
     "LocalEvalAdapter",
     "LoopEvalAdapter",
+    "ScienceQAEvalAdapter",
     "get_eval_adapter",
     "run_eval_batch",
 ]
