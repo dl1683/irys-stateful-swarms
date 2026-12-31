@@ -1,8 +1,10 @@
 # Blackboard MCP
 
-Persistent structured reasoning for AI agents. Zero API calls, zero cost.
+Structured investigation ledgers, convergence gating, and interactive HTML audit briefings for AI agents. Zero API calls, zero cost.
 
-Blackboard MCP gives any AI agent (Claude Code, Codex, or anything that speaks MCP) a shared, typed, provenance-tracked knowledge base that persists across sessions. Instead of treating every interaction as a fresh start, agents build cumulative analytical state: observations grounded in source documents, analyses with confidence scores, calculations with supporting evidence, and gaps that flag what's still missing. The blackboard survives between sessions, so the next agent picks up where the last one left off.
+> **Scope vs. Latent Atlas MCP:** All corpus-level work — local multimodal indexing (PDFs, Word Track Changes, multi-sheet Excel, images, audio, video), live file watching, change invalidation, and global latent views over large folders — lives in our sister project **[Latent-Space Reasoning (`Latent Atlas MCP`)](https://github.com/dl1683/Latent-Space-Reasoning)**. **Blackboard MCP** focuses on task-level analytical state, convergence gating, contradiction cascades, and self-contained interactive HTML knowledge-graph / source-fragility exports (`bb_export`), and pairs directly on top of Latent Atlas pointers.
+
+Blackboard MCP gives any AI agent (Claude Code, Codex, or anything that speaks MCP) a shared, typed, provenance-tracked investigation ledger that persists across sessions. Instead of treating every interaction as a fresh start, agents build cumulative analytical state: observations grounded in source documents, analyses with confidence scores, calculations with supporting evidence, and gaps that flag what's still missing. The blackboard survives between sessions, so the next agent picks up where the last one left off.
 
 ## Quick start
 

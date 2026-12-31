@@ -1,6 +1,8 @@
 # Blackboard MCP
 
-Persistent structured reasoning for AI agents. Zero API calls, zero cost.
+Structured investigation ledgers, convergence gating, and interactive HTML audit briefings for AI agents. Zero API calls, zero cost.
+
+> **Need corpus indexing, multimodal perception (PDF/DOCX/XLSX/audio/video), file watching, or global latent search?** Install **[Latent Atlas MCP (`Latent-Space-Reasoning`)](https://github.com/dl1683/Latent-Space-Reasoning)** — all corpus-level perception and latent reasoning lives there. Use **Blackboard MCP** for structured investigation convergence and interactive HTML graph exports (`bb_export`) on top of it.
 
 Agents create blackboards to track findings, contradictions, and gaps during complex analysis. Blackboards persist in `.blackboard/` in your project — new sessions pick up where previous ones left off.
 
