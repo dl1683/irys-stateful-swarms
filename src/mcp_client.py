@@ -302,6 +302,9 @@ class MCPStdioClient:
         except OSError as exc:
             raise MCPError(f"{self.name}: cannot start: {exc}") from exc
         self._proc = self._group.proc
+        self._outbox = queue.Queue()
+        self._tools = None
+        self._tools_changed.clear()
         self._down = None
         for target in (self._read_stdout, self._read_stderr, self._write_stdin):
             thread = threading.Thread(target=target, args=(self._proc,), daemon=True)
@@ -366,6 +369,9 @@ class MCPStdioClient:
     # tools
 
     def list_tools(self, *, refresh: bool = False) -> list[ToolSpec]:
+        with self._state:
+            if self._down is not None:
+                raise MCPError(f"{self.name}: {self._down}")
         with self._call_lock:
             if refresh or self._tools is None or self._tools_changed.is_set():
                 self._tools_changed.clear()  # first: a change during the listing is seen next time
@@ -374,6 +380,9 @@ class MCPStdioClient:
                 except BaseException:
                     self._tools_changed.set()
                     raise
+            with self._state:
+                if self._down is not None:
+                    raise MCPError(f"{self.name}: {self._down}")
             return list(self._tools)
 
     def _fetch_tools(self) -> list[ToolSpec]:
@@ -575,7 +584,7 @@ class UtilityRegistry:
             return f"{server}/{name} is not allowed by the operator"
         spec = next((t for t in self.list_tools() if (t.server, t.name) == (server, name)), None)
         if spec is None:
-            return f"{server}/{name} is not advertised by the server"
+            return self.errors.get(server) or f"{server}/{name} is not advertised by the server"
         if not isinstance(arguments, dict):
             return "arguments must be an object"
         required = spec.input_schema.get("required")

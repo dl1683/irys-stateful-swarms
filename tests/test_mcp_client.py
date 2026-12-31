@@ -144,6 +144,65 @@ def test_server_death_fails_the_call_at_once(server):
         assert not client.call_tool("echo", {"text": "x"}).ok
 
 
+def test_list_tools_uses_cache_while_connected_and_rejects_after_death_or_close(server, monkeypatch):
+    client = server()
+    client.connect()
+    with monkeypatch.context() as patched:
+        patched.setattr(client, "_fetch_tools", lambda: (_ for _ in ()).throw(AssertionError("refetched")))
+        assert any(t.name == "echo" for t in client.list_tools())
+    assert "closed" in client.call_tool("die", {}).error
+    for refresh in (False, True):
+        with pytest.raises(MCPError, match="closed"):
+            client.list_tools(refresh=refresh)
+
+    closed = server()
+    closed.connect()
+    assert any(t.name == "echo" for t in closed.list_tools())
+    closed.close()
+    for refresh in (False, True):
+        with pytest.raises(MCPError, match="closed"):
+            closed.list_tools(refresh=refresh)
+
+
+def test_reconnect_after_close_restores_discovery_and_calls(server):
+    client = server()
+    client.connect()
+    assert any(t.name == "echo" for t in client.list_tools())
+    client.close()
+    with pytest.raises(MCPError, match="closed"):
+        client.list_tools()
+    client.connect()
+    assert any(t.name == "echo" for t in client.list_tools())
+    assert client.call_tool("echo", {"text": "again"}).structured == {"echo": "again"}
+
+
+def test_concurrent_close_and_list_tools_never_deadlocks(server):
+    client = server()
+    client.connect()
+    barrier = threading.Barrier(2, timeout=5)
+
+    def discover():
+        barrier.wait()
+        for _ in range(25):
+            try:
+                tools = client.list_tools(refresh=True)
+                assert any(t.name == "echo" for t in tools)
+            except MCPError:
+                return
+
+    def shutdown():
+        barrier.wait()
+        client.close()
+
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        f_discover = pool.submit(discover)
+        f_close = pool.submit(shutdown)
+        f_discover.result(timeout=15)
+        f_close.result(timeout=15)
+    with pytest.raises(MCPError, match="closed"):
+        client.list_tools()
+
+
 @pytest.mark.parametrize("mode, error", [
     ("exit", "closed"), ("old", "unsupported protocol"), ("endless", "pagination")])
 def test_failed_handshake_leaves_no_process(server, mode, error):
@@ -246,6 +305,28 @@ def test_a_failed_discovery_is_remembered_after_the_server_recovers():
     for errors in ({"fake": "first"}, {"fake": "second"}, {}):
         assert registry.list_tools() == [] and registry.errors == errors
         assert registry.discovery_error == "fake: first"
+
+
+def test_registry_exposes_server_death_and_blocks_subsequent_calls(server):
+    client = server()
+    client.connect()
+    registry = UtilityRegistry({"fake": client}, allowlist={"fake": {"echo", "die", "ghost"}})
+    assert {t.name for t in registry.list_tools()} == {"echo", "die"}
+    assert registry.errors == {} and registry.discovery_error is None
+
+    assert "closed" in registry.call_tool("fake", "die", {}).error
+    assert registry.list_tools() == []
+    assert "closed" in registry.errors["fake"]
+    assert registry.discovery_error.startswith("fake: ")
+
+    blocked = registry.call_tool("fake", "echo", {"text": "x"})
+    assert not blocked.ok and "closed" in blocked.error and "not advertised" not in blocked.error
+
+    client.close()
+    client.connect()
+    assert {t.name for t in registry.list_tools()} == {"echo", "die"}
+    assert registry.errors == {}
+    assert "not advertised" in registry.call_tool("fake", "ghost", {}).error
 
 
 # --- tools in a run -------------------------------------------------------------
