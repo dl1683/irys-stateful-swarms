@@ -66,6 +66,13 @@ def _amount(value: Any) -> Any:
     return value
 
 
+def _count(value: Any) -> int:
+    """A count from a snapshot record, or ValueError."""
+    if type(value) is not int or value < 0:
+        raise ValueError(f"{value!r} is not a count")
+    return value
+
+
 def _strings(data: dict, key: str) -> list[str]:
     """A list of non-empty strings from a snapshot record, or ValueError."""
     value = data.get(key, [])
@@ -196,6 +203,7 @@ class Target:
     # Claims that justified closure — closure is a defeasible verdict, not a
     # tombstone. Later evidence touching the basis flags a reopen candidate.
     closure_basis: list[str] = field(default_factory=list)
+    closure_revision: int = 0  # how often this target was closed; tells one closure from the next
 
     @property
     def is_open(self) -> bool:
@@ -214,6 +222,7 @@ class Target:
             "resolved_iteration": self.resolved_iteration,
             "proposed_by": self.proposed_by,
             "closure_basis": self.closure_basis,
+            "closure_revision": self.closure_revision,
         }
 
     @classmethod
@@ -229,6 +238,7 @@ class Target:
             resolved_iteration=data.get("resolved_iteration"),
             proposed_by=str(data.get("proposed_by", "seed")),
             closure_basis=_strings(data, "closure_basis"),
+            closure_revision=_count(data.get("closure_revision", 0)),
         )
 
 
@@ -363,6 +373,8 @@ class Board:
     observations: list[dict] = field(default_factory=list)  # tool results
     constraints: list[str] = field(default_factory=list)  # the user's own words, never a paraphrase
     reconciled_pairs: list[list[str]] = field(default_factory=list)  # sorted [id, id], each once
+    # Fingerprints of the disturbed closures somebody explicitly decided about.
+    reviewed_disturbances: set[tuple] = field(default_factory=set)
     iteration: int = 0
     stop_reason: str = ""
     total_tokens_used: int = 0
@@ -510,6 +522,16 @@ class Board:
             target = self.find_target(target_id)
             if target is None:
                 return False
+            if target.status == status == "closed":
+                # Closing it again would take the evidence that disturbed the
+                # closure into its basis, and nobody would have looked at it.
+                return False
+            if target.status == "closed" and status != "open" and any(
+                    r["target_id"] == target.id for r in self.unreviewed_disturbances()):
+                # Nor may it leave the review by another door: first reopen or reaffirm.
+                self.log("resolution_refused", f"{target.id}: {status} while its closure awaits review",
+                         detail={"target_id": target.id, "status": status, "reason": reason})
+                return False
             if target.status == "closed" and status == "open":
                 self.log("reopen", f"{target.id}: {reason}", detail={
                     "target_id": target.id, "reason": reason,
@@ -522,6 +544,7 @@ class Board:
             else:
                 target.resolved_iteration = self.iteration
                 if status == "closed":
+                    target.closure_revision += 1
                     target.closure_basis = [c.id for c in self.claims_for_target(target)]
         return True
 
@@ -719,28 +742,65 @@ class Board:
 
         Structural facts only: new claims bound after closure, or basis
         claims contradicted/superseded/disputed. Whether to actually reopen is a
-        judgment call — the reframe pass decides.
+        judgment call: the reframe pass or the controller's closure review
+        decides. ``fingerprint`` names this very disturbance of this very
+        closure, so any further evidence makes it another one.
         """
         out = []
+        contradicted_by: dict[str, set[str]] = {}
+        for o in self.claims:
+            if o.active:
+                for cid in o.contradicts_refs:
+                    contradicted_by.setdefault(cid, set()).add(o.id)
         for t in self.targets:
             if t.status != "closed":
                 continue
-            new_claims = [c for c in self.claims_for_target(t) if c.id not in t.closure_basis]
-            basis = [self._claim_index.get(cid) for cid in t.closure_basis]
-            disturbed = [
-                c.id for c in basis
-                if c is not None and (not c.active or c.contradicts_refs or any(
-                    c.id in (o.contradicts_refs or [])
-                    for o in self.claims if o.active
-                ))
-            ]
+            new_claims = sorted({c.id for c in self.claims_for_target(t)} - set(t.closure_basis))
+            disturbed: set[str] = set()
+            contradicting: set[str] = set()
+            for c in map(self._claim_index.get, t.closure_basis):
+                if c is None:
+                    continue
+                against = contradicted_by.get(c.id, set()) | set(c.contradicts_refs)
+                contradicting |= against
+                if against or not c.active:
+                    disturbed.add(c.id)
             if new_claims or disturbed:
+                basis_ids, against_ids = sorted(disturbed), sorted(contradicting)
                 out.append({
                     "target_id": t.id, "need": t.need[:120],
                     "new_claims": len(new_claims),
-                    "disturbed_basis": len(disturbed),
+                    "disturbed_basis": len(basis_ids),
+                    "closure_revision": t.closure_revision,
+                    "new_claim_ids": new_claims,
+                    "disturbed_basis_ids": basis_ids,
+                    "contradicting_ids": against_ids,
+                    "fingerprint": (t.id, t.closure_revision, tuple(new_claims),
+                                    tuple(basis_ids), tuple(against_ids)),
                 })
         return out
+
+    def unreviewed_disturbances(self) -> list[dict]:
+        """The reopen candidates nobody has explicitly decided about yet."""
+        return [r for r in self.reopen_candidates()
+                if r["fingerprint"] not in self.reviewed_disturbances]
+
+    def review_closure(self, fingerprint: tuple, *, reopen: bool, reason: str) -> bool:
+        """Decide about one disturbed closure: reopen the target, or let the closure stand.
+
+        Refused unless the target is disturbed in exactly this way right now.
+        """
+        with self._lock:
+            if not any(r["fingerprint"] == fingerprint for r in self.unreviewed_disturbances()):
+                return False
+            self.reviewed_disturbances.add(fingerprint)
+            tid = fingerprint[0]
+            self.log("closure_review", f"{tid} {'reopened' if reopen else 'reaffirmed'}: {reason}", detail={
+                "target_id": tid, "decision": "reopen" if reopen else "reaffirm",
+                "reason": reason, "fingerprint": fingerprint})
+            if reopen:
+                self.resolve_target(tid, "open", reason)
+        return True
 
     # --- Lookup ---
 
@@ -939,6 +999,7 @@ class Board:
             "observations": self.observations,
             "constraints": self.constraints,
             "reconciled_pairs": self.reconciled_pairs,
+            "reviewed_disturbances": sorted(self.reviewed_disturbances),
             "total_tokens_used": self.total_tokens_used,
             "tokens_input": self.tokens_input,
             "tokens_output": self.tokens_output,
@@ -980,6 +1041,7 @@ class Board:
                 observations=[dict(o) for o in data.get("observations", [])],
                 constraints=_strings(data, "constraints"),
                 reconciled_pairs=_pairs(data.get("reconciled_pairs", [])),
+                reviewed_disturbances=_fingerprints(data.get("reviewed_disturbances", [])),
                 iteration=int(data.get("iteration", 0)),
                 stop_reason=str(data.get("stop_reason", "")),
                 total_tokens_used=int(data.get("total_tokens_used", 0)),
@@ -1053,6 +1115,12 @@ class Board:
             for cid in pair:
                 if cid not in claim_ids:
                     errors.append(f"reconciled pair {pair} refs missing claim {cid}")
+        for tid, _, *id_lists in self.reviewed_disturbances:
+            if tid not in target_ids:
+                errors.append(f"reviewed disturbance refs missing target {tid}")
+            for cid in (cid for ids in id_lists for cid in ids):
+                if cid not in claim_ids:
+                    errors.append(f"reviewed disturbance of {tid} refs missing claim {cid}")
         for t in self.targets:
             for cid in t.claim_refs:
                 if cid not in claim_ids:
@@ -1089,6 +1157,20 @@ def _pairs(value: Any) -> list[list[str]]:
     if len({tuple(pair) for pair in value}) != len(value):
         raise ValueError("reconciled_pairs has a pair twice")
     return sorted(list(pair) for pair in value)
+
+
+def _fingerprints(value: Any) -> set[tuple]:
+    """Reviewed disturbances from a snapshot, or ValueError."""
+    if not isinstance(value, (list, tuple)):
+        raise ValueError("reviewed_disturbances is not a list")
+    found = set()
+    for item in value:
+        if (not isinstance(item, (list, tuple)) or len(item) != 5 or not isinstance(item[0], str)
+                or not all(isinstance(ids, (list, tuple)) and all(isinstance(i, str) for i in ids)
+                           for ids in item[2:])):
+            raise ValueError(f"reviewed disturbance {item!r} is malformed")
+        found.add((item[0], _count(item[1]), *(tuple(ids) for ids in item[2:])))
+    return found
 
 
 def _migrate_snapshot(data: dict) -> dict:

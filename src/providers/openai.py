@@ -2,10 +2,12 @@ from __future__ import annotations
 
 import os
 import time
+from functools import cached_property
 
 import openai
 
 from ..models import ModelResult
+from .budget import AttemptHook
 
 
 class OpenAICaller:
@@ -13,14 +15,25 @@ class OpenAICaller:
 
     supports_max_tokens = True
     supports_usage_accounting = True
+    supports_attempt_hook = True
 
     def __init__(self, model: str, api_key: str | None = None):
         key = api_key or os.environ.get("OPENAI_API_KEY")
         self.client = openai.OpenAI(api_key=key)
         self.model = model
 
+    @cached_property
+    def _metered(self) -> openai.OpenAI:
+        """The client for announced attempts: one call, one request on the wire.
+
+        The SDK would retry, and follow a 307 or 308 with the same POST, unseen.
+        """
+        return self.client.with_options(
+            max_retries=0, http_client=openai.DefaultHttpxClient(follow_redirects=False))
+
     def complete(self, prompt: str, *, max_tokens: int = 8192,
-                 temperature: float = 0.05, json_mode: bool = True) -> ModelResult:
+                 temperature: float = 0.05, json_mode: bool = True,
+                 on_attempt: AttemptHook | None = None) -> ModelResult:
         messages = [{"role": "user", "content": prompt}]
         kwargs: dict = {
             "model": self.model,
@@ -35,11 +48,13 @@ class OpenAICaller:
                            "no explanation, no text outside the JSON object.",
             })
 
+        client = self._metered if on_attempt else self.client
         last_err: Exception | None = None
         for attempt in range(5):
+            settle = on_attempt() if on_attempt else None
             t0 = time.perf_counter()
             try:
-                response = self.client.chat.completions.create(**kwargs)
+                response = client.chat.completions.create(**kwargs)
             except openai.RateLimitError as e:
                 wait = min(60, 5 * (2 ** attempt))
                 time.sleep(wait)
@@ -59,6 +74,13 @@ class OpenAICaller:
                 continue
             latency_ms = int((time.perf_counter() - t0) * 1000)
 
+            usage = response.usage
+            tokens_in = getattr(usage, "prompt_tokens", None)
+            tokens_out = getattr(usage, "completion_tokens", None)
+            known = tokens_in is not None and tokens_out is not None
+            if settle:
+                settle(tokens_in, tokens_out)
+
             choice = response.choices[0] if response.choices else None
             text = (choice.message.content or "").strip() if choice else ""
 
@@ -75,11 +97,6 @@ class OpenAICaller:
                     time.sleep(2)
                     continue
                 raise last_err
-
-            usage = response.usage
-            tokens_in = getattr(usage, "prompt_tokens", None)
-            tokens_out = getattr(usage, "completion_tokens", None)
-            known = tokens_in is not None and tokens_out is not None
 
             return ModelResult(
                 text=text or "",

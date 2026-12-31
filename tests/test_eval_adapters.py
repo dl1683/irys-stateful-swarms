@@ -9,7 +9,8 @@ import pytest
 from src.evals import (
     EvalBatchIncomplete, EvalTask, LocalEvalAdapter, LoopEvalAdapter, run_eval_batch,
 )
-from src.models import Task
+from src.mcp_client import MCPError, UtilityRegistry
+from src.models import Document, Task
 
 
 def _load_benchmark_module(relative_path: str):
@@ -362,3 +363,142 @@ def test_runner_rerun_clears_stale_scores_json(tmp_path, monkeypatch):
     assert res.error is None
     assert not stale_scores.exists()
 
+
+
+class _Registry:
+    def __init__(self, error=None, errors=None):
+        self.error, self.errors, self.closed = error, errors or {}, 0
+
+    def list_tools(self):
+        if self.error:
+            raise self.error
+        return []
+
+    def close(self):
+        self.closed += 1
+
+
+def _run_with(monkeypatch, run_dir, loop=None, documents=(), **kwargs):
+    calls = []
+
+    def fake_loop(task, worker, **options):
+        calls.append(options)
+        if loop:
+            loop(options)
+        return {"answer": "done"}
+
+    monkeypatch.setattr("src.evals.adapters.run_loop", fake_loop)
+    task = Task(id="generation-1", instruction="analyze", documents=list(documents))
+    try:
+        LoopEvalAdapter().run_task(task, run_dir, worker_model="offline", worker_caller=object(), **kwargs)
+    finally:
+        _run_with.calls = calls
+    return calls[0]
+
+
+def test_utilities_get_an_opaque_corpus_of_only_the_documents(tmp_path, monkeypatch):
+    task_dir = tmp_path / "bench" / "tasks" / "secret-task-7"
+    (task_dir / "documents" / "a").mkdir(parents=True)
+    (task_dir / "documents" / "a" / "scan.pdf").write_bytes(b"%PDF raw")
+    (task_dir / "documents" / "notes.txt").write_text("raw, with a name")
+    (task_dir / "rubric.json").write_text("{}")
+    base = task_dir / "documents"
+    documents = [
+        Document(id="1", name="a/scan.pdf", text="extract", metadata={"path": str(base / "a" / "scan.pdf")}),
+        Document(id="2", name="notes.txt", text="redacted\n", metadata={"path": str(base / "notes.txt")}),
+        Document(id="3", name="memo.docx", text="only text"),
+    ]
+    registry, seen = _Registry(), {}
+
+    def factory(corpus, state):
+        seen.update(corpus=corpus, state=state, files={
+            p.relative_to(corpus).as_posix(): p.read_bytes() for p in corpus.rglob("*") if p.is_file()})
+        return registry
+
+    def during(options):
+        assert options["utilities"] is registry and registry.closed == 0 and seen["corpus"].is_dir()
+
+    _run_with(monkeypatch, tmp_path / "secret-task-7_ab", during, documents, utilities_factory=factory)
+    assert seen["files"] == {"a/scan.pdf": b"%PDF raw", "notes.txt": b"redacted\n", "memo.docx.txt": b"only text"}
+    for folder in (seen["corpus"], seen["state"]):
+        assert folder.is_absolute() and "secret-task" not in str(folder) and "bench" not in str(folder)
+        assert not folder.exists()
+    assert seen["corpus"] != seen["state"] and registry.closed == 1
+
+
+@pytest.mark.parametrize("name", ["../x.txt", "/x.txt", "C:/x.txt", "a\\..\\..\\x.txt", "x.txt:s", ""])
+def test_a_document_name_cannot_leave_the_corpus(tmp_path, monkeypatch, name):
+    with pytest.raises(ValueError, match="inside the corpus"):
+        _run_with(monkeypatch, tmp_path, documents=[Document(id="1", name=name, text="x")],
+                  utilities_factory=lambda *_: pytest.fail("must not start"))
+
+
+def test_two_documents_never_become_one_file(tmp_path, monkeypatch):
+    twins = [Document(id=i, name="x.txt", text=i) for i in "ab"]
+    with pytest.raises(FileExistsError):
+        _run_with(monkeypatch, tmp_path, documents=twins, utilities_factory=lambda *_: pytest.fail("must not start"))
+
+
+@pytest.mark.parametrize("through_factory", [True, False])
+@pytest.mark.parametrize("broken", [{"error": RuntimeError("discovery down")}, {"errors": {"atlas": "discovery down"}}])
+def test_failed_discovery_fails_the_run_and_closes(tmp_path, monkeypatch, through_factory, broken):
+    registry = _Registry(**broken)
+    given = {"utilities_factory": lambda *_: registry} if through_factory else {"utilities": registry}
+    with pytest.raises(RuntimeError, match="discovery down"):
+        _run_with(monkeypatch, tmp_path, **given)
+    assert _run_with.calls == [] and registry.closed == 1
+
+
+def test_utilities_are_closed_whatever_happens(tmp_path, monkeypatch):
+    def fail(options):
+        raise RuntimeError("loop down")
+
+    def lose(options):
+        options["utilities"].errors = {"atlas": "gone"}
+
+    for loop, error in ((fail, "loop down"), (lose, "gone")):
+        registry = _Registry()
+        with pytest.raises(RuntimeError, match=error):
+            _run_with(monkeypatch, tmp_path, loop, utilities=registry)
+        assert registry.closed == 1
+    registry = _Registry()
+    with pytest.raises(ValueError, match="worker_model"):  # before anything started
+        LoopEvalAdapter().run_task(Task(id="g", instruction="x"), tmp_path, utilities=registry)
+    assert registry.closed == 1
+    with pytest.raises(ValueError, match="not both"):
+        _run_with(monkeypatch, tmp_path, utilities=_Registry(), utilities_factory=lambda *_: _Registry())
+
+
+def test_a_discovery_that_failed_during_the_run_fails_it_even_if_the_server_recovered(tmp_path, monkeypatch):
+    class Client:
+        down, closed = False, 0
+
+        def list_tools(self, *, refresh=False):
+            if self.down:
+                raise MCPError("discovery down")
+            return []
+
+        def close(self):
+            self.closed += 1
+
+    client = Client()
+    registry = UtilityRegistry({"atlas": client}, allowlist={"atlas": {"atlas_open"}})
+
+    def blip(options):
+        for client.down in (True, False):
+            options["utilities"].list_tools()
+        assert registry.errors == {}
+
+    with pytest.raises(RuntimeError, match="atlas: discovery down"):
+        _run_with(monkeypatch, tmp_path, blip, utilities=registry)
+    assert client.closed == 1
+
+
+def test_the_signals_of_the_loop_can_be_overridden(tmp_path, monkeypatch):
+    monkeypatch.delenv("IRYS_UTILITIES", raising=False)
+    for given, expected in (({}, ("cross_silo",)), ({"enabled_utilities": ()}, ()),
+                            ({"enabled_utilities": ("cross_silo",)}, ("cross_silo",)),
+                            ({"enabled_utilities": "none"}, ())):
+        assert _run_with(monkeypatch, tmp_path, **given)["config"].enabled_utilities == expected
+    with pytest.raises(ValueError, match="unknown utilities"):
+        _run_with(monkeypatch, tmp_path, enabled_utilities=("atlas",))

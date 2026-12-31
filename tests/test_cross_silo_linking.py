@@ -640,3 +640,215 @@ def test_a_failed_run_leaves_no_receipt_of_an_earlier_one(tmp_path):
     with pytest.raises(RuntimeError):
         run_loop(task, Caller(fail), config=LoopConfig(), output_dir=tmp_path)
     assert not list((tmp_path / "loop").glob("receipt.*"))
+
+
+# --- closure review ------------------------------------------------------------------------------
+
+def _disturbed():
+    """t1 is closed on c1; then c4 is bound to it and contradicts c1."""
+    board = _board()
+    board.resolve_target("t1", "closed", "answered")
+    board.add_claim(Claim(id="c4", content="not so", target_refs=["t1"], contradicts_refs=["c1"]))
+    return board
+
+
+def test_a_disturbance_is_described_exactly_and_stably():
+    board = _disturbed()
+    expected = {"target_id": "t1", "closure_revision": 1, "new_claim_ids": ["c4"], "disturbed_basis_ids": ["c1"],
+                "contradicting_ids": ["c4"], "fingerprint": ("t1", 1, ("c4",), ("c1",), ("c4",))}
+    found, = board.reopen_candidates()
+    assert expected.items() <= found.items() and (found["new_claims"], found["disturbed_basis"]) == (1, 1)
+    assert board.reopen_candidates() == [found]
+    board.add_claim(Claim(id="c10", content="a", target_refs=["t1"]))
+    board.add_claim(Claim(id="c0", content="b", target_refs=["t1"]))
+    assert board.reopen_candidates()[0]["new_claim_ids"] == ["c0", "c10", "c4"]
+
+
+def test_closing_a_closed_target_does_not_swallow_the_disturbance():
+    board = _disturbed()
+    before = board.unreviewed_disturbances()
+    assert board.resolve_target("t1", "closed", "still answered") is False
+    controller_decide(Caller({"target_updates": [{"target_id": "t1", "status": "closed"}], "converge": True}), board, {})
+    assert board.unreviewed_disturbances() == before and board.find_target("t1").reason == "answered"
+
+
+@pytest.mark.parametrize("status", ["blocked", "waived"])
+def test_a_disturbed_closure_cannot_leave_the_review_by_another_status(status):
+    board = _disturbed()
+    before = board.unreviewed_disturbances()
+    update = {"target_id": "t1", "status": status, "reason": "enough"}
+    controller_decide(Caller({"target_updates": [update], "converge": True}), board, {})
+    blackboard_audit(Caller({"waive": [{"target_id": "t1", "reason": "enough"}]}), board)
+    target = board.find_target("t1")
+    assert (target.status, target.reason, target.closure_basis) == ("closed", "answered", ["c1"])
+    assert board.unreviewed_disturbances() == before
+    assert [e.detail["status"] for e in board.events if e.kind == "resolution_refused"] == [status, "waived"]
+    # Decided explicitly, it is a closed target like any other.
+    controller_decide(Caller({"target_updates": [{**update, "status": "reaffirm"}, update]}), board, {})
+    assert target.status == status
+
+
+def test_controller_reaffirms_exactly_what_it_was_shown():
+    board = _disturbed()
+    caller = Caller({"target_updates": [{"target_id": "t1", "status": "reaffirm", "reason": "c4 is a draft"}]})
+    assert controller_decide(caller, board, {})["reopened"] == 0
+    prompt, = caller.prompts
+    assert "new since closure: c4" in prompt and "disturbed basis: c1" in prompt and "reopen|reaffirm" in prompt
+    assert board.find_target("t1").status == "closed" and board.find_target("t1").closure_basis == ["c1"]
+    assert len(board.reopen_candidates()) == 1 and board.unreviewed_disturbances() == []
+    controller_decide(caller, board, {})
+    assert "DISTURBED" not in caller.prompts[1] and "reaffirm" not in caller.prompts[1]
+    # Anything further is another disturbance, and the old decision does not cover it.
+    board.add_claim(Claim(id="c5", content="nor so", target_refs=["t1"]))
+    assert board.unreviewed_disturbances()[0]["new_claim_ids"] == ["c4", "c5"]
+
+
+def test_controller_reopens_and_a_new_closure_is_another_revision():
+    board = _disturbed()
+    update = {"target_id": "t1", "status": "reopen", "reason": "c4 undermines it"}
+    assert controller_decide(Caller({"target_updates": [update]}), board, {})["reopened"] == 1
+    target = board.find_target("t1")
+    assert target.is_open and target.reason == "c4 undermines it" and target.closure_basis == []
+    board.resolve_target("t1", "closed", "answered with c4")
+    # The contradiction is now within the basis; the earlier decision was about the earlier closure.
+    assert board.unreviewed_disturbances()[0]["fingerprint"] == ("t1", 2, (), ("c1", "c4"), ("c1", "c4"))
+
+
+@pytest.mark.parametrize("update", [
+    {"target_id": "t2", "status": "reaffirm"}, {"target_id": "t9", "status": "reopen"},
+    {"target_id": "t1", "status": "open"}, {"target_id": "t1", "status": "reviewed"}, {"status": "reaffirm"}, "t1"])
+def test_nothing_but_a_valid_decision_reviews_a_disturbance(update):
+    board = _disturbed()
+    board.resolve_target("t2", "closed", "answered")  # closed, but undisturbed
+    controller_decide(Caller({"target_updates": [update]}), board, {})
+    controller_decide(Caller("no json"), board, {})
+    assert [r["target_id"] for r in board.unreviewed_disturbances()] == ["t1"]
+    assert board.reviewed_disturbances == set() and board.find_target("t2").status == "closed"
+
+
+def test_a_decision_about_an_outdated_disturbance_is_refused():
+    board = _disturbed()
+    old = board.unreviewed_disturbances()[0]["fingerprint"]
+    board.add_claim(Claim(id="c5", content="news", target_refs=["t1"]))
+    assert board.review_closure(old, reopen=False, reason="") is False and board.reviewed_disturbances == set()
+
+
+def test_reviews_survive_a_snapshot():
+    board = _disturbed()
+    assert board.review_closure(board.unreviewed_disturbances()[0]["fingerprint"], reopen=False, reason="ok")
+    data = json.loads(json.dumps(board.to_dict()))
+    restored = Board.from_dict(data)
+    assert restored.reviewed_disturbances == board.reviewed_disturbances and restored.unreviewed_disturbances() == []
+    assert restored.find_target("t1").closure_revision == 1
+    for bad in (["t1"], [["t1", 1, [], []]], [["t1", True, [], [], []]], [["t9", 1, [], [], []]],
+                [["t1", 1, ["c99"], [], []]], [["t1", 1, "c4", [], []]]):
+        with pytest.raises(ValueError):
+            Board.from_dict({**data, "reviewed_disturbances": bad})
+
+
+def _reviewed_run(tmp_path, rounds, max_iterations=9, analysis=None):
+    """Round 1 reads both documents. Round 2 closes t1 while a reconciliation is about to add c3 to it."""
+    seen = []
+
+    def answer(prompt):
+        if "controller of an investigation" in prompt:
+            seen.append(prompt)
+            n = len(seen)
+            if n == 1:
+                return {"actions": [{"kind": "read", "source_id": d, "target_ids": ["t1"]} for d in ("d1", "d2")]}
+            if n == 2:
+                return {"target_updates": [{"target_id": "t1", "status": "closed", "reason": "answered"}],
+                        "actions": [{"kind": "reconcile", "claim_ids": ["c1", "c2"]}], **rounds.get(2, {})}
+            return rounds.get(n, rounds["else"])
+        if "planning how to answer" in prompt:
+            return {"targets": [{"need": "fee?", "materiality": "critical"}]}
+        if analysis and "analytical work to close" in prompt:
+            return analysis
+        if "connecting extracted evidence" in prompt:
+            return {"bindings": [{"claim_id": c, "target_ids": ["t1"]} for c in ("c1", "c2")]}
+        return _answer(prompt)
+
+    documents = [Document(id=f"d{i}", name=f"{i}.txt", text=f"The fee is {fee}.", size_bytes=14)
+                 for i, fee in ((1, 40), (2, 50))]
+    task = Task(id="t", instruction="Compare the fees.", documents=documents, deliverables=DELIVERABLES)
+    result = run_loop(task, Caller(answer), config=LoopConfig(max_iterations=max_iterations), output_dir=tmp_path)
+    return seen, result["board"]
+
+
+CONVERGE = {"converge": True, "converge_reason": "answered"}
+
+
+def _review(status):
+    return {"target_updates": [{"target_id": "t1", "status": status, "reason": "considered"}], **CONVERGE}
+
+
+def _kinds(board, *kinds):
+    return [e.kind for e in board.events if e.kind in kinds]
+
+
+def test_convergence_waits_for_one_review_of_a_disturbed_closure(tmp_path):
+    seen, board = _reviewed_run(tmp_path, {2: CONVERGE, 3: _review("reaffirm"), "else": CONVERGE})
+    assert len(seen) == board.iteration == 3 and board.stop_reason == "converged: answered"
+    assert "CLOSURE REVIEW" in seen[2] and "new since closure: c3" in seen[2]
+    assert _kinds(board, "closure_review_due", "closure_review", "closure_review_missed") == [
+        "closure_review_due", "closure_review"]
+
+
+def test_diminishing_returns_waits_too_and_a_reopened_question_is_pursued(tmp_path):
+    seen, board = _reviewed_run(tmp_path, {
+        5: {**_review("reopen"), "converge": False}, 7: {**_review("closed")}, "else": {}})
+    assert "CLOSURE REVIEW" not in seen[3] and "CLOSURE REVIEW" in seen[4]
+    # Reopening is progress, so the quiet rounds before it do not end the run at once.
+    assert board.iteration == 7 and board.stop_reason.startswith("converged")
+    assert board.find_target("t1").closure_basis == ["c1", "c2", "c3"]
+
+
+@pytest.mark.parametrize("ignoring", [CONVERGE, {}, _review("closed")])
+def test_a_review_that_never_comes_is_bounded_by_the_iterations(tmp_path, ignoring):
+    seen, board = _reviewed_run(tmp_path, {2: ignoring, "else": ignoring}, max_iterations=6)
+    assert len(seen) == board.iteration == 6
+    assert len(board.unreviewed_disturbances()) == 1  # shown in every round since, decided in none
+    assert board.stop_reason.startswith("max_iterations (6)")  # it did not converge, whatever was claimed
+    assert board.stop_reason.endswith("unreviewed_disturbances (1)")
+    if ignoring:
+        assert _kinds(board, "closure_review_due", "closure_review_missed") == [
+            *["closure_review_due"] * 4, "closure_review_missed"]
+
+
+def test_an_undisturbed_run_gets_no_extra_round(tmp_path):
+    seen, board = _reviewed_run(tmp_path, {2: {"actions": [], **CONVERGE}, "else": CONVERGE})
+    assert len(seen) == 2 and board.stop_reason == "converged: answered"
+
+
+ANALYSIS = {"claims": [{"kind": "analysis", "content": "The fees differ by 10.", "support_refs": ["c1", "c2"]}]}
+UNDISTURBED = {2: {"actions": [], **CONVERGE}}
+
+
+@pytest.fixture
+def enrichment(monkeypatch):
+    monkeypatch.setattr("src.loop.ANALYSIS_ENRICHMENT", True)
+    monkeypatch.setattr("src.loop._ENRICHMENT_MIN_OBS", 2)
+
+
+@pytest.mark.parametrize("decision", ["reaffirm", "reopen"])
+def test_closures_disturbed_by_the_enrichment_are_reviewed_before_synthesis(tmp_path, enrichment, decision):
+    seen, board = _reviewed_run(tmp_path, {**UNDISTURBED, 3: _review(decision), "else": _review("closed")},
+                                analysis=ANALYSIS)
+    assert "CLOSURE REVIEW" in seen[2] and "The fees differ by 10." in seen[2]
+    assert len(seen) == board.iteration == (3 if decision == "reaffirm" else 4)
+    assert board.unreviewed_disturbances() == [] and board.stop_reason == "converged: answered"
+    assert _kinds(board, "analysis_enrichment_done", "closure_review_due", "closure_review", "stop") == [
+        "stop", "analysis_enrichment_done", "closure_review_due", "closure_review", "stop"]
+
+
+def test_an_enrichment_at_the_iteration_limit_is_not_called_convergence(tmp_path, enrichment):
+    seen, board = _reviewed_run(tmp_path, {**UNDISTURBED, "else": CONVERGE}, max_iterations=2, analysis=ANALYSIS)
+    assert len(seen) == 2 and _kinds(board, "closure_review_missed") == ["closure_review_missed"]
+    assert board.stop_reason == "max_iterations (2); unreviewed_disturbances (1)"
+    receipt = json.loads((tmp_path / "loop" / "receipt.json").read_text(encoding="utf-8"))
+    assert receipt["stop_reason"] == board.stop_reason
+
+
+def test_an_enrichment_that_finds_nothing_costs_no_round(tmp_path, enrichment):
+    seen, board = _reviewed_run(tmp_path, {**UNDISTURBED, "else": CONVERGE}, analysis={"claims": []})
+    assert len(seen) == 2 and board.stop_reason == "converged: answered"

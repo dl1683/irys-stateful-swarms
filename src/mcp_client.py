@@ -533,6 +533,7 @@ class UtilityRegistry:
         self._servers: dict[str, MCPStdioClient] = {}
         self._allowed: dict[str, frozenset[str]] = {}
         self.errors: dict[str, str] = {}  # server -> why its tools could not be listed
+        self._discovery_error: str | None = None  # the first of them, for good
         for server, client in (servers or {}).items():
             self.register(server, client, allowed_tools=(allowlist or {}).get(server))
 
@@ -545,6 +546,11 @@ class UtilityRegistry:
         self._servers[server] = client
         self._allowed[server] = frozenset(allowed_tools or ())
 
+    @property
+    def discovery_error(self) -> str | None:
+        """The first failure to list a server's tools, even if it answered again later."""
+        return self._discovery_error
+
     def list_tools(self, *, refresh: bool = False) -> list[ToolSpec]:
         """Tools that are both advertised now and allowed."""
         tools = []
@@ -555,6 +561,8 @@ class UtilityRegistry:
                 advertised = client.list_tools(refresh=refresh)
             except MCPError as exc:
                 self.errors[server] = str(exc)
+                if self._discovery_error is None:
+                    self._discovery_error = f"{server}: {exc}"
                 continue
             self.errors.pop(server, None)
             tools += [ToolSpec(server, t.name, t.description, t.input_schema)
@@ -792,14 +800,19 @@ class LatentAtlasSession(MCPStdioClient):
             return True
         stopped = False
         try:
-            stopped = subprocess.run(
+            answer = subprocess.run(
                 [*self._atlas, "stop", str(self.corpus_dir), "--index", str(self.index_dir),
                  "--expected-pid", str(pid)],
                 env=self.env, cwd=self.cwd, stdin=subprocess.DEVNULL, capture_output=True,
                 timeout=_DAEMON_STOP_S,
-                creationflags=subprocess.CREATE_NO_WINDOW if os.name == "nt" else 0).returncode == 0
-        except (OSError, subprocess.TimeoutExpired):
-            pass
+                creationflags=subprocess.CREATE_NO_WINDOW if os.name == "nt" else 0)
+            stopped = answer.returncode == 0
+            if not stopped:
+                _warn_stop(_stop_refusal(answer.stderr), answer.returncode)
+        except subprocess.TimeoutExpired:
+            _warn_stop("stop_timeout", None)
+        except OSError:
+            _warn_stop("stop_failed", None)
         if _wait_gone(pid, 10 if stopped else 0):
             return True
         if os.name != "nt" and _identity(self._descriptor()) == self._owned_daemon_identity:
@@ -840,6 +853,25 @@ class LatentAtlasSession(MCPStdioClient):
             return None
         return {"text": text, "pointer": pointer, "source_id": str(doc["source_id"]),
                 "locator": str(doc.get("locator") or ""), "sha256": doc["returned_span_sha256"]}
+
+
+def _stop_refusal(stderr: bytes) -> str:
+    """Why `atlas stop --expected-pid` failed, as one of a few fixed words."""
+    text = stderr.decode("utf-8", "replace").lower()
+    if "--expected-pid" in text and any(sign in text for sign in (
+            "unrecognized argument", "unrecognised argument", "no such option", "unknown option",
+            "unknown argument", "unexpected argument", "cannot check --expected-pid")):
+        return "unsupported_flag"
+    if any(sign in text for sign in (
+            "not the expected process", "background process on record is", "no background process is on record",
+            "identity_mismatch")):
+        return "pid_or_instance_mismatch"
+    return "stop_failed"
+
+
+def _warn_stop(category: str, exit_code: int | None) -> None:
+    """The output of the command is never logged: it may name private paths."""
+    logger.warning("atlas stop --expected-pid failed: category=%s exit_code=%s", category, exit_code)
 
 
 def _pid_of(descriptor: dict[str, Any]) -> int:

@@ -2,13 +2,13 @@
 from __future__ import annotations
 
 import json
-import math
 import os
 import re
 from functools import lru_cache
 from pathlib import Path
 
 from ..models import ModelCaller
+from .budget import _amount, within_daily_cap
 
 CLI_SPECS = ("codex-cli", "gemini-cli", "claude-cli")
 
@@ -16,7 +16,9 @@ CLI_SPECS = ("codex-cli", "gemini-cli", "claude-cli")
 def make_caller(spec: str, *, api_key: str | None = None, **kwargs) -> ModelCaller:
     """Build a caller from ``<cli>[:model]``, ``<provider>:<model>`` or a model name.
 
-    CLI specs are resolved first: their names begin like model names do.
+    CLI specs are resolved first: their names begin like model names do. With
+    IRYS_DAILY_USD_CAP set, API callers are held to that cap (see ``budget``);
+    a CLI runs on its own login and is not metered.
     """
     spec = (spec or "").strip()
     head, _, model = spec.partition(":")
@@ -37,13 +39,13 @@ def make_caller(spec: str, *, api_key: str | None = None, **kwargs) -> ModelCall
             provider = "gemini"
     if provider == "anthropic":
         from .anthropic import AnthropicCaller
-        return AnthropicCaller(model, api_key=api_key, **kwargs)
+        return within_daily_cap(AnthropicCaller(model, api_key=api_key, **kwargs))
     if provider == "openai":
         from .openai import OpenAICaller
-        return OpenAICaller(model, api_key=api_key, **kwargs)
+        return within_daily_cap(OpenAICaller(model, api_key=api_key, **kwargs))
     if provider == "gemini":
         from .gemini import GeminiCaller
-        return GeminiCaller(model, api_key=api_key, **kwargs)
+        return within_daily_cap(GeminiCaller(model, api_key=api_key, **kwargs))
     raise ValueError(
         f"unknown model spec {spec!r}: use <provider>:<model> with provider anthropic, "
         f"openai or gemini, or one of {', '.join(CLI_SPECS)}")
@@ -69,12 +71,12 @@ def _read_pricing(path: str, _mtime_ns: int) -> dict[str, tuple[float, float]]:
         try:
             if isinstance(entry, dict):
                 entry = (entry["input"], entry["output"])
-            price_in, price_out = (float(v) for v in entry)
-        except (KeyError, TypeError, ValueError) as exc:
+            if not isinstance(entry, (list, tuple)):  # "00" would unpack into two free rates
+                raise ValueError("not a pair of rates")
+            price_in, price_out = entry
+            table[model] = (_amount(price_in), _amount(price_out))
+        except (KeyError, ValueError) as exc:
             raise ValueError(f"IRYS_PRICING_FILE: bad entry for {model!r}") from exc
-        if not all(math.isfinite(v) and v >= 0 for v in (price_in, price_out)):
-            raise ValueError(f"IRYS_PRICING_FILE: bad entry for {model!r}")
-        table[model] = (price_in, price_out)
     return table
 
 

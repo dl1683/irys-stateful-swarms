@@ -126,7 +126,11 @@ def _force_analysis_gate(board: Board, actions: list[dict],
 
 def controller_decide(smart_caller, board: Board, last_summary: dict, *,
                       max_iterations: int = 12, closeout: bool = False) -> dict:
-    """One iteration's decision: target updates + actions + converge flag."""
+    """One iteration's decision: target updates + actions + converge flag.
+
+    Closures that later evidence disturbed are shown until the controller
+    reopens or reaffirms them.
+    """
     open_cards = [board.target_card(t) for t in board.open_targets()]
     resolved = [
         f"{t.id} [{t.status}] {t.need}" for t in board.resolved_targets()
@@ -163,6 +167,9 @@ def controller_decide(smart_caller, board: Board, last_summary: dict, *,
         for r in proposed_reads[:20]
     )
 
+    disturbed = {r["target_id"]: r for r in board.unreviewed_disturbances()}
+    # The last round would have ended the run; this one exists for these decisions.
+    closure_review = any(e.kind == "closure_review_due" for e in board.recent_events(board.iteration - 1))
     kinds = [k for k in ACTION_KINDS if board.allows(k)]
     tools = board.utilities.list_tools() if "tool" in kinds else []
     if not tools and "tool" in kinds:
@@ -219,7 +226,7 @@ SOURCES:
 
 PROPOSED READS FROM LAST ROUND:
 {proposed_reads_text if proposed_reads_text else '(none)'}
-{_observations_text(board)}{_bridges_text(board, bridges, bridge_count)}
+{_observations_text(board)}{_bridges_text(board, bridges, bridge_count)}{_disturbed_text(board, disturbed, closure_review)}
 AVAILABLE ACTION KINDS:
 - read {{source_id, focus, target_ids, depth}} — extract evidence from a source (use focus to direct attention). To follow a proposed read, choose the matching source_id and put the source/section hint in focus. depth "exhaustive" adds a full-inventory pass capturing EVERY term/amount/date/exception — use it when the task demands accounting for every repeated item this source contains (term-dense documents: policies, schedules, term sheets, request lists). depth "focused" (default) when key provisions matter more than every detail.
 {search_doc}- bind {{}} — connect unbound claims to targets (dispatch when unbound count is high)
@@ -234,7 +241,7 @@ DECISION RULES:
 
 Return JSON:
 {{"reasoning": "<2-4 sentences>",
- "target_updates": [{{"target_id": "...", "status": "closed|waived|blocked", "reason": "..."}}],
+ "target_updates": [{{"target_id": "...", "status": "closed|waived|blocked{'|reopen|reaffirm' if disturbed else ''}", "reason": "..."}}],
  "actions": [{{"kind": "{'|'.join(kinds)}", ...params}}],
  "converge": true/false,
  "converge_reason": "<if converging>"}}
@@ -245,11 +252,19 @@ Max {MAX_ACTIONS_PER_ITERATION} actions. Actions run in parallel — make them i
         return {"actions": [], "converge": False,
                 "reasoning": "controller parse failure"}
 
-    updates = 0
+    updates = reopened = 0
     for u in parsed.get("target_updates", []):
         if not isinstance(u, dict):
             continue
         status = str(u.get("status", ""))
+        if status in ("reopen", "reaffirm"):
+            # Valid only for a disturbance this very prompt showed.
+            shown = disturbed.pop(str(u.get("target_id", "")), None)
+            if shown and board.review_closure(shown["fingerprint"], reopen=status == "reopen",
+                                              reason=str(u.get("reason", ""))[:300]):
+                updates += 1
+                reopened += status == "reopen"
+            continue
         if status not in ("closed", "waived", "blocked"):
             continue
         if board.resolve_target(
@@ -275,6 +290,7 @@ Max {MAX_ACTIONS_PER_ITERATION} actions. Actions run in parallel — make them i
     )
     return {
         "actions": actions,
+        "reopened": reopened,
         "converge": bool(parsed.get("converge")),
         "converge_reason": str(parsed.get("converge_reason", ""))[:300],
         "reasoning": str(parsed.get("reasoning", ""))[:500],
@@ -320,6 +336,26 @@ def _bridges_text(board: Board, bridges: list[dict], total: int) -> str:
     return (f"\nUNLINKED BRIDGES ({total} in total, {len(bridges)} shown): pairs of claims about the same thing, "
             "in different sources or under different targets, that were never compared. A common anchor is a "
             "hint, not a finding.\n" + "\n".join(lines) + "\n")
+
+
+def _disturbed_text(board: Board, disturbed: dict[str, dict], closure_review: bool) -> str:
+    """Closures that later evidence disturbed, with that evidence, for the controller."""
+    if not disturbed:
+        return ""
+    lines = []
+    for tid, r in disturbed.items():
+        target = board.find_target(tid)
+        lines.append(f"- {tid} [{target.materiality}] {target.need} | closed because: {target.reason or '(no reason)'}")
+        for label, key in (("new since closure", "new_claim_ids"), ("disturbed basis", "disturbed_basis_ids"),
+                           ("contradicting", "contradicting_ids")):
+            for claim in filter(None, map(board.find_claim, r[key])):
+                lines.append(f"    {label}: {claim.id} [{claim.kind}, {claim.status}] {claim.content}")
+    return ("\nDISTURBED CLOSURES (closed questions that later evidence touches):\n" + "\n".join(lines)
+            + "\nDecide each one in target_updates: \"reopen\" if the evidence undermines or changes the answer, "
+              "\"reaffirm\" if the closure stands with this evidence in view. Give the reason. No other "
+              "status is accepted for them until then.\n"
+            + ("CLOSURE REVIEW: the investigation is ready to end except for these. Decide every one of them "
+               "this round.\n" if closure_review else ""))
 
 
 # --- LEDGER MAINTENANCE ---

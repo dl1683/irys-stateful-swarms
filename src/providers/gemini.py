@@ -4,11 +4,13 @@ import os
 import queue
 import threading
 import time
+from functools import cached_property
 
 from google import genai
 from google.genai import types as genai_types
 
 from ..models import ModelResult
+from .budget import AttemptHook
 
 
 class GeminiCaller:
@@ -16,29 +18,44 @@ class GeminiCaller:
 
     supports_max_tokens = True
     supports_usage_accounting = True
+    supports_attempt_hook = True
 
     def __init__(self, model: str, api_key: str | None = None):
         key = api_key or os.environ.get("GEMINI_API_KEY") or os.environ.get("GOOGLE_API_KEY")
+        self._api_key = key
         timeout_ms = int(os.environ.get("GEMINI_TIMEOUT_MS", "180000"))
         self.timeout_s = max(1.0, timeout_ms / 1000)
         self.timeout_attempts = max(1, int(os.environ.get("GEMINI_TIMEOUT_ATTEMPTS", "1")))
-        http_options = genai_types.HttpOptions(timeout=timeout_ms)
-        self.client = (
-            genai.Client(api_key=key, http_options=http_options)
-            if key else genai.Client(http_options=http_options)
-        )
+        self._timeout_ms = timeout_ms
+        self.client = self._new_client()
         self.model = model
+
+    def _new_client(self, **options) -> genai.Client:
+        http_options = genai_types.HttpOptions(timeout=self._timeout_ms, **options)
+        if hasattr(genai_types, "HttpRetryOptions"):  # retries are ours alone, never the SDK's
+            http_options.retry_options = genai_types.HttpRetryOptions(attempts=1)
+        return (
+            genai.Client(api_key=self._api_key, http_options=http_options)
+            if self._api_key else genai.Client(http_options=http_options)
+        )
+
+    @cached_property
+    def _metered(self) -> genai.Client:
+        """The client for announced attempts: it would follow a 307 or 308 with the same POST, unseen."""
+        return self._new_client(client_args={"follow_redirects": False})
 
     def _generate_content_with_timeout(
         self,
         prompt: str,
         config: genai_types.GenerateContentConfig,
+        client: genai.Client | None = None,
     ):
+        client = client or self.client
         result_queue: queue.Queue = queue.Queue(maxsize=1)
 
         def run() -> None:
             try:
-                response = self.client.models.generate_content(
+                response = client.models.generate_content(
                     model=self.model,
                     contents=prompt,
                     config=config,
@@ -61,7 +78,8 @@ class GeminiCaller:
         return value
 
     def complete(self, prompt: str, *, max_tokens: int = 8192,
-                 temperature: float = 0.05, json_mode: bool = True) -> ModelResult:
+                 temperature: float = 0.05, json_mode: bool = True,
+                 on_attempt: AttemptHook | None = None) -> ModelResult:
         config_kwargs: dict = {
             "temperature": temperature,
             "max_output_tokens": max_tokens,
@@ -71,11 +89,13 @@ class GeminiCaller:
 
         config = genai_types.GenerateContentConfig(**config_kwargs)
 
+        client = self._metered if on_attempt else self.client
         last_err: Exception | None = None
         for attempt in range(5):
+            settle = on_attempt() if on_attempt else None
             t0 = time.perf_counter()
             try:
-                response = self._generate_content_with_timeout(prompt, config)
+                response = self._generate_content_with_timeout(prompt, config, client)
             except TimeoutError as e:
                 last_err = e
                 if attempt + 1 < self.timeout_attempts:
@@ -109,6 +129,15 @@ class GeminiCaller:
                 raise
             latency_ms = int((time.perf_counter() - t0) * 1000)
 
+            usage = getattr(response, "usage_metadata", None)
+            tokens_in = getattr(usage, "prompt_token_count", None)
+            tokens_out = getattr(usage, "candidates_token_count", None)
+            known = tokens_in is not None and tokens_out is not None
+            if known:  # thinking is billed as output but counted apart
+                tokens_out += getattr(usage, "thoughts_token_count", None) or 0
+            if settle:
+                settle(tokens_in, tokens_out)
+
             try:
                 text = (response.text or "").strip()
             except ValueError:
@@ -117,13 +146,6 @@ class GeminiCaller:
                 last_err = ValueError("empty or blocked response")
                 time.sleep(2)
                 continue
-
-            usage = getattr(response, "usage_metadata", None)
-            tokens_in = getattr(usage, "prompt_token_count", None)
-            tokens_out = getattr(usage, "candidates_token_count", None)
-            known = tokens_in is not None and tokens_out is not None
-            if known:  # thinking is billed as output but counted apart
-                tokens_out += getattr(usage, "thoughts_token_count", None) or 0
 
             finish = "stop"
             candidates = getattr(response, "candidates", None)

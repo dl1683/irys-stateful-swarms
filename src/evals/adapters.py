@@ -1,8 +1,11 @@
 from __future__ import annotations
 
 import json
+import shutil
+import tempfile
+from contextlib import ExitStack
 from dataclasses import asdict, dataclass, field, replace
-from pathlib import Path
+from pathlib import Path, PureWindowsPath
 from hashlib import sha256
 from typing import Any, Protocol, runtime_checkable
 from uuid import uuid4
@@ -11,8 +14,9 @@ from uuid import uuid4
 def _generation_id() -> str:
     return f"generation-{uuid4().hex}"
 
-from ..loop import LoopConfig, run_loop
-from ..models import Task
+from ..ingestion import SUPPORTED_EXTENSIONS
+from ..loop import LoopConfig, parse_utilities, run_loop
+from ..models import Document, Task
 from ..providers import make_caller
 from ..runner import _clear_deliverables, _generation_documents, _persist_loop_outputs
 from ..scoring import ScoreResult, create_scorer, validate_score_payload
@@ -49,11 +53,78 @@ class EvalBatchIncomplete(RuntimeError):
         super().__init__(f"Evaluation batch incomplete ({len(errors)} error(s)): {detail}")
 
 
+_TEXT_EXTENSIONS = frozenset({".txt", ".md", ".json"})
+
+
+def _materialize_corpus(documents: list[Document], corpus_dir: Path) -> None:
+    """Write the documents of a task, and nothing else, below ``corpus_dir``.
+
+    A document in a binary format is copied from its own file, since its text
+    is only an extract; any other is written as the text generation sees.
+    """
+    corpus_dir.mkdir()
+    for doc in documents:
+        path = PureWindowsPath(doc.name)  # splits on both separators
+        if not path.parts or path.anchor or ".." in path.parts or ":" in doc.name:
+            raise ValueError(f"document name {doc.name!r} is not a path inside the corpus")
+        target = corpus_dir.joinpath(*path.parts)
+        suffix = path.suffix.lower()
+        original = doc.metadata.get("path")
+        copied = suffix in SUPPORTED_EXTENSIONS - _TEXT_EXTENSIONS and original and Path(original).is_file()
+        if not copied and suffix not in _TEXT_EXTENSIONS:
+            target = target.with_name(target.name + ".txt")
+        target.parent.mkdir(parents=True, exist_ok=True)
+        with target.open("xb") as out:  # two documents never end up as one file
+            if copied:
+                with open(original, "rb") as source:
+                    shutil.copyfileobj(source, out)
+            else:
+                out.write(doc.text.encode("utf-8"))
+
+
+def _require_discovery(utilities: Any, *, refresh: bool = True) -> None:
+    """Raise unless every utility server could list its tools.
+
+    A registry leaves a failing server out and notes why, which in an
+    evaluation would score a run without its utilities as one with them. A
+    failure counts even if the server answered again: some round went without.
+    """
+    if refresh:
+        utilities.list_tools()
+    errors = getattr(utilities, "errors", None)
+    if errors:
+        raise RuntimeError("utility discovery failed: " + "; ".join(
+            f"{server}: {error}" for server, error in sorted(errors.items())))
+    if earlier := getattr(utilities, "discovery_error", None):
+        raise RuntimeError(f"utility discovery failed: {earlier}")
+
+
 class LoopEvalAdapter:
     name = "local"
     web_search = False
 
     def run_task(self, task: Task, output_dir: Path, **kwargs) -> dict[str, Any]:
+        """Generate the answer to one task.
+
+        ``utilities``: a connected registry, or ``utilities_factory``, which is
+        called with ``(corpus_dir, state_dir)`` and returns one. Both folders
+        are temporary, carry no task or benchmark name and go away with the
+        run; the corpus holds only the task's documents. Either way this
+        method closes the registry, and a server that cannot list its tools
+        fails the run.
+        ``enabled_utilities``: overrides the configured signals of the loop;
+        an empty tuple turns all of them off.
+        """
+        utilities = kwargs.get("utilities")
+        with ExitStack() as cleanup:  # unwinds in reverse: the registry closes before its folders go
+            if utilities is not None:
+                cleanup.callback(utilities.close)
+                if kwargs.get("utilities_factory") is not None:
+                    raise ValueError("pass utilities or utilities_factory, not both")
+            return self._generate(task, output_dir, cleanup, **kwargs)
+
+    def _generate(self, task: Task, output_dir: Path, cleanup: ExitStack, **kwargs) -> dict[str, Any]:
+        utilities, factory = kwargs.get("utilities"), kwargs.get("utilities_factory")
         worker_spec = kwargs.get("worker_model")
         if not worker_spec:
             raise ValueError("worker_model is required")
@@ -65,13 +136,30 @@ class LoopEvalAdapter:
         config = kwargs.get("config") or LoopConfig.from_env()
         if self.web_search:
             config = replace(config, web_search_enabled=True)
+        enabled = kwargs.get("enabled_utilities")
+        if enabled is not None:
+            names = enabled if isinstance(enabled, str) else ",".join(enabled) or "none"
+            config = replace(config, enabled_utilities=parse_utilities(names))
         artifact_dir = output_dir / "output"
         state_dir = output_dir / "state"
         _clear_deliverables(artifact_dir)
         state_dir.mkdir(parents=True, exist_ok=True)
+        if factory is not None:
+            private = Path(cleanup.enter_context(
+                tempfile.TemporaryDirectory(prefix="irys-", ignore_cleanup_errors=True))).resolve()
+            _materialize_corpus(task.documents, private / "corpus")
+            (private / "state").mkdir()
+            utilities = factory(private / "corpus", private / "state")
+            if utilities is None:
+                raise ValueError("utilities_factory returned no registry")
+            cleanup.callback(utilities.close)
+        if utilities is not None:
+            _require_discovery(utilities)
         result = run_loop(
-            task, worker, smart_caller=smart, config=config, output_dir=state_dir
+            task, worker, smart_caller=smart, config=config, utilities=utilities, output_dir=state_dir
         )
+        if utilities is not None:
+            _require_discovery(utilities, refresh=False)  # lost while it ran
         answer = result.get("answer") or ""
         files = dict(result.get("files") or {})
         if files:

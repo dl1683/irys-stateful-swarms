@@ -232,6 +232,22 @@ def test_registry_denies_by_default_and_checks_arguments(server):
         assert "not allowed" in registry.call_tool("other", "echo", {"text": "x"}).error
 
 
+def test_a_failed_discovery_is_remembered_after_the_server_recovers():
+    class Flaky:
+        failures = [MCPError("second"), MCPError("first")]
+
+        def list_tools(self, *, refresh=False):
+            if self.failures:
+                raise self.failures.pop()
+            return []
+
+    registry = UtilityRegistry({"fake": Flaky()}, allowlist={"fake": {"echo"}})
+    assert registry.discovery_error is None
+    for errors in ({"fake": "first"}, {"fake": "second"}, {}):
+        assert registry.list_tools() == [] and registry.errors == errors
+        assert registry.discovery_error == "fake: first"
+
+
 # --- tools in a run -------------------------------------------------------------
 
 class FactCaller:
@@ -556,6 +572,64 @@ def test_a_failed_start_of_an_owner_leaves_no_daemon_and_no_claim(fake_atlas, tm
     with pytest.raises(MCPTimeout):
         session.connect()
     assert _gone(session._descriptor()["pid"]) and not (index / ".irys_owner.lock").exists()
+
+
+LEGACY_STOP = r"""
+if verb == "stop" and "--expected-pid" in sys.argv:
+    with open(index / "refused_stops", "a") as f: f.write("x")
+    sys.exit("usage: atlas stop [--index INDEX] corpus\natlas: error: unrecognized arguments: "
+             "--expected-pid " + sys.argv[-1] + " in /private/place")
+"""
+
+
+def test_an_atlas_without_expected_pid_is_reported_and_never_stopped_unguarded(fake_atlas, tmp_path, caplog):
+    script, index = tmp_path / "fake_atlas.py", tmp_path / "index"
+    script.write_text(FAKE_ATLAS.replace('if verb == "stop":', LEGACY_STOP + 'if verb == "stop":'), encoding="utf-8")
+    session = fake_atlas(index, owned_daemon=True)
+    session.connect()
+    pid = session._owned_daemon_identity[0]
+    try:
+        session.close()
+    except MCPError:
+        pass  # whether the kill that follows is seen in time is another matter
+    assert (index / "refused_stops").read_text() == "x" and not (index / "stops").exists()
+    assert [r.getMessage() for r in caplog.records] == [
+        "atlas stop --expected-pid failed: category=unsupported_flag exit_code=1"]
+    assert _gone(pid)
+
+
+@pytest.mark.parametrize("stderr, category", [
+    (b"atlas: error: unrecognized arguments: --expected-pid 7", "unsupported_flag"),
+    (b"not stopped: the background process is of an older version, which cannot check --expected-pid.",
+     "unsupported_flag"),
+    (b"not stopped: the background process on record is 8, not 7.", "pid_or_instance_mismatch"),
+    (b"not stopped: the background process is not the expected process 7.", "pid_or_instance_mismatch"),
+    (b"not stopped: no background process is on record here", "pid_or_instance_mismatch"),
+    (b"error: unrecognized arguments: --other", "stop_failed"),
+    (b"\xff secret", "stop_failed"), (b"", "stop_failed"),
+])
+def test_stop_refusals_are_reduced_to_fixed_categories(stderr, category):
+    assert mcp_client._stop_refusal(stderr) == category
+
+
+@pytest.mark.parametrize("error, category", [
+    (subprocess.TimeoutExpired(["secret"], 1, stderr=b"secret"), "stop_timeout"), (OSError("secret"), "stop_failed")])
+def test_a_stop_that_never_answers_is_reported_without_its_output(fake_atlas, tmp_path, monkeypatch, caplog,
+                                                                   error, category):
+    session = fake_atlas(tmp_path / "index", owned_daemon=True)
+    session.connect()
+
+    def run(*args, **kwargs):
+        raise error
+
+    with monkeypatch.context() as patched:
+        patched.setattr(mcp_client.subprocess, "run", run)
+        try:
+            session.close()
+        except MCPError:
+            pass
+    assert [r.getMessage() for r in caplog.records] == [
+        f"atlas stop --expected-pid failed: category={category} exit_code=None"]
 
 
 # A run against the real program: set IRYS_ATLAS_REPO (a checkout) or IRYS_ATLAS_CMD.

@@ -168,6 +168,228 @@ def _analysis_enrichment(board, worker_caller, smart_caller):
     board.snapshot("enriched")
 
 
+def _defer_for_closure_review(board: Board, max_iterations: int, stop: str) -> bool:
+    """Whether to give the controller one more round before this stop is accepted.
+
+    It gets one while a closure disturbed by later evidence awaits a decision
+    and iterations remain; the logged event tells it why. That round follows at
+    once, with nothing in between that could change what there is to decide.
+    """
+    pending = board.unreviewed_disturbances()
+    if not pending:
+        return False
+    deferred = board.iteration < max_iterations
+    board.log(
+        "closure_review_due" if deferred else "closure_review_missed",
+        f"{stop} {'deferred' if deferred else 'accepted at the iteration limit'}: "
+        f"{len(pending)} disturbed closures not reviewed",
+        detail={"stop": stop, "targets": [r["target_id"] for r in pending]},
+    )
+    if deferred:
+        board.snapshot()
+    return deferred
+
+
+def _honest_stop(board: Board, reason: str, max_iterations: int) -> str:
+    """The stop reason, which is not convergence while disturbed closures await review."""
+    pending = len(board.unreviewed_disturbances())
+    if not pending:
+        return reason
+    if reason.startswith("converged"):
+        reason = (f"max_iterations ({max_iterations})" if board.iteration >= max_iterations
+                  else f"budget ({board.budget_used_pct()}%)")
+    return f"{reason}; unreviewed_disturbances ({pending})"
+
+
+def _investigate(board: Board, worker_caller: ModelCaller, smart: ModelCaller, auditor: ModelCaller,
+                 config: LoopConfig) -> None:
+    """Rounds of deciding and acting until a stop holds; sets ``board.stop_reason``."""
+    max_iterations = config.max_iterations
+    last_summary: dict = {}
+    quiet_rounds = 0
+    open_history: list[int] = []
+    closeout = False
+
+    while True:
+        # ── Entry-admission gates ──
+        # Do not pay for a controller call when no transaction can begin.
+        # Gates fire before the iteration increment so rejected entries
+        # leave board.iteration unchanged.
+        if board.iteration >= max_iterations:
+            board.stop_reason = f"max_iterations_entry ({max_iterations})"
+            break
+        if board.budget_used_pct() >= BUDGET_STOP_PCT:
+            board.stop_reason = (
+                f"budget_entry ({board.budget_used_pct()}%); "
+                f"{len(board.material_open_targets())} material targets open"
+            )
+            break
+
+        board.iteration += 1
+
+        derived_before = sum(1 for c in board.claims if c.is_derived)
+        resolved_before = len(board.resolved_targets())
+
+        every = config.smart_every
+        lead = smart if every <= 0 or board.iteration == 1 or board.iteration % every == 0 else worker_caller
+        decision = controller_decide(
+            lead, board, last_summary,
+            max_iterations=max_iterations, closeout=closeout,
+        )
+
+        # ── Legacy hazard telemetry (shadow measurement of old ordering) ──
+        # Record what stopping before dispatch would have done at this point,
+        # before dispatch. All three predicates are always present as booleans.
+        pre_dispatch_open = board.material_open_targets()
+        budget_pct_before_dispatch = board.budget_used_pct()
+        converge_would_fire = bool(decision["converge"] and not pre_dispatch_open)
+        legacy_hazards = {
+            "convergence": converge_would_fire,
+            "max_iterations": board.iteration >= max_iterations,
+            "budget": budget_pct_before_dispatch >= BUDGET_STOP_PCT,
+        }
+        legacy_first_stop = None
+        for hazard_key in ("convergence", "max_iterations", "budget"):
+            if legacy_hazards[hazard_key]:
+                legacy_first_stop = hazard_key
+                break
+
+        # ── Committed transaction: dispatch the full admitted envelope ──
+        actions = tuple(decision.get("actions") or ())
+        action_summary: dict = {}
+        if actions:
+            action_summary = execute_actions(
+                list(actions), board, worker_caller, smart_caller=lead,
+            )
+
+        derived_added = sum(1 for c in board.claims if c.is_derived) - derived_before
+        resolved_delta = len(board.resolved_targets()) - resolved_before
+        action_summary["derived_added"] = derived_added
+
+        new_claims = (derived_added > 0) or (action_summary.get("claims", 0) > 0)
+        if new_claims:
+            bind_result = auto_bind(board, worker_caller,
+                                    budget_stop_pct=BUDGET_STOP_PCT)
+            action_summary["auto_bind"] = bind_result
+
+        last_summary = action_summary
+        semantic_progress = bool(
+            derived_added > 0
+            or resolved_delta > 0
+            or decision.get("reopened", 0) > 0
+            or action_summary.get("claims", 0) > 0
+            or action_summary.get("new_observations", 0) > 0
+            or action_summary.get("reopened", 0) > 0
+        )
+        quiet_rounds = 0 if semantic_progress else quiet_rounds + 1
+
+        board.log(
+            "action_transaction_shadow",
+            "admitted controller transaction completed",
+            detail={
+                "iteration": board.iteration,
+                "selected_action_count": len(actions),
+                "dispatcher_envelope_count": len(actions),
+                "selected_but_undispatched": 0,
+                "derived_added": derived_added,
+                "resolved_delta": resolved_delta,
+                "legacy_hazards": legacy_hazards,
+                "legacy_first_stop": legacy_first_stop,
+                "semantic_progress": semantic_progress,
+                "budget_pct_before_dispatch": budget_pct_before_dispatch,
+                "budget_pct_after_transaction": board.budget_used_pct(),
+            },
+        )
+
+        # ── Post-transaction stop predicates (read committed state) ──
+        material_open = board.material_open_targets()
+        open_history.append(len(material_open))
+        closeout = (
+            board.iteration >= max_iterations // 2
+            and len(open_history) >= 2
+            and open_history[-1] >= open_history[-2] > 0
+        )
+        if closeout:
+            board.log(
+                "closeout",
+                f"{len(material_open)} material targets not shrinking",
+            )
+
+        if decision["converge"]:
+            if not material_open:
+                if _defer_for_closure_review(board, max_iterations, "convergence"):
+                    continue
+                board.stop_reason = f"converged: {decision['converge_reason']}"
+                break
+            board.log(
+                "converge_denied",
+                f"{len(material_open)} material targets still open",
+                detail={"targets": [t.id for t in material_open]},
+            )
+
+        if board.iteration >= max_iterations:
+            board.stop_reason = (
+                f"max_iterations ({max_iterations}); "
+                f"{len(material_open)} material targets open"
+            )
+            break
+
+        post_budget_pct = board.budget_used_pct()
+        if post_budget_pct >= BUDGET_STOP_PCT:
+            board.stop_reason = (
+                f"budget ({post_budget_pct}%); "
+                f"{len(material_open)} material targets open"
+            )
+            break
+
+        if quiet_rounds >= DIMINISHING_ROUNDS:
+            if _defer_for_closure_review(board, max_iterations, "diminishing_returns"):
+                continue
+            board.stop_reason = (
+                f"diminishing_returns ({quiet_rounds} quiet rounds); "
+                f"{len(material_open)} material targets open"
+            )
+            break
+
+        # ── Reframe / maintenance / audit / forced-analysis / snapshot ──
+        if board.iteration in REFRAME_ITERATIONS:
+            reframe_ledger(smart, board)
+            open_history.clear()
+            closeout = False
+        elif should_maintain(board) or closeout:
+            maintain_ledger(smart, board, closeout=closeout)
+
+        if (AUDIT_EVERY > 0
+                and board.iteration > 0
+                and board.iteration % AUDIT_EVERY == 0
+                and board.open_targets()):
+            try:
+                blackboard_audit(auditor, board)
+            except Exception as exc:
+                board.log("blackboard_audit", f"audit failed: {exc}",
+                          detail={"error": str(exc)})
+
+        forced = []
+        _force_analysis_gate(board, forced)
+        if forced:
+            derived_before_forced = sum(1 for c in board.claims if c.is_derived)
+            extra = execute_actions(forced, board, worker_caller,
+                                       smart_caller=smart)
+            derived_added_forced = (
+                sum(1 for c in board.claims if c.is_derived) - derived_before_forced
+            )
+            board.log("force_analyze_exec",
+                      f"executed {len(forced)} forced analyze actions",
+                      detail=extra)
+            if derived_added_forced > 0 or extra.get("claims", 0) > 0:
+                bind_result = auto_bind(board, worker_caller,
+                                        budget_stop_pct=BUDGET_STOP_PCT)
+                board.log("force_analyze_bind", "post-forced auto_bind",
+                          detail=bind_result)
+
+        board.snapshot()
+
+
 def _checked_deliverables(deliverables: Any) -> dict[str, str]:
     """Declared output files. Each must stay inside the output directory."""
     if not deliverables:
@@ -358,190 +580,23 @@ def run_loop(task: Task, worker_caller: ModelCaller, smart_caller: ModelCaller |
     finalize_bulk_extraction(board, bulk, BUDGET_STOP_PCT)
     board.snapshot("seed")
 
-    last_summary: dict = {}
-    quiet_rounds = 0
-    open_history: list[int] = []
-    closeout = False
-
+    enriched = not ANALYSIS_ENRICHMENT
     while True:
-        # ── Entry-admission gates ──
-        # Do not pay for a controller call when no transaction can begin.
-        # Gates fire before the iteration increment so rejected entries
-        # leave board.iteration unchanged.
-        if board.iteration >= max_iterations:
-            board.stop_reason = f"max_iterations_entry ({max_iterations})"
+        _investigate(board, worker_caller, smart, auditor, config)
+        stopped = board.stop_reason
+        board.stop_reason = _honest_stop(board, stopped, max_iterations)
+        board.log("stop", board.stop_reason)
+        board.snapshot("final")
+        if enriched:
             break
-        if board.budget_used_pct() >= BUDGET_STOP_PCT:
-            board.stop_reason = (
-                f"budget_entry ({board.budget_used_pct()}%); "
-                f"{len(board.material_open_targets())} material targets open"
-            )
-            break
-
-        board.iteration += 1
-
-        derived_before = sum(1 for c in board.claims if c.is_derived)
-        resolved_before = len(board.resolved_targets())
-
-        every = config.smart_every
-        lead = smart if every <= 0 or board.iteration == 1 or board.iteration % every == 0 else worker_caller
-        decision = controller_decide(
-            lead, board, last_summary,
-            max_iterations=max_iterations, closeout=closeout,
-        )
-
-        # ── Legacy hazard telemetry (shadow measurement of old ordering) ──
-        # Record what stopping before dispatch would have done at this point,
-        # before dispatch. All three predicates are always present as booleans.
-        pre_dispatch_open = board.material_open_targets()
-        budget_pct_before_dispatch = board.budget_used_pct()
-        converge_would_fire = bool(decision["converge"] and not pre_dispatch_open)
-        legacy_hazards = {
-            "convergence": converge_would_fire,
-            "max_iterations": board.iteration >= max_iterations,
-            "budget": budget_pct_before_dispatch >= BUDGET_STOP_PCT,
-        }
-        legacy_first_stop = None
-        for hazard_key in ("convergence", "max_iterations", "budget"):
-            if legacy_hazards[hazard_key]:
-                legacy_first_stop = hazard_key
-                break
-
-        # ── Committed transaction: dispatch the full admitted envelope ──
-        actions = tuple(decision.get("actions") or ())
-        action_summary: dict = {}
-        if actions:
-            action_summary = execute_actions(
-                list(actions), board, worker_caller, smart_caller=lead,
-            )
-
-        derived_added = sum(1 for c in board.claims if c.is_derived) - derived_before
-        resolved_delta = len(board.resolved_targets()) - resolved_before
-        action_summary["derived_added"] = derived_added
-
-        new_claims = (derived_added > 0) or (action_summary.get("claims", 0) > 0)
-        if new_claims:
-            bind_result = auto_bind(board, worker_caller,
-                                    budget_stop_pct=BUDGET_STOP_PCT)
-            action_summary["auto_bind"] = bind_result
-
-        last_summary = action_summary
-        semantic_progress = bool(
-            derived_added > 0
-            or resolved_delta > 0
-            or action_summary.get("claims", 0) > 0
-            or action_summary.get("new_observations", 0) > 0
-            or action_summary.get("reopened", 0) > 0
-        )
-        quiet_rounds = 0 if semantic_progress else quiet_rounds + 1
-
-        board.log(
-            "action_transaction_shadow",
-            "admitted controller transaction completed",
-            detail={
-                "iteration": board.iteration,
-                "selected_action_count": len(actions),
-                "dispatcher_envelope_count": len(actions),
-                "selected_but_undispatched": 0,
-                "derived_added": derived_added,
-                "resolved_delta": resolved_delta,
-                "legacy_hazards": legacy_hazards,
-                "legacy_first_stop": legacy_first_stop,
-                "semantic_progress": semantic_progress,
-                "budget_pct_before_dispatch": budget_pct_before_dispatch,
-                "budget_pct_after_transaction": board.budget_used_pct(),
-            },
-        )
-
-        # ── Post-transaction stop predicates (read committed state) ──
-        material_open = board.material_open_targets()
-        open_history.append(len(material_open))
-        closeout = (
-            board.iteration >= max_iterations // 2
-            and len(open_history) >= 2
-            and open_history[-1] >= open_history[-2] > 0
-        )
-        if closeout:
-            board.log(
-                "closeout",
-                f"{len(material_open)} material targets not shrinking",
-            )
-
-        if decision["converge"]:
-            if not material_open:
-                board.stop_reason = f"converged: {decision['converge_reason']}"
-                break
-            board.log(
-                "converge_denied",
-                f"{len(material_open)} material targets still open",
-                detail={"targets": [t.id for t in material_open]},
-            )
-
-        if board.iteration >= max_iterations:
-            board.stop_reason = (
-                f"max_iterations ({max_iterations}); "
-                f"{len(material_open)} material targets open"
-            )
-            break
-
-        post_budget_pct = board.budget_used_pct()
-        if post_budget_pct >= BUDGET_STOP_PCT:
-            board.stop_reason = (
-                f"budget ({post_budget_pct}%); "
-                f"{len(material_open)} material targets open"
-            )
-            break
-
-        if quiet_rounds >= DIMINISHING_ROUNDS:
-            board.stop_reason = (
-                f"diminishing_returns ({quiet_rounds} quiet rounds); "
-                f"{len(material_open)} material targets open"
-            )
-            break
-
-        # ── Reframe / maintenance / audit / forced-analysis / snapshot ──
-        if board.iteration in REFRAME_ITERATIONS:
-            reframe_ledger(smart, board)
-            open_history.clear()
-            closeout = False
-        elif should_maintain(board) or closeout:
-            maintain_ledger(smart, board, closeout=closeout)
-
-        if (AUDIT_EVERY > 0
-                and board.iteration > 0
-                and board.iteration % AUDIT_EVERY == 0
-                and board.open_targets()):
-            try:
-                blackboard_audit(auditor, board)
-            except Exception as exc:
-                board.log("blackboard_audit", f"audit failed: {exc}",
-                          detail={"error": str(exc)})
-
-        forced = []
-        _force_analysis_gate(board, forced)
-        if forced:
-            derived_before_forced = sum(1 for c in board.claims if c.is_derived)
-            extra = execute_actions(forced, board, worker_caller,
-                                       smart_caller=smart)
-            derived_added_forced = (
-                sum(1 for c in board.claims if c.is_derived) - derived_before_forced
-            )
-            board.log("force_analyze_exec",
-                      f"executed {len(forced)} forced analyze actions",
-                      detail=extra)
-            if derived_added_forced > 0 or extra.get("claims", 0) > 0:
-                bind_result = auto_bind(board, worker_caller,
-                                        budget_stop_pct=BUDGET_STOP_PCT)
-                board.log("force_analyze_bind", "post-forced auto_bind",
-                          detail=bind_result)
-
-        board.snapshot()
-
-    board.log("stop", board.stop_reason)
-    board.snapshot("final")
-
-    if ANALYSIS_ENRICHMENT:
+        enriched = True  # one pass, also if the investigation resumes
         _analysis_enrichment(board, worker_caller, smart)
+        # What it found may disturb closures, which are then reviewed before anything is written.
+        if (board.budget_used_pct() < BUDGET_STOP_PCT
+                and _defer_for_closure_review(board, max_iterations, "synthesis")):
+            continue
+        board.stop_reason = _honest_stop(board, stopped, max_iterations)
+        break
 
     plan = plan_synthesis(smart, board)
     texts = synthesize(synth, board, plan, repair_caller=smart)
