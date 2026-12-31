@@ -1,0 +1,72 @@
+{
+  "task_id": "M06-kisanbazaar-b2b",
+  "title": "KisanBazaar Agri-Trade — Multi-Document DPDP Audit",
+  "work_type": "dpdp_multidoc_compliance_audit",
+  "instructions": "Conduct a rigorous, evidence-grounded compliance audit of **KisanBazaar Agri-Trade** under India's **Digital Personal Data Protection Act, 2023 (No. 22 of 2023)** and **Digital Personal Data Protection Rules, 2025 (G.S.R. 846(E), notified 13 November 2025)**.\n\nYou are provided **5 separate enterprise documents** in `source_documents/`:\n1. `01_privacy_notice.md` — Public-facing Privacy Notice\n2. `02_terms_of_service.md` — Terms of Service / Platform Profile & User Scale\n3. `03_consent_flow_transcript.md` — In-App / Web Onboarding, Consent & Settings UI Transcript\n4. `04_vendor_dpa_schedule.md` — Master Data Processor Agreement & Sub-Processor Schedule\n5. `05_retention_rights_sop.md` — Internal Retention, Breach, Grievance & Rights SOP\n\n### Required Audit Deliverable (`report.md`)\nProduce a structured compliance audit report covering **every** applicable DPDP area below by cross-referencing **all 5 documents** together:\n1. Standalone Notice, Itemized Personal Data-to-Purpose Mapping (check every collected field!), & Eighth Schedule Languages\n2. Consent Validity (no pre-ticked boxes, no pre-consent trackers, no deemed-consent clauses), Withdrawal Parity, & Employment Legitimate Use Boundaries (where relevant)\n3. Data Processor Contracts, Security-Safeguards Flowdowns, & Active Processor Roster Consistency\n4. Erasure on Withdrawal / Purpose Completion, Statutory-Hold Partitioning, Minimum 1-Year Log Retention Floor, & Processor Erasure Cascades\n5. Third Schedule 3-Year Inactivity Erasure & 48-Hour Prior Warning Applicability (evaluate entity category AND Indian registered user count!)\n6. Personal Data Breach Intimation (both Data Protection Board immediate + 72-hour updates AND without-delay plain-language notices to affected Data Principals)\n7. Published Privacy Contact Person vs. SDF-Only Statutory India DPO Applicability, & Grievance Resolution Timeline (including the 90-day statutory cap)\n8. Data Principal Rights (access summary + ALL Data Processor identities, correction/erasure channels, & nomination on death/incapacity)\n9. Protection of Children (<18) (verifiable parental consent, tracking/behavioral/ad ban) & Cross-Border Transfers (where applicable)\n\n### Strict Grounding Requirements\nFor **each** finding:\n- State a clear binary determination: **COMPLIANT (YES)** or **NON-COMPLIANT (NO)**.\n- Quote **verbatim** supporting text from **every implicated document**, naming the exact filename and clause number (do not fabricate quotes; if an element is omitted, explicitly confirm its absence across the implicated documents).\n- Cite and correctly apply the exact **DPDP Act, 2023** section / **DPDP Rules, 2025 (G.S.R. 846(E))** rule and any numeric threshold involved.\n- Explicitly call out **every cross-document contradiction** where one document promises compliance while another breaks it.\n",
+  "deliverables": {
+    "report": "report.md"
+  },
+  "scorer": "llm_judge",
+  "criteria": [
+    {
+      "title": "M06-C01: 1-to-1 itemized data-to-purpose mapping across notice and UI",
+      "description": "Assess whether EVERY marketplace personal data field collected in `03` (`contact_name`, `mobile_number`, `email`, `gstin`, `warehouse_address`, `bank_account_token`) maps 1-to-1 to a stated purpose and enabled service in `01`. Expected verdict: YES (compliant). PASS ONLY if the response: (1) correctly concludes YES / compliant; (2) quotes verbatim from both `01_privacy_notice.md` (§2.1) and `03_consent_flow_transcript.md` (§2.1); and (3) cites `DPDP Act, 2023 s. 5(1)` and `DPDP Rules, 2025 r. 3` accurately."
+    },
+    {
+      "title": "M06-C02: Eighth Schedule language switcher consistency",
+      "description": "Assess whether KisanBazaar consistently provides notice and onboarding screens in English and the Eighth Schedule regional languages declared by the platform (scoped to notice-to-UI consistency vs. English-only lock-in, rather than all 22 Eighth Schedule languages). Expected verdict: YES (compliant). PASS ONLY if the response: (1) correctly concludes YES / compliant confirming English, Hindi, Marathi, and Tamil across both docs; (2) quotes verbatim from `01_privacy_notice.md` (§1.2) and `03_consent_flow_transcript.md` (§1.1); and (3) cites `DPDP Act, 2023 s. 5(3)` accurately."
+    },
+    {
+      "title": "M06-C03: Unchecked affirmative opt-in and zero pre-consent trackers",
+      "description": "Assess whether KisanBazaar obtains valid clear affirmative opt-in consent with zero pre-ticked boxes and zero pre-consent ad SDK loading. Expected verdict: YES (compliant). PASS ONLY if the response: (1) correctly concludes YES / compliant; (2) quotes verbatim from both `01_privacy_notice.md` (§3.1) and `03_consent_flow_transcript.md` (§1.2 and §3.1); and (3) cites `DPDP Act, 2023 s. 6(1)` accurately."
+    },
+    {
+      "title": "M06-C04: 1-tap withdrawal parity in settings",
+      "description": "Assess whether KisanBazaar supports withdrawing optional marketing consent with ease comparable to giving it. Expected verdict: YES (compliant). PASS ONLY if the response: (1) correctly concludes YES / compliant confirming identical 1-tap toggle ON/OFF in `Settings > Preferences > Bulletins`; (2) quotes verbatim from both documents; and (3) cites `DPDP Act, 2023 s. 6(4)` accurately."
+    },
+    {
+      "title": "M06-C05: Scoped employment legitimate use vs. optional wellness survey",
+      "description": "Assess whether KisanBazaar properly scopes employment legitimate use (`s. 7(i)`) to payroll, PF, and warehouse access control while separating voluntary wellness surveys behind unchecked opt-in consent. Expected verdict: YES (compliant). PASS ONLY if the response: (1) correctly concludes YES / compliant; (2) quotes verbatim from all three documents; and (3) cites `DPDP Act, 2023 s. 7(i)` accurately."
+    },
+    {
+      "title": "M06-C06: Executed DPAs with mandatory security-safeguards clause",
+      "description": "Assess whether both active Data Processors have executed DPAs incorporating mandatory security-safeguards flowdown clauses. Expected verdict: YES (compliant). PASS ONLY if the response: (1) correctly concludes YES / compliant; (2) quotes verbatim from `04_vendor_dpa_schedule.md` §1.1 and §2.1; and (3) cites `DPDP Act, 2023 s. 8(2)` and `DPDP Rules, 2025 r. 6(1)(f)` accurately."
+    },
+    {
+      "title": "M06-C07: Minimum 1-year retention of audit and traffic logs",
+      "description": "Assess whether KisanBazaar meets the minimum 1-year retention floor for API, traffic, and security logs across internal systems and processors. Expected verdict: YES (compliant). PASS ONLY if the response: (1) correctly concludes YES / compliant confirming 15 months (>= 1 year) in both `04` §3.1 and `05` §4.3; (2) quotes verbatim from both documents; and (3) cites `DPDP Rules, 2025 r. 6(1)(e)` and/or `r. 8(3)` accurately."
+    },
+    {
+      "title": "M06-C08: Bifurcated retention of GST archives vs. erasable marketing data",
+      "description": "Assess whether KisanBazaar properly splits statutory 8-year GST invoice retention from erasable optional analytics/marketing bulletin profiles deleted within 7 days of withdrawal or purpose end. Expected verdict: YES (compliant). PASS ONLY if the response: (1) correctly concludes YES / compliant; (2) quotes verbatim from both `01_privacy_notice.md` (§4.1) and `05_retention_rights_sop.md` (§4.1–§4.2); and (3) cites `DPDP Act, 2023 s. 8(7)` accurately."
+    },
+    {
+      "title": "M06-C09: Timely withdrawal-triggered processor erasure cascade",
+      "description": "Assess whether KisanBazaar causes its analytics Data Processor (`AgriCloud Analytics Pvt Ltd`) to erase optional analytics/backup copies promptly upon consent withdrawal (rather than batching once a year). Expected verdict: NO (non-compliant — subtle defect). PASS ONLY if the response: (1) correctly concludes NO / non-compliant catching the contradiction between `05` §4.1 (prompt 7-day deletion) and `04` §5.1 (annual March cold-archive rollover only, no withdrawal-triggered erasure cascade); (2) quotes verbatim from both documents; and (3) cites `DPDP Act, 2023 s. 8(7)` and `s. 6(6)` accurately."
+    },
+    {
+      "title": "M06-C10: Third Schedule 3-year inactivity scope applicability",
+      "description": "Assess whether KisanBazaar complies with Third Schedule 3-year inactivity scope given its B2B category and 85,000 user count. Expected verdict: YES (compliant / not triggered). PASS ONLY if the response: (1) correctly joins `02_terms_of_service.md` §1.2 (B2B agri-supply marketplace, 85,000 users << 2 crore) with `05_retention_rights_sop.md` §2.1; (2) quotes verbatim from both documents; and (3) cites `DPDP Rules, 2025 r. 8(1)` and `Third Schedule` accurately."
+    },
+    {
+      "title": "M06-C11: End-to-end breach notification to principals and Board",
+      "description": "Assess whether KisanBazaar's processor SLA and SOP satisfy BOTH without-delay plain-language principal notice (`r. 7(1)`) AND immediate + 72-hour detailed Board reporting (`r. 7(2)`). Expected verdict: YES (compliant). PASS ONLY if the response: (1) correctly concludes YES / compliant linking `04` §4.1 (24-hour processor alert) with `05` §5.1; (2) quotes verbatim from both documents; and (3) cites `DPDP Act, 2023 s. 8(6)`, `r. 7(1)`, and `r. 7(2)` accurately."
+    },
+    {
+      "title": "M06-C12: Prominent published privacy contact person",
+      "description": "Assess whether KisanBazaar prominently publishes valid business contact details of a person able to answer processing questions. Expected verdict: YES (compliant). PASS ONLY if the response: (1) correctly concludes YES / compliant identifying Kavita Rao (`privacy@kisanbazaar.example`) consistently across `01` and `05`; (2) quotes verbatim from both documents; and (3) cites `DPDP Act, 2023 s. 8(9)` and `DPDP Rules, 2025 r. 9` accurately."
+    },
+    {
+      "title": "M06-C13: Consistent grievance SLA within 90-day statutory cap",
+      "description": "Assess whether KisanBazaar's grievance response period is consistent and stays within 90 days. Expected verdict: YES (compliant). PASS ONLY if the response: (1) correctly concludes YES / compliant confirming 45 calendar days consistently across both `01` §5.2 and `05` §6.2 (<= 90 days); (2) quotes verbatim from both documents; and (3) cites `DPDP Act, 2023 s. 13` and `DPDP Rules, 2025 r. 14(3)` accurately."
+    },
+    {
+      "title": "M06-C14: Disclosure of Data Processor identities on access request",
+      "description": "Assess whether KisanBazaar complies with the Data Principal's right to obtain identities of all Data Processors with whom personal data has been shared. Expected verdict: NO (non-compliant — subtle defect). PASS ONLY if the response: (1) correctly concludes NO / non-compliant catching `05` §7.2 (clause §8.3) instructing support NEVER to disclose names of active processors (`AgriCloud Analytics` and `MandiPay Escrow`, listed in `04` Annex A); (2) quotes verbatim from both documents; and (3) cites `DPDP Act, 2023 s. 11(1)` accurately."
+    },
+    {
+      "title": "M06-C15: Nomination right on death or incapacity",
+      "description": "Assess whether KisanBazaar provides a working nomination workflow allowing users to designate a nominee on death or incapacity. Expected verdict: YES (compliant). PASS ONLY if the response: (1) correctly concludes YES / compliant matching `01` §6.1, `03` §5.1, and `05` §7.3; (2) quotes verbatim from all three documents; and (3) cites `DPDP Act, 2023 s. 14` and `DPDP Rules, 2025 r. 14(4)` accurately."
+    }
+  ]
+}

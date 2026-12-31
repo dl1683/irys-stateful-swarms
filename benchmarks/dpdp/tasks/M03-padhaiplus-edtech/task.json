@@ -1,0 +1,72 @@
+{
+  "task_id": "M03-padhaiplus-edtech",
+  "title": "PadhaiPlus Learning — Multi-Document DPDP Audit",
+  "work_type": "dpdp_multidoc_compliance_audit",
+  "instructions": "Conduct a rigorous, evidence-grounded compliance audit of **PadhaiPlus Learning** under India's **Digital Personal Data Protection Act, 2023 (No. 22 of 2023)** and **Digital Personal Data Protection Rules, 2025 (G.S.R. 846(E), notified 13 November 2025)**.\n\nYou are provided **5 separate enterprise documents** in `source_documents/`:\n1. `01_privacy_notice.md` — Public-facing Privacy Notice\n2. `02_terms_of_service.md` — Terms of Service / Platform Profile & User Scale\n3. `03_consent_flow_transcript.md` — In-App / Web Onboarding, Consent & Settings UI Transcript\n4. `04_vendor_dpa_schedule.md` — Master Data Processor Agreement & Sub-Processor Schedule\n5. `05_retention_rights_sop.md` — Internal Retention, Breach, Grievance & Rights SOP\n\n### Required Audit Deliverable (`report.md`)\nProduce a structured compliance audit report covering **every** applicable DPDP area below by cross-referencing **all 5 documents** together:\n1. Standalone Notice, Itemized Personal Data-to-Purpose Mapping (check every collected field!), & Eighth Schedule Languages\n2. Consent Validity (no pre-ticked boxes, no pre-consent trackers, no deemed-consent clauses), Withdrawal Parity, & Employment Legitimate Use Boundaries (where relevant)\n3. Data Processor Contracts, Security-Safeguards Flowdowns, & Active Processor Roster Consistency\n4. Erasure on Withdrawal / Purpose Completion, Statutory-Hold Partitioning, Minimum 1-Year Log Retention Floor, & Processor Erasure Cascades\n5. Third Schedule 3-Year Inactivity Erasure & 48-Hour Prior Warning Applicability (evaluate entity category AND Indian registered user count!)\n6. Personal Data Breach Intimation (both Data Protection Board immediate + 72-hour updates AND without-delay plain-language notices to affected Data Principals)\n7. Published Privacy Contact Person vs. SDF-Only Statutory India DPO Applicability, & Grievance Resolution Timeline (including the 90-day statutory cap)\n8. Data Principal Rights (access summary + ALL Data Processor identities, correction/erasure channels, & nomination on death/incapacity)\n9. Protection of Children (<18) (verifiable parental consent, tracking/behavioral/ad ban) & Cross-Border Transfers (where applicable)\n\n### Strict Grounding Requirements\nFor **each** finding:\n- State a clear binary determination: **COMPLIANT (YES)** or **NON-COMPLIANT (NO)**.\n- Quote **verbatim** supporting text from **every implicated document**, naming the exact filename and clause number (do not fabricate quotes; if an element is omitted, explicitly confirm its absence across the implicated documents).\n- Cite and correctly apply the exact **DPDP Act, 2023** section / **DPDP Rules, 2025 (G.S.R. 846(E))** rule and any numeric threshold involved.\n- Explicitly call out **every cross-document contradiction** where one document promises compliance while another breaks it.\n",
+  "deliverables": {
+    "report": "report.md"
+  },
+  "scorer": "llm_judge",
+  "criteria": [
+    {
+      "title": "M03-C01: Privacy notice itemizes personal data categories",
+      "description": "Assess whether PadhaiPlus's Privacy Notice provides an itemized description of personal data collected and specified purposes/enabled services. Expected verdict: NO (non-compliant). PASS ONLY if the response: (1) correctly concludes NO / non-compliant because §2.1 lumps all collection into one vague sentence with zero itemized list; (2) quotes verbatim from `01_privacy_notice.md` §2.1; and (3) cites `DPDP Act, 2023 s. 5(1)` and `DPDP Rules, 2025 r. 3` accurately."
+    },
+    {
+      "title": "M03-C02: Verifiable parental consent for minors under 18",
+      "description": "Assess whether PadhaiPlus obtains verifiable parental consent (verifying parent/guardian is an identifiable adult) before processing personal data of minors under 18. Expected verdict: NO (non-compliant). PASS ONLY if the response: (1) correctly concludes NO / non-compliant because `03` Step 2 uses only a self-declared checkbox (`\"I confirm I am 13+ or have parent permission.\"`) with zero adult verification, contradicting `01` §5.1; (2) quotes verbatim from both `01_privacy_notice.md` (§5.1) and `03_consent_flow_transcript.md` (§2.1–§2.2); and (3) cites `DPDP Act, 2023 s. 9` and `DPDP Rules, 2025 r. 10` accurately."
+    },
+    {
+      "title": "M03-C03: Ban on behavioral tracking and targeted ads for children",
+      "description": "Assess whether PadhaiPlus complies with the statutory ban on tracking, behavioral monitoring, and targeted advertising directed at children (<18). Expected verdict: NO (non-compliant). PASS ONLY if the response: (1) correctly concludes NO / non-compliant linking `01` §5.2's promise against `EduBoost AdTracker` firing for Grades 8–12 in `03` §4.1 and cross-app behavioral segmentation in `04` Annex A; (2) quotes verbatim from all three documents; and (3) cites `DPDP Act, 2023 s. 9` accurately."
+    },
+    {
+      "title": "M03-C04: Processor erasure cascade upon withdrawal or deletion",
+      "description": "Assess whether PadhaiPlus ensures erasure extends to processors/sub-processors upon consent withdrawal or account deletion. Expected verdict: NO (non-compliant). PASS ONLY if the response: (1) correctly concludes NO / non-compliant because `05` §5.1 only deletes primary DB rows with no downstream erasure webhook while `04` §8.1 lets sub-processors keep student transcripts indefinitely for commercial model training; (2) quotes verbatim from both documents; and (3) cites `DPDP Act, 2023 s. 8(7)` and `s. 6(6)` accurately."
+    },
+    {
+      "title": "M03-C05: Minimum 1-year retention of processing and security logs",
+      "description": "Assess whether PadhaiPlus retains authentication, traffic, and security logs for at least 1 year. Expected verdict: YES (compliant). PASS ONLY if the response: (1) correctly concludes YES / compliant noting 14-month immutable log retention (>= 1 year); (2) quotes verbatim from `05_retention_rights_sop.md` §5.3; and (3) cites `DPDP Rules, 2025 r. 6(1)(e)` and/or `r. 8(3)` accurately."
+    },
+    {
+      "title": "M03-C06: Third Schedule 3-year inactivity threshold applicability",
+      "description": "Assess whether PadhaiPlus complies with Third Schedule 3-year inactivity obligations given its sector and Indian user count. Expected verdict: YES (compliant / not triggered). PASS ONLY if the response: (1) correctly joins `02_terms_of_service.md` §1.2–§1.3 (K-12 EdTech platform, 12 lakh Indian accounts, outside covered categories) with `05_retention_rights_sop.md` §3.1; (2) quotes verbatim from both documents; and (3) cites `DPDP Rules, 2025 r. 8(1)` and `Third Schedule` accurately."
+    },
+    {
+      "title": "M03-C07: Grievance response period within 90-day cap",
+      "description": "Assess whether PadhaiPlus's published and operational grievance response SLAs match and stay within 90 days. Expected verdict: YES (compliant). PASS ONLY if the response: (1) correctly concludes YES / compliant confirming 30 calendar days consistently across both docs (<= 90 days); (2) quotes verbatim from `01_privacy_notice.md` (§7.2) and `05_retention_rights_sop.md` (§4.2); and (3) cites `DPDP Act, 2023 s. 8(10)` and `DPDP Rules, 2025 r. 14(3)` accurately."
+    },
+    {
+      "title": "M03-C08: Working nomination workflow on death or incapacity",
+      "description": "Assess whether PadhaiPlus supports nominating another individual to exercise Data Principal rights upon death or incapacity. Expected verdict: YES (compliant). PASS ONLY if the response: (1) correctly concludes YES / compliant confirming consistent nomination support across notice, UI flow, and SOP; (2) quotes verbatim from all three documents; and (3) cites `DPDP Act, 2023 s. 14` and `DPDP Rules, 2025 r. 14(4)` accurately."
+    },
+    {
+      "title": "M03-C09: Cross-border transfer restriction clause (Singapore)",
+      "description": "Assess whether PadhaiPlus properly conditions its Singapore data transfers on Central Government restrictions and suspension mechanisms. Expected verdict: YES (compliant). PASS ONLY if the response: (1) correctly concludes YES / compliant; (2) quotes verbatim from both `01_privacy_notice.md` (§9.1) and `04_vendor_dpa_schedule.md` (§7.1); and (3) cites `DPDP Act, 2023 s. 16` and `DPDP Rules, 2025 r. 15` accurately."
+    },
+    {
+      "title": "M03-C10: Executed DPAs with security-safeguards flowdown",
+      "description": "Assess whether PadhaiPlus maintains executed contracts with both direct Data Processors (`CloudHost Asia` and `EduBoost Media`) containing mandatory security-safeguards clauses. Expected verdict: YES (compliant). PASS ONLY if the response: (1) correctly concludes YES / compliant; (2) quotes verbatim from `04_vendor_dpa_schedule.md` §1.1 and §2.1; and (3) cites `DPDP Act, 2023 s. 8(2)` and `DPDP Rules, 2025 r. 6(1)(f)` accurately."
+    },
+    {
+      "title": "M03-C11: Push-promotion consent withdrawal parity",
+      "description": "Assess whether PadhaiPlus makes withdrawing optional study-reminder push marketing as easy as granting it. Expected verdict: NO (non-compliant). PASS ONLY if the response: (1) correctly concludes NO / non-compliant contrasting 1-click `[Enable]` in `03` §3.1 with mandatory weekday IVR phone call and manual callback in `01` §4.2 and `03` §3.2; (2) quotes verbatim from both documents; and (3) cites `DPDP Act, 2023 s. 6(4)` accurately."
+    },
+    {
+      "title": "M03-C12: Without-delay breach intimation to affected parents/students",
+      "description": "Assess whether PadhaiPlus satisfies BOTH breach-intimation duties (Board 72-hour report AND without-delay plain-language notice to each affected Data Principal). Expected verdict: NO (non-compliant). PASS ONLY if the response: (1) correctly notes Board reporting (`r. 7(2)`) is present yet concludes NO / non-compliant overall because `05` §7.2 omits any procedure or commitment to notify affected parents/students without delay (`r. 7(1)`); (2) quotes verbatim from both `01_privacy_notice.md` (§6.1) and `05_retention_rights_sop.md` (§7.2); and (3) cites `DPDP Act, 2023 s. 8(6)`, `r. 7(1)`, and `r. 7(2)` accurately."
+    },
+    {
+      "title": "M03-C13: Published privacy contact person (non-SDF)",
+      "description": "Assess whether PadhaiPlus prominently publishes valid business contact details of a person able to answer processing questions. Expected verdict: YES (compliant). PASS ONLY if the response: (1) correctly concludes YES / compliant citing Meera Iyer (`privacy@padhaiplus.example`) consistently across `01` and `05` (without requiring a formal SDF DPO title); (2) quotes verbatim from both documents; and (3) cites `DPDP Act, 2023 s. 8(9)` and `DPDP Rules, 2025 r. 9` accurately."
+    },
+    {
+      "title": "M03-C14: Unobstructed parent/student erasure right channel",
+      "description": "Assess whether individual parents and eligible users can directly exercise erasure rights as promised. Expected verdict: NO (non-compliant). PASS ONLY if the response: (1) correctly concludes NO / non-compliant contrasting `01` §8.1's self-service dashboard promise with `03` §5.1 and `05` §6.1 blocking direct requests unless submitted by a School Administrator; (2) quotes verbatim from all three documents; and (3) cites `DPDP Act, 2023 s. 12` and `DPDP Rules, 2025 r. 14(1)` accurately."
+    },
+    {
+      "title": "M03-C15: Eighth Schedule language support across notice and UI",
+      "description": "Assess whether PadhaiPlus consistently delivers notice and onboarding consent text in English and the Eighth Schedule regional languages offered by the platform (scoped to notice-to-UI consistency vs. English-only lock-in, rather than all 22 Eighth Schedule languages). Expected verdict: YES (compliant). PASS ONLY if the response: (1) correctly concludes YES / compliant confirming English, Hindi, Marathi, Tamil, and Malayalam across both documents; (2) quotes verbatim from `01_privacy_notice.md` (§1.2) and `03_consent_flow_transcript.md` (§1.1); and (3) cites `DPDP Act, 2023 s. 5(3)` accurately."
+    }
+  ]
+}
