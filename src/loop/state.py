@@ -16,6 +16,7 @@ from __future__ import annotations
 
 import json
 import math
+import os
 import threading
 from bisect import insort
 from collections.abc import Iterator
@@ -981,6 +982,14 @@ class Board:
         suffix = f"_{label}" if label else ""
         path = d / f"board_iter_{self.iteration}{suffix}.json"
         path.write_text(json.dumps(self.to_dict(), indent=2, default=str), encoding="utf-8")
+        trace = os.getenv("LOOP_TRACE_JSONL")
+        if trace:
+            from .replay import append_snapshot_trace
+            try:
+                append_snapshot_trace(self, trace)
+            except (OSError, ValueError) as exc:
+                import warnings
+                warnings.warn(f"Loop trace could not be written: {exc}", RuntimeWarning)
 
     def to_dict(self) -> dict:
         return {

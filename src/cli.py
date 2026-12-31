@@ -47,6 +47,9 @@ def _parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(prog="irys", description="Stateful document analysis")
     sub = parser.add_subparsers(dest="command", required=True)
 
+    replay = sub.add_parser("replay", help="Inspect saved loop boards offline")
+    replay.add_argument("snapshot", type=Path, help="Board JSON or loop directory")
+
     ask = sub.add_parser("ask", help="Ask a question about documents")
     ask.add_argument("question")
     ask.add_argument("--docs", "-d", type=Path, required=True)
@@ -98,6 +101,10 @@ def main(argv: list[str] | None = None) -> int:
     args = _parser().parse_args(argv)
     _load_dotenv()
     try:
+        if args.command == "replay":
+            from .loop.replay import replay, render
+            print(render(replay(args.snapshot)))
+            return 0
         if args.command == "ask":
             return _cmd_ask(args)
         if args.command == "run":

@@ -156,3 +156,19 @@ Interactive Blackboard exports are available under [`demo/blackboard-exports/`](
 ## License and contact
 
 MIT. For evaluation collaborations, contact [devansh@iqidis.ai](mailto:devansh@iqidis.ai).
+
+### Offline loop replay and local tracing
+
+Inspect a saved `loop/board_iter_*.json` file or its containing directory with
+`irys replay <path>`. Replay reads the versioned board using the loop's
+snapshot loader and reports target transitions and recorded usage. The adjacent
+`receipt.json` and `receipt.md` summarize the completed run.
+
+Set `$env:LOOP_TRACE_JSONL = "local-traces/loop.jsonl"` to append diagnostic
+summaries when board snapshots are saved. JSONL traces are local diagnostic
+artifacts and should not be committed to git. Remove the variable with
+`Remove-Item Env:LOOP_TRACE_JSONL` when finished.
+
+Replay and trace summaries operate on recorded state without model calls.
+Live runs still require their configured model providers. Snapshot tracing
+requires an output directory, and unknown usage remains unknown.
