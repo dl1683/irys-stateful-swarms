@@ -82,7 +82,9 @@ def run_single_task(
     worker_model: str | None = None,
     synthesis_model: str | None = None,
     task_id: str | None = None,
+    enabled_utilities: tuple[str, ...] | None = None,
 ) -> RunResult:
+    """Run one task directory. ``enabled_utilities`` wins over IRYS_UTILITIES."""
     task_id = task_id or f"{task_dir.parent.name}/{task_dir.name}"
     started = time.perf_counter()
     task_json_path = task_dir / "task.json"
@@ -99,7 +101,7 @@ def run_single_task(
             return RunResult(task_id=task_id, error="no instruction found")
 
         documents = _generation_documents(task_dir, task_data)
-        config = LoopConfig.from_env()
+        config = LoopConfig.from_env(enabled_utilities=enabled_utilities)
         if not documents and not config.web_search_enabled:
             return RunResult(task_id=task_id, error="no documents found")
 
@@ -160,9 +162,7 @@ def run_single_task(
     (out_dir / "metrics.json").write_text(
         json.dumps(metrics, indent=2, default=str), encoding="utf-8"
     )
-    (state_dir / "receipt.json").write_text(
-        json.dumps(result.get("receipt") or {}, indent=2, default=str), encoding="utf-8"
-    )
+    receipt = state_dir / "loop" / "receipt.json"  # written by the loop
     status = {
         "task_id": task_id,
         "status": "completed",
@@ -173,6 +173,7 @@ def run_single_task(
         "cost_usd": cost,
         "wall_clock_seconds": wall_clock,
         "deliverable_files": deliverable_files,
+        "receipt": receipt.relative_to(out_dir).as_posix() if receipt.is_file() else None,
     }
     (out_dir / "status.json").write_text(json.dumps(status, indent=2), encoding="utf-8")
     return RunResult(

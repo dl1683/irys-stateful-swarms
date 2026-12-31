@@ -15,8 +15,13 @@ Design rules:
 from __future__ import annotations
 
 import json
+import math
 import threading
+from bisect import insort
+from collections.abc import Iterator
 from dataclasses import dataclass, field
+from graphlib import CycleError, TopologicalSorter
+from itertools import combinations
 from pathlib import Path
 from typing import Any
 
@@ -29,14 +34,44 @@ DERIVED_KINDS = (
     "analysis", "calculation", "comparison", "issue",
     "recommendation", "decision",
 )
-ACTION_KINDS = ("read", "search", "bind", "analyze", "verify", "tool")
+ACTION_KINDS = ("read", "search", "bind", "analyze", "verify", "reconcile", "tool")
 TARGET_STATUSES = ("open", "closed", "waived", "blocked")
 MATERIALITY = ("critical", "high", "medium", "low")
-SCHEMA_VERSION = 3  # 3: stable source ids on claims, no obligations or units
+# 3: stable source ids on claims, no obligations or units
+# 4: anchors and derived_from on claims, constraints and reconciled_pairs on the board
+SCHEMA_VERSION = 4
 
 
 def _materiality_rank(m: str) -> int:
     return {"low": 0, "medium": 1, "high": 2, "critical": 3}.get(m, 1)
+
+
+def normalize_anchors(raw: Any) -> list[str]:
+    """Lowercase, whitespace-collapsed, unique anchors; whatever is not text is dropped."""
+    if not isinstance(raw, (list, tuple)):
+        return []
+    anchors = (" ".join(a.lower().split()) for a in raw if isinstance(a, str))
+    return list(dict.fromkeys(a for a in anchors if a))
+
+
+def _normal(text: str) -> str:
+    """Text as it is compared for duplicates: case and whitespace aside, all of it."""
+    return " ".join(text.lower().split())
+
+
+def _amount(value: Any) -> Any:
+    """A number from a snapshot record, or ValueError. True is no amount, nor is NaN."""
+    if type(value) not in (int, float) or not math.isfinite(value):
+        raise ValueError(f"{value!r} is not a finite number")
+    return value
+
+
+def _strings(data: dict, key: str) -> list[str]:
+    """A list of non-empty strings from a snapshot record, or ValueError."""
+    value = data.get(key, [])
+    if not isinstance(value, list) or not all(isinstance(v, str) and v.strip() for v in value):
+        raise ValueError(f"{key} is not a list of non-empty strings")
+    return list(value)
 
 
 @dataclass
@@ -52,11 +87,24 @@ class Claim:
     support_refs: list[str] = field(default_factory=list)
     contradicts_refs: list[str] = field(default_factory=list)
     target_refs: list[str] = field(default_factory=list)
+    # What the claim is about (entities, concepts, clauses, dates). Two claims
+    # with a common anchor may belong together wherever they were found.
+    anchors: list[str] = field(default_factory=list)
+    # Claims this one was concluded from. It falls with them, and with the claims in support_refs.
+    derived_from: list[str] = field(default_factory=list)
     confidence: float = 0.6
     verified: bool | None = None
     superseded: bool = False
     iteration: int = 0
     created_by: str = ""
+
+    def __post_init__(self):
+        self.anchors = normalize_anchors(self.anchors)
+
+    @property
+    def parents(self) -> list[str]:
+        """Ids of the claims this one rests on directly, each once."""
+        return list(dict.fromkeys((*self.derived_from, *self.support_refs)))
 
     @property
     def is_derived(self) -> bool:
@@ -84,6 +132,7 @@ class Claim:
             "support_refs": self.support_refs,
             "contradicts_refs": self.contradicts_refs,
             "target_refs": self.target_refs,
+            "anchors": self.anchors, "derived_from": self.derived_from,
             "confidence": self.confidence, "verified": self.verified,
             "superseded": self.superseded, "status": self.status,
             "iteration": self.iteration, "created_by": self.created_by,
@@ -101,6 +150,12 @@ class Claim:
         verified = data.get("verified")
         if verified is not None and type(verified) is not bool:  # 0 == False, but it is no verdict
             raise ValueError(f"claim verified is {verified!r}")
+        superseded = data.get("superseded", False)
+        if type(superseded) is not bool:
+            raise ValueError(f"claim superseded is {superseded!r}")
+        source_id = data.get("source_id")
+        if source_id is not None and (not isinstance(source_id, str) or not source_id.strip()):
+            raise ValueError(f"claim source_id is {source_id!r}")
         try:
             confidence = float(data.get("confidence", 0.6))
         except (TypeError, ValueError):
@@ -109,17 +164,19 @@ class Claim:
             id=str(data.get("id", "")),
             kind=str(data.get("kind", "observation")),
             content=str(data.get("content", "")),
-            source_id=data.get("source_id"),
+            source_id=source_id,
             source_doc=data.get("source_doc"),
             source_section=data.get("source_section"),
             evidence=str(data.get("evidence", "")),
             source_span=source_span,
-            support_refs=[str(r) for r in data.get("support_refs", [])],
-            contradicts_refs=[str(r) for r in data.get("contradicts_refs", [])],
-            target_refs=[str(r) for r in data.get("target_refs", [])],
+            support_refs=_strings(data, "support_refs"),
+            contradicts_refs=_strings(data, "contradicts_refs"),
+            target_refs=_strings(data, "target_refs"),
+            anchors=_strings(data, "anchors"),
+            derived_from=_strings(data, "derived_from"),
             confidence=confidence,
             verified=verified,
-            superseded=bool(data.get("superseded", False)),
+            superseded=superseded,
             iteration=int(data.get("iteration", 0)),
             created_by=str(data.get("created_by", "")),
         )
@@ -167,11 +224,11 @@ class Target:
             materiality=str(data.get("materiality", "medium")),
             status=str(data.get("status", "open")),
             reason=str(data.get("reason", "")),
-            claim_refs=[str(r) for r in data.get("claim_refs", [])],
+            claim_refs=_strings(data, "claim_refs"),
             created_iteration=int(data.get("created_iteration", 0)),
             resolved_iteration=data.get("resolved_iteration"),
             proposed_by=str(data.get("proposed_by", "seed")),
-            closure_basis=[str(r) for r in data.get("closure_basis", [])],
+            closure_basis=_strings(data, "closure_basis"),
         )
 
 
@@ -304,6 +361,8 @@ class Board:
     targets: list[Target] = field(default_factory=list)
     events: list[Event] = field(default_factory=list)
     observations: list[dict] = field(default_factory=list)  # tool results
+    constraints: list[str] = field(default_factory=list)  # the user's own words, never a paraphrase
+    reconciled_pairs: list[list[str]] = field(default_factory=list)  # sorted [id, id], each once
     iteration: int = 0
     stop_reason: str = ""
     total_tokens_used: int = 0
@@ -319,7 +378,7 @@ class Board:
     max_output_tokens: int = 8192
 
     def __post_init__(self):
-        self._lock = threading.Lock()
+        self._lock = threading.RLock()
         self._claim_counter = 0
         self._target_counter = 0
         self._claim_index: dict[str, Claim] = {}
@@ -335,6 +394,8 @@ class Board:
             return bool(self.metadata.get("verify_claims", True))
         if action_kind == "tool":
             return self.utilities is not None
+        if action_kind == "reconcile":
+            return "cross_silo" in (self.metadata.get("enabled_utilities") or ())
         return action_kind in ACTION_KINDS
 
     # --- IDs ---
@@ -370,9 +431,16 @@ class Board:
         with self._lock:
             self.observations.append({"id": f"obs{len(self.observations) + 1}", **observation})
 
+    def add_constraints(self, candidates: Any) -> None:
+        """Keep the candidates that are exact substrings of the instruction."""
+        for text in candidates if isinstance(candidates, list) else []:
+            text = text.strip() if isinstance(text, str) else ""
+            if text and text in self.instruction and text not in self.constraints:
+                self.constraints.append(text)
+
     @staticmethod
     def _claim_key(claim: Claim) -> str:
-        key = f"{claim.kind}|{' '.join(claim.content.lower().split())[:160]}"
+        key = f"{claim.kind}|{_normal(claim.content)}"
         origin = claim.source_id or claim.source_doc
         if origin:
             loc = claim.source_span if claim.source_span is not None else (claim.source_section or "")
@@ -384,6 +452,9 @@ class Board:
 
         Dedup is exact (normalized content key) — semantically-similar claims
         are left for bind/maintenance judgment, not code heuristics.
+
+        A claim whose evidence was refuted or superseded while it was being
+        concluded arrives disputed: no later invalidation would reach it.
         """
         if not claim.id:
             claim.id = self.next_claim_id()
@@ -391,6 +462,12 @@ class Board:
         with self._lock:
             if key in self._content_index:
                 return False
+            lost = [ref for ref in claim.parents
+                    if (parent := self.find_claim(ref)) is not None and not parent.active]
+            if lost and claim.active:
+                claim.verified = False
+                self.log("claim_invalidated", f"{claim.id} rests on claims that no longer hold", detail={
+                    "claim_id": claim.id, "status": claim.status, "lost": lost})
             self._content_index[key] = claim.id
             self.claims.append(claim)
             self._claim_index[claim.id] = claim
@@ -429,19 +506,213 @@ class Board:
     def resolve_target(self, target_id: str, status: str, reason: str) -> bool:
         if status not in ("closed", "waived", "blocked", "open"):
             return False
-        target = self.find_target(target_id)
-        if target is None:
-            return False
-        target.status = status
-        target.reason = reason
-        if status == "open":
-            target.resolved_iteration = None
-            target.closure_basis = []
-        else:
-            target.resolved_iteration = self.iteration
-            if status == "closed":
-                target.closure_basis = list(target.claim_refs)
+        with self._lock:
+            target = self.find_target(target_id)
+            if target is None:
+                return False
+            if target.status == "closed" and status == "open":
+                self.log("reopen", f"{target.id}: {reason}", detail={
+                    "target_id": target.id, "reason": reason,
+                    "closure_basis": list(target.closure_basis), "closed_because": target.reason})
+            target.status = status
+            target.reason = reason
+            if status == "open":
+                target.resolved_iteration = None
+                target.closure_basis = []
+            else:
+                target.resolved_iteration = self.iteration
+                if status == "closed":
+                    target.closure_basis = [c.id for c in self.claims_for_target(target)]
         return True
+
+    # --- Claims losing or regaining their standing ---
+
+    def invalidate_claim(self, claim_id: str, *, superseded: bool = False) -> dict[str, list[str]]:
+        """The one way a claim stops being active: refuted, or superseded.
+
+        Conclusions that rest on it, however indirectly, become disputed too,
+        and every target closed on any of them opens again. Returns the ids of
+        the ``claims`` and ``targets`` this changed.
+        """
+        with self._lock:
+            claim = self.find_claim(claim_id)
+            if claim is None:
+                return {"claims": [], "targets": []}
+            was_active = claim.active
+            if superseded:
+                claim.superseded = True
+            else:
+                claim.verified = False
+            if not was_active:  # its consequences were drawn before
+                return {"claims": [], "targets": []}
+            invalid = [claim.id]
+            for cid in invalid:  # grows while it is walked
+                for dependent in self.claims:
+                    if dependent.active and cid in dependent.parents:
+                        dependent.verified = False
+                        invalid.append(dependent.id)
+            targets = [t.id for t in self.targets
+                       if t.status == "closed" and not set(invalid).isdisjoint(t.closure_basis)]
+            self.log("claim_invalidated", f"{claim.id} is {claim.status}", detail={
+                "claim_id": claim.id, "status": claim.status,
+                "dependents": invalid[1:], "reopened": targets})
+            for tid in targets:
+                self.resolve_target(tid, "open", "evidence behind the earlier answer no longer holds")
+            return {"claims": invalid, "targets": targets}
+
+    def confirm_claim(self, claim_id: str) -> bool:
+        """Mark a claim verified, unless something it rests on no longer holds."""
+        with self._lock:
+            claim = self.find_claim(claim_id)
+            if claim is None or not all(
+                    (parent := self.find_claim(ref)) is not None and parent.active
+                    for ref in claim.parents):
+                return False
+            claim.verified = True
+            return True
+
+    # --- Cross-silo links ---
+
+    def lineage(self, claim: Claim, *, active_only: bool = False) -> list[Claim]:
+        """The claim and every claim it rests on, however indirectly, nearest first."""
+        found = [claim]
+        seen = {claim.id}
+        for c in found:  # grows while it is walked
+            for ref in c.parents:
+                parent = self.find_claim(ref)
+                if parent is not None and ref not in seen and (parent.active or not active_only):
+                    seen.add(ref)
+                    found.append(parent)
+        return found
+
+    def independent_sources(self, claim: Claim) -> frozenset[str]:
+        """Ids of the sources a claim rests on, through everything it was derived from.
+
+        A derived claim is never given a ``source_id`` of its own.
+        """
+        found: set[str] = set()
+        for c in self.lineage(claim, active_only=True):
+            source = self.source_of(c)
+            source_id = c.source_id or (source.id if source else None)
+            if source_id:
+                found.add(source_id)
+        return frozenset(found)
+
+    def _bridge_index(self) -> tuple[list[Claim], dict[str, int], list[int], list[int]]:
+        """Active anchored claims, and who is linkable to whom, as bit sets.
+
+        Bit i stands for claim i, so that counting every pair stays cheap even
+        when thousands of claims have an anchor in common. Returns the claims,
+        the claims of each anchor, and per claim the bridges to others: those
+        across targets and those across sources.
+        """
+        claims = [c for c in self.claims if c.active and c.anchors]
+        targets = [frozenset(c.target_refs) for c in claims]
+        sources = [self.independent_sources(c) for c in claims]
+        by_anchor: dict[str, int] = {}
+        for i, c in enumerate(claims):
+            for anchor in c.anchors:
+                by_anchor[anchor] = by_anchor.get(anchor, 0) | 1 << i
+
+        def elsewhere(keys: list[frozenset[str]]) -> list[int]:
+            """Per claim, the claims with another key. A claim without one is nowhere."""
+            same: dict[frozenset[str], int] = {}
+            for i, key in enumerate(keys):
+                same[key] = same.get(key, 0) | 1 << i
+            placed = sum(bits for key, bits in same.items() if key)
+            return [placed & ~same[key] if key else 0 for key in keys]
+
+        linked = [0] * len(claims)
+        position = {c.id: i for i, c in enumerate(claims)}
+        known = [tuple(pair) for pair in self.reconciled_pairs]
+        known += [(c.id, ref) for c in claims for ref in c.derived_from]
+        for a, b in known:
+            if a in position and b in position:
+                linked[position[a]] |= 1 << position[b]
+                linked[position[b]] |= 1 << position[a]
+        across: tuple[list[int], list[int]] = ([], [])
+        for masks, keys in zip(across, (targets, sources)):
+            for i, others in enumerate(elsewhere(keys)):
+                shared = 0
+                for anchor in claims[i].anchors:
+                    shared |= by_anchor[anchor]
+                masks.append(shared & others & ~linked[i])
+        return claims, by_anchor, *across
+
+    def unlinked_bridges(self, limit: int = 20) -> tuple[list[dict], int]:
+        """Pairs of claims about one thing that nobody has put side by side.
+
+        A bridge is two active claims with a common anchor that serve different
+        targets or rest on different sources, neither derived from the other
+        and not yet reconciled. Costs no model call. Returns at most ``limit``
+        of them, those with the rarest anchor first, and the number of all.
+        """
+        with self._lock:
+            claims, by_anchor, across_targets, across_sources = self._bridge_index()
+        links = [t | s for t, s in zip(across_targets, across_sources)]
+        total = sum((bits >> i + 1).bit_count() for i, bits in enumerate(links))
+
+        def pairs() -> Iterator[tuple[int, int]]:
+            for _, group in sorted(by_anchor.items(), key=lambda kv: (kv[1].bit_count(), kv[0])):
+                for i in _bits(group):
+                    for j in _bits(links[i] & group & (-1 << i + 1)):
+                        yield i, j
+
+        top: dict[tuple[int, int], dict] = {}
+        for i, j in pairs() if limit > 0 else ():
+            if (i, j) not in top:
+                top[i, j] = {
+                    "claim_ids": sorted((claims[i].id, claims[j].id)),
+                    "anchors": sorted(set(claims[i].anchors) & set(claims[j].anchors)),
+                    "distinct_targets": bool(across_targets[i] >> j & 1),
+                    "distinct_sources": bool(across_sources[i] >> j & 1),
+                }
+                if len(top) >= limit:
+                    break
+        return list(top.values()), total
+
+    def reconcile_refusal(self, claim_ids: list[str], target_ids: list[str]) -> str | None:
+        """Why these claims cannot be reconciled now, or None."""
+        if len(claim_ids) < 2 or len(set(claim_ids)) != len(claim_ids):
+            return "it takes two or more distinct claims"
+        for tid in target_ids:
+            if self.find_target(tid) is None:
+                return f"there is no target {tid[:80]}"
+        with self._lock:
+            chosen = []
+            for cid in claim_ids:
+                claim = self.find_claim(cid)
+                if claim is None or not claim.active:
+                    return f"{cid[:80]} is not an active claim"
+                chosen.append(claim)
+            if not set.intersection(*(set(c.anchors) for c in chosen)):
+                return "the claims have no anchor in common"
+            claims, _, across_targets, across_sources = self._bridge_index()
+        bit = {c.id: 1 << i for i, c in enumerate(claims)}
+        wanted = sum(bit[cid] for cid in claim_ids)
+        if not any(wanted & (across_targets[i] | across_sources[i])
+                   for i, c in enumerate(claims) if bit[c.id] & wanted):
+            return "no two of the claims are an unlinked bridge"
+        return None
+
+    def commit_reconciliation(self, claim: Claim, claim_ids: list[str]) -> str | None:
+        """Add the conclusion drawn from ``claim_ids`` and mark their pairs, or neither.
+
+        Checks everything again, since claims may have been refuted or
+        reconciled while the model was thinking. Returns the reason if refused.
+        """
+        with self._lock:
+            refusal = self.reconcile_refusal(claim_ids, claim.target_refs)
+            if refusal:
+                return refusal
+            if _normal(claim.content) in {_normal(self.find_claim(cid).content) for cid in claim_ids}:
+                return "the conclusion only repeats one of the claims"
+            if not self.add_claim(claim):
+                return "the conclusion is already on the board"
+            for pair in combinations(sorted(claim_ids), 2):
+                if list(pair) not in self.reconciled_pairs:
+                    insort(self.reconciled_pairs, list(pair))
+        return None
 
     def reopen_candidates(self) -> list[dict]:
         """Closed targets whose closure basis later evidence has disturbed.
@@ -454,7 +725,7 @@ class Board:
         for t in self.targets:
             if t.status != "closed":
                 continue
-            new_claims = [c for c in t.claim_refs if c not in t.closure_basis]
+            new_claims = [c for c in self.claims_for_target(t) if c.id not in t.closure_basis]
             basis = [self._claim_index.get(cid) for cid in t.closure_basis]
             disturbed = [
                 c.id for c in basis
@@ -582,6 +853,7 @@ class Board:
         bound = self.claims_for_target(target)
         derived = [c for c in bound if c.is_derived]
         best = sorted(derived or bound, key=lambda c: -c.confidence)[:8]
+        reopened = {"reopened_because": target.reason} if target.is_open and target.reason else {}
         return {
             "id": target.id,
             "need": target.need,
@@ -596,6 +868,7 @@ class Board:
                 {"id": c.id, "kind": c.kind, "content": c.content}
                 for c in best
             ],
+            **reopened,
         }
 
     def open_targets(self) -> list[Target]:
@@ -664,6 +937,8 @@ class Board:
             ],
             "events": [e.to_dict() for e in self.events],
             "observations": self.observations,
+            "constraints": self.constraints,
+            "reconciled_pairs": self.reconciled_pairs,
             "total_tokens_used": self.total_tokens_used,
             "tokens_input": self.tokens_input,
             "tokens_output": self.tokens_output,
@@ -688,9 +963,14 @@ class Board:
         """
         data = _migrate_snapshot(data)
         try:
+            if not isinstance(data["instruction"], str):
+                raise ValueError(f"instruction is {data['instruction']!r}")
             cost = data.get("cost_usd")
+            for usage in data.get("cost_by_model", {}).values():
+                for amount in usage.values():
+                    _amount(amount)
             board = cls(
-                instruction=str(data.get("instruction", "")),
+                instruction=data["instruction"],
                 metadata=dict(data.get("metadata", {}) if metadata_override is None
                               else metadata_override),
                 sources=[Source.from_dict(s) for s in data.get("sources", [])],
@@ -698,19 +978,24 @@ class Board:
                 targets=[Target.from_dict(t) for t in data.get("targets", [])],
                 events=[Event.from_dict(e) for e in data.get("events", [])],
                 observations=[dict(o) for o in data.get("observations", [])],
+                constraints=_strings(data, "constraints"),
+                reconciled_pairs=_pairs(data.get("reconciled_pairs", [])),
                 iteration=int(data.get("iteration", 0)),
                 stop_reason=str(data.get("stop_reason", "")),
                 total_tokens_used=int(data.get("total_tokens_used", 0)),
                 tokens_input=int(data.get("tokens_input", 0)),
                 tokens_output=int(data.get("tokens_output", 0)),
                 unmetered_calls=int(data.get("unmetered_calls", 0)),
-                cost_usd=None if cost is None else float(cost),
+                cost_usd=None if cost is None else float(_amount(cost)),
                 token_budget=int(data.get("token_budget", 3_000_000)),
                 cost_by_model=dict(data.get("cost_by_model", {})),
                 output_dir=output_dir,
             )
-        except (TypeError, ValueError, AttributeError) as exc:
+        except (TypeError, ValueError, AttributeError, OverflowError) as exc:
             raise ValueError(f"corrupt board snapshot: {exc}") from exc
+        for text in board.constraints:
+            if text not in board.instruction:
+                raise ValueError(f"corrupt board snapshot: constraint {text[:80]!r} is not in the instruction")
         board._rebuild_runtime_indices()
         if strict:
             board._validate_snapshot_graph()
@@ -744,7 +1029,7 @@ class Board:
 
         errors: list[str] = []
         for c in self.claims:
-            if c.source_id and c.source_id not in source_ids:
+            if c.source_id is not None and c.source_id not in source_ids:
                 errors.append(f"claim {c.id} refs missing source {c.source_id}")
             for tid in c.target_refs:
                 if tid not in target_ids:
@@ -755,6 +1040,19 @@ class Board:
             for cid in c.contradicts_refs:
                 if cid not in claim_ids:
                     errors.append(f"claim {c.id} contradicts_ref to missing claim {cid}")
+            for cid in c.derived_from:
+                if cid == c.id:
+                    errors.append(f"claim {c.id} is derived_from itself")
+                elif cid not in claim_ids:
+                    errors.append(f"claim {c.id} derived_from missing claim {cid}")
+        try:
+            TopologicalSorter({c.id: c.derived_from for c in self.claims}).prepare()
+        except CycleError as exc:
+            errors.append(f"derived_from is cyclic: {' -> '.join(exc.args[1])}")
+        for pair in self.reconciled_pairs:
+            for cid in pair:
+                if cid not in claim_ids:
+                    errors.append(f"reconciled pair {pair} refs missing claim {cid}")
         for t in self.targets:
             for cid in t.claim_refs:
                 if cid not in claim_ids:
@@ -770,6 +1068,27 @@ class Board:
                 f"snapshot graph validation failed ({len(errors)} errors):\n"
                 + "\n".join(errors[:20])
             )
+
+
+def _bits(mask: int) -> Iterator[int]:
+    """Positions of the set bits, lowest first."""
+    while mask:
+        low = mask & -mask
+        yield low.bit_length() - 1
+        mask ^= low
+
+
+def _pairs(value: Any) -> list[list[str]]:
+    """Reconciled pairs from a snapshot, or ValueError."""
+    if not isinstance(value, list):
+        raise ValueError("reconciled_pairs is not a list")
+    for pair in value:
+        if (not isinstance(pair, list) or len(pair) != 2
+                or not all(isinstance(i, str) and i.strip() for i in pair) or not pair[0] < pair[1]):
+            raise ValueError(f"reconciled pair {pair!r} is not two sorted claim ids")
+    if len({tuple(pair) for pair in value}) != len(value):
+        raise ValueError("reconciled_pairs has a pair twice")
+    return sorted(list(pair) for pair in value)
 
 
 def _migrate_snapshot(data: dict) -> dict:
@@ -799,7 +1118,7 @@ def _migrate_snapshot(data: dict) -> dict:
             if record_id in seen:
                 raise ValueError(f"corrupt board snapshot: {key} has the id {record_id!r} twice")
             seen.add(record_id)
-    if version == SCHEMA_VERSION:
+    if version >= 3:  # version 3 only lacks fields, and their defaults say so
         return data
 
     # Versions 1 and 2: obligations and units are gone, and a claim named its

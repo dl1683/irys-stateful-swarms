@@ -306,6 +306,7 @@ def test_runner_routes_loop_with_nullable_usage_and_safe_task(tmp_path, monkeypa
         loop_dir = kwargs["output_dir"] / "loop"
         loop_dir.mkdir(parents=True)
         (loop_dir / "board_snapshot_1.json").write_text("judge-only board state")
+        (loop_dir / "receipt.json").write_text("{}")
         return {
             "answer": "answer", "files": {}, "citations": [], "receipt": {},
             "metrics": {
@@ -330,7 +331,8 @@ def test_runner_routes_loop_with_nullable_usage_and_safe_task(tmp_path, monkeypa
     run_dir = tmp_path / "results" / "family" / "task1"
     assert captured["output_dir"] == run_dir / "state"
     assert (run_dir / "state" / "loop" / "board_snapshot_1.json").is_file()
-    assert (run_dir / "state" / "receipt.json").is_file()
+    assert status["receipt"] == "state/loop/receipt.json"  # the loop's own; the runner writes none
+    assert not (run_dir / "state" / "receipt.json").exists()
     assert not (run_dir / "receipt.json").exists()
     assert not (run_dir / "output" / "loop").exists()
 

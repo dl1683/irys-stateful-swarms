@@ -1,4 +1,4 @@
-"""Action executors — read, search, bind, analyze, verify, tool.
+"""Action executors — read, search, bind, analyze, verify, reconcile, tool.
 
 Each executor is a bounded job for one model call: it receives exactly the
 state slice it needs and writes claims back to the board. Workers may
@@ -23,7 +23,7 @@ from ..section_index import resolve_section_text
 from ..web_search import redact_excluded, search_and_fetch
 from .hydration import build_evidence_context
 from .llm import call_json
-from .state import CLAIM_KINDS, Board, Claim, Source, Target
+from .state import CLAIM_KINDS, DERIVED_KINDS, Board, Claim, Source, Target, normalize_anchors
 
 # Smaller chunks = more parallel extraction calls, each with the full output
 # budget — dense documents (policies, schedules, tables) lose their tail when
@@ -32,6 +32,12 @@ _CHUNK_CHARS = int(os.getenv("LOOP_READ_CHUNK_CHARS", "20000"))
 _MAX_PARALLEL = 8
 _BIND_BATCH = 60
 _VERIFY_CHARS = 10_000
+_RECONCILE_KINDS = (*DERIVED_KINDS, "contradiction", "uncertainty")
+
+_ANCHOR_FIELD = '"anchors": ["<canonical name of each entity, concept, clause or date the fact is about>"]'
+_ANCHOR_RULE = (
+    "- anchors (optional) let this fact be linked to facts from other documents: use the full name another "
+    "document would use too, not a pronoun, a local abbreviation or a generic word.")
 
 _ANALYZE_HYDRATE = os.getenv("LOOP_ANALYZE_HYDRATE", "0").strip().lower() in (
     "1", "true", "yes",
@@ -42,7 +48,7 @@ def execute_actions(actions: list[dict], board: Board, worker_caller,
     """Run an iteration's actions in parallel. Returns summary counts.
 
     worker_caller: runs read, search, bind and verify.
-    smart_caller: runs analyze (falls back to worker_caller).
+    smart_caller: runs analyze and reconcile (falls back to worker_caller).
     """
     analyze_caller = smart_caller or worker_caller
     jobs = []
@@ -60,7 +66,7 @@ def execute_actions(actions: list[dict], board: Board, worker_caller,
             jobs.extend(_bind_jobs(action, board))
         elif kind == "analyze":
             jobs.append(("analyze", action))
-        elif kind in ("verify", "tool"):
+        elif kind in ("verify", "reconcile", "tool"):
             jobs.append((kind, action))
 
     summary = {"claims": 0, "targets_proposed": 0, "bound": 0, "verified": 0,
@@ -77,9 +83,10 @@ def execute_actions(actions: list[dict], board: Board, worker_caller,
                 "bind_batch": _run_bind_batch,
                 "analyze": _run_analyze,
                 "verify": _run_verify,
+                "reconcile": _run_reconcile,
                 "tool": _run_tool,
             }[kind]
-            caller = analyze_caller if kind == "analyze" else worker_caller
+            caller = analyze_caller if kind in ("analyze", "reconcile") else worker_caller
             futures[pool.submit(fn, payload, board, caller)] = kind
         for fut in as_completed(futures):
             try:
@@ -181,7 +188,7 @@ DOCUMENT: {source.name}{f' ({source.title})' if source.title else ''}{chunk_note
 ---
 
 Return JSON:
-{{"claims": [{{"kind": "observation", "content": "<the fact, specific and self-contained>", "section": "<section/heading it came from>", "evidence": "<short exact quote copied verbatim from the document>", "confidence": 0.0-1.0}}],
+{{"claims": [{{"kind": "observation", "content": "<the fact, specific and self-contained>", "section": "<section/heading it came from>", "evidence": "<short exact quote copied verbatim from the document>", {_ANCHOR_FIELD}, "confidence": 0.0-1.0}}],
  "proposed_targets": [{{"need": "<new question this document raises that the task must answer>", "materiality": "critical|high|medium|low"}}],
  "proposed_reads": [{{"source_hint": "<document/exhibit/schedule name, if stated>", "section_hint": "<section/page/clause to read next>", "reason": "<why this referenced material matters>", "target_ids": ["<target ids this would help, if known>"]}}]}}
 
@@ -192,6 +199,7 @@ Rules:
 - Dense term-bearing text (policy declarations, schedules, fee tables, defined-term lists) demands EVERY term: every limit, sublimit, deductible, retention, date, exclusion, endorsement, and amount — completeness over brevity.
 - proposed_targets only for genuinely new material questions, not restatements. A target must be a QUESTION answerable from the sources or web search — advice or actions for the client ("negotiate X", "obtain Y") are claims (recommendation/gap), never targets.
 - evidence must be copied verbatim from the document. It is used to locate the source span; do not paraphrase it.
+{_ANCHOR_RULE}
 - proposed_reads are for explicit cross-references or clearly missing referenced materials, e.g. "Section 8.3", "Exhibit B", "Schedule 2.1". Do not propose generic extra research.
 - proposed_reads should be few and high-value; omit them if no specific referenced source/section is visible."""
 
@@ -241,13 +249,14 @@ DOCUMENT: {source.name}
 ---
 
 Return JSON with ONLY claims not already covered above. Same schema:
-{{"claims": [{{"kind": "observation", "content": "<missed fact>", "section": "<section>", "evidence": "<verbatim quote>", "confidence": 0.0-1.0}}]}}
+{{"claims": [{{"kind": "observation", "content": "<missed fact>", "section": "<section>", "evidence": "<verbatim quote>", {_ANCHOR_FIELD}, "confidence": 0.0-1.0}}]}}
 
 Rules:
 - Only return facts genuinely missing from the list above.
 - Focus on specific numbers, dates, amounts, parties, terms, conditions that were skipped.
 - Do not rephrase or duplicate existing claims.
-- evidence must be copied verbatim from the document."""
+- evidence must be copied verbatim from the document.
+{_ANCHOR_RULE}"""
 
     parsed = call_json(caller, board, prompt, kind="read_completeness", max_tokens=16384)
     comp_result = _ingest_claims(
@@ -580,25 +589,16 @@ def _run_verify(action: dict, board: Board, caller) -> dict:
 
     blocks = []
     for c in claims:
-        evidence_context = ""
-        cited = c
-        src = board.source_of(c)
-        if src is None:
-            supports = (board.find_claim(r) for r in c.support_refs)
-            cited, src = next(((s, board.source_of(s)) for s in supports
-                               if s is not None and board.source_of(s) is not None), (c, None))
-        if src is not None and src.kind == "document":
-            evidence_context = resolve_section_text(
-                src.text(), src.section_index(), cited.source_section or "",
-                max_chars=_VERIFY_CHARS,
-            )
-        elif src is not None:  # a page has no reliable headings: show what surrounds the quote
-            middle = sum(cited.source_span) // 2 if cited.source_span else 0
-            start = max(0, middle - _VERIFY_CHARS // 2)
-            evidence_context = src.text()[start:start + _VERIFY_CHARS]
+        # A conclusion needs the text of every source beneath it, however many
+        # conclusions lie between; the same passage is shown once.
+        cited = list(dict.fromkeys(
+            (source.id, source.label, _cited_text(source, s))
+            for s in board.lineage(c) if (source := board.source_of(s)) is not None))
+        evidence_context = "\n\n".join(
+            (f"[{label}]\n" if len(cited) > 1 else "") + text for _, label, text in cited)
         support_text = "\n".join(
             f"  support {s.id}: {s.content} | evidence: {s.evidence}"
-            for s in (board.find_claim(r) for r in c.support_refs) if s
+            for s in (board.find_claim(r) for r in c.parents) if s
         )
         blocks.append(
             f"CLAIM {c.id} [{c.kind}]: {c.content}\n{support_text}\n"
@@ -618,6 +618,7 @@ Return JSON:
     asked = {c.id: c for c in claims}
     verdicts: dict[str, bool] = {}
     ignored = []
+    reopened = 0
     answers = parsed.get("verdicts")
     for v in answers if isinstance(answers, list) else []:
         if not isinstance(v, dict):
@@ -630,7 +631,13 @@ Return JSON:
             continue
         if verdicts.get(claim_id) is False:
             continue  # contradictory answers: the refutation stands
-        verdicts[claim_id] = claim.verified = verdict
+        if not verdict:
+            reopened += len(board.invalidate_claim(claim_id)["targets"])
+        elif not board.confirm_claim(claim_id):
+            ignored.append({"claim_id": claim_id, "verified": "True",
+                            "reason": "a claim it rests on no longer holds"})
+            continue
+        verdicts[claim_id] = verdict
         try:
             confidence = float(v.get("confidence", claim.confidence))
         except (TypeError, ValueError):
@@ -643,7 +650,19 @@ Return JSON:
     if disputed:
         board.log("claims_disputed", f"failed verification: {', '.join(disputed)}",
                   detail={"claim_ids": disputed})
-    return {"verified": len(verdicts), "disputed": len(disputed)}
+    out = {"verified": len(verdicts), "disputed": len(disputed)}
+    return out | {"reopened": reopened} if reopened else out
+
+
+def _cited_text(source: Source, claim: Claim) -> str:
+    """The part of a source that a claim taken from it can be checked against."""
+    if source.kind == "document":
+        return resolve_section_text(source.text(), source.section_index(), claim.source_section or "",
+                                    max_chars=_VERIFY_CHARS)
+    # A page has no reliable headings: show what surrounds the quote.
+    middle = sum(claim.source_span) // 2 if claim.source_span else 0
+    start = max(0, middle - _VERIFY_CHARS // 2)
+    return source.text()[start:start + _VERIFY_CHARS]
 
 
 def _verdict(value) -> bool | None:
@@ -653,6 +672,92 @@ def _verdict(value) -> bool | None:
     if isinstance(value, str):
         return {"true": True, "pass": True, "false": False, "fail": False}.get(value.strip().lower())
     return None
+
+
+def _confidence(value) -> float | None:
+    """A stated confidence from 0 to 1, or None if it is anything else."""
+    if isinstance(value, bool) or not isinstance(value, (int, float, str)):
+        return None
+    try:
+        number = float(value)
+    except (ValueError, OverflowError):
+        return None
+    return number if 0 <= number <= 1 else None  # NaN is not in the range either
+
+
+# --- RECONCILE ---
+
+def _run_reconcile(action: dict, board: Board, caller) -> dict:
+    """Draw one conclusion from claims about the same thing in different places.
+
+    Their pairs count as reconciled only once that conclusion is on the board.
+    """
+    def refuse(reason: str) -> dict:
+        board.log("reconcile_refused", reason, detail={"claim_ids": action.get("claim_ids")})
+        return {"reconcile_refused": 1}
+
+    claim_ids, target_ids = action.get("claim_ids"), action.get("target_ids") or []
+    for ids in (claim_ids, target_ids):
+        if not isinstance(ids, list) or not all(isinstance(i, str) for i in ids):
+            return refuse("claim_ids and target_ids must be lists of ids")
+    if refusal := board.reconcile_refusal(claim_ids, target_ids):
+        return refuse(refusal)
+
+    claims = [board.find_claim(cid) for cid in claim_ids]
+    targets = [t for t in board.targets
+               if t.id in target_ids or any(t.id in c.target_refs for c in claims)]
+    anchors = [a for a in claims[0].anchors if all(a in c.anchors for c in claims)]
+    cards = []
+    for c in claims:
+        sources = [board.find_source(sid) for sid in sorted(board.independent_sources(c))]
+        cards.append("\n".join([
+            f"CLAIM {c.id} [{c.kind}, confidence {c.confidence:.2f}, "
+            f"{'verified' if c.verified else 'not verified'}]: {c.content}",
+            f"  evidence: {c.evidence or '(none quoted)'}",
+            f"  source: {'; '.join(s.label for s in sources if s) or '(none)'}"
+            + (f", section {c.source_section}" if c.source_section else ""),
+            f"  serves questions: {', '.join(c.target_refs) or '(none)'}",
+        ]))
+
+    prompt = f"""You are reconciling claims about the same thing that were found in different places and never compared.
+
+OVERALL TASK:
+{board.instruction}
+
+WHAT THEY SHARE: {', '.join(anchors)}
+
+QUESTIONS THEY SERVE:
+{chr(10).join(f'{t.id} [{t.materiality}] {t.need}' for t in targets) or '(none yet)'}
+
+CLAIMS:
+{chr(10).join(cards)}
+
+State in one self-contained claim what follows from them TOGETHER that none of them says alone: that they confirm, contradict, qualify or complete each other, with the exact values from each side. If they merely share a name, say so.
+
+Return JSON:
+{{"claim": {{"kind": "{'|'.join(_RECONCILE_KINDS)}", "content": "<the conclusion, naming the sources it compares>", "confidence": 0.0-1.0}}}}"""
+
+    parsed = call_json(caller, board, prompt, kind="reconcile", max_tokens=16384)
+    answer = parsed.get("claim") if isinstance(parsed, dict) else None
+    content = answer.get("content") if isinstance(answer, dict) else None
+    if not isinstance(content, str) or not content.strip() or answer.get("kind") not in _RECONCILE_KINDS:
+        return refuse("the answer has no usable claim")
+    confidence = _confidence(answer.get("confidence", 0.6))
+    if confidence is None:
+        return refuse("the answer has a malformed confidence")
+    claim = Claim(
+        kind=answer["kind"], content=content.strip(),
+        support_refs=list(claim_ids), derived_from=list(claim_ids),
+        target_refs=[t.id for t in targets], anchors=anchors,
+        confidence=max(0.05, min(0.98, confidence)),
+        iteration=board.iteration, created_by=f"reconcile:{action.get('_id', '')}",
+    )
+    if refusal := board.commit_reconciliation(claim, claim_ids):
+        return refuse(refusal)
+    board.log("reconcile", f"{claim.id} from {', '.join(claim_ids)}", detail={
+        "claim_id": claim.id, "claim_ids": claim_ids, "anchors": anchors,
+        "source_ids": sorted(board.independent_sources(claim))})
+    return {"claims": 1, "reconciled": 1}
 
 
 # --- quote matching ---
@@ -983,7 +1088,9 @@ def _ingest_claims(parsed, board: Board, *, source: Source | None,
             evidence=stored_evidence,
             source_span=source_span,
             support_refs=support,
+            derived_from=list(dict.fromkeys(support)) if source is None else [],
             target_refs=list(bind_to or []),
+            anchors=normalize_anchors(item.get("anchors")),
             confidence=conf,
             iteration=board.iteration,
             created_by=created_by,
@@ -1117,11 +1224,12 @@ DOCUMENT: {src.name}
 ---
 
 Return JSON:
-{{"claims": [{{"kind": "observation", "content": "<the fact, specific and self-contained>", "section": "<section/heading it came from>", "evidence": "<short exact quote copied verbatim from the document>", "confidence": 0.0-1.0}}]}}
+{{"claims": [{{"kind": "observation", "content": "<the fact, specific and self-contained>", "section": "<section/heading it came from>", "evidence": "<short exact quote copied verbatim from the document>", {_ANCHOR_FIELD}, "confidence": 0.0-1.0}}]}}
 
 Rules:
 - Extract every fact relevant to the questions above, plus clearly material facts for the task. Atomic claims — one fact each.
 - evidence must be copied verbatim from the document; it locates the source span. Never paraphrase it, never include a number that does not appear in the quoted text.
+{_ANCHOR_RULE}
 - If the document holds nothing relevant, return {{"claims": []}} — an empty list is a valid answer.
 - No proposals, no recommendations, no new questions — observations grounded in this document only."""
 

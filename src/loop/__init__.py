@@ -8,6 +8,7 @@ targets with a recorded stop reason — never a silent timer expiry.
 """
 from __future__ import annotations
 
+import json
 import os
 import time
 from dataclasses import dataclass, field
@@ -41,6 +42,23 @@ REFRAME_ITERATIONS = tuple(
 AUDIT_EVERY = int(os.getenv("LOOP_AUDIT_EVERY", "3"))
 
 
+# Optional signals the loop can compute on its board. They cost nothing and
+# permit nothing: web search and tools have their own switches.
+UTILITIES = ("cross_silo",)
+
+
+def parse_utilities(raw: str) -> tuple[str, ...]:
+    """Comma-separated utility names; ``none`` turns all of them off."""
+    names = [n for n in (part.strip().lower() for part in raw.split(",")) if n]
+    if names == ["none"]:
+        return ()
+    unknown = [n for n in names if n not in UTILITIES]
+    if unknown or not names:
+        raise ValueError(f"unknown utilities {', '.join(unknown) or raw!r}; "
+                         f"choose from {', '.join(UTILITIES)}, or none")
+    return tuple(dict.fromkeys(names))
+
+
 def _env_flag(name: str, default: bool, fallback: str = "") -> bool:
     raw = (os.getenv(name) or (os.getenv(fallback) if fallback else "") or "").strip().lower()
     return default if not raw else raw in ("1", "true", "yes", "on")
@@ -52,6 +70,8 @@ class LoopConfig:
 
     ``smart_every``: 0 gives every iteration to the smart caller; N gives it
     the first and every Nth iteration, and the worker the others.
+    ``enabled_utilities``: which of ``UTILITIES`` run; no name in it can
+    enable web search or a tool.
     ``extra``: ``token_budget`` overrides the run's token budget.
     """
     max_iterations: int = 12
@@ -60,11 +80,17 @@ class LoopConfig:
     verify_claims: bool = True
     max_output_tokens: int = 8192
     smart_every: int = 0
+    enabled_utilities: tuple[str, ...] = UTILITIES
     extra: dict[str, Any] = field(default_factory=dict)
 
     @classmethod
-    def from_env(cls) -> "LoopConfig":
+    def from_env(cls, *, enabled_utilities: tuple[str, ...] | None = None) -> "LoopConfig":
+        """The environment's configuration; a given argument wins over its variable."""
+        if enabled_utilities is None:
+            raw = os.getenv("IRYS_UTILITIES", "").strip()
+            enabled_utilities = parse_utilities(raw) if raw else cls.enabled_utilities
         return cls(
+            enabled_utilities=tuple(enabled_utilities),
             max_iterations=int(os.getenv("LOOP_MAX_ITERATIONS") or cls.max_iterations),
             web_search_enabled=_env_flag("IRYS_WEB_SEARCH", cls.web_search_enabled, "SWARM_WEB_SEARCH"),
             allow_bulk_admission=_env_flag("LOOP_BULK_ADMISSION", cls.allow_bulk_admission),
@@ -153,6 +179,8 @@ def _checked_deliverables(deliverables: Any) -> dict[str, str]:
         if (not isinstance(filename, str) or not filename.strip() or path.anchor
                 or ".." in path.parts or PurePosixPath(filename).is_absolute()):
             raise ValueError(f"deliverable {filename!r} is not a file inside the output directory")
+        if path.parts[0].rstrip(" .").lower() == "loop":  # Windows drops trailing dots and spaces
+            raise ValueError(f"deliverable {filename!r} is in loop/, which holds the run's own artifacts")
     return dict(deliverables)
 
 
@@ -202,19 +230,68 @@ def _result(board: Board, texts: dict[str, str], citations: list[dict[str, Any]]
             "cost_usd": board.cost_usd if known else None,
             "wall_seconds": round(time.monotonic() - started, 3),
         },
-        "receipt": {
-            "stop_reason": board.stop_reason,
-            "sources": len(board.sources),
-            "sources_read": sum(1 for s in board.sources if s.read_status == "read"),
-            "claims": len(board.claims),
-            "targets": {status: sum(1 for t in board.targets if t.status == status)
-                        for status in ("open", "closed", "waived", "blocked")},
-            "tool_calls": len(board.observations),
-            "source_exclusions": list(board.metadata.get("source_exclusions") or []),
-            "metered_tokens": board.total_tokens_used,  # a lower bound if a call was unmetered
-            "unmetered_calls": board.unmetered_calls,
-        },
+        "receipt": _receipt(board),
     }
+
+
+def _receipt(board: Board) -> dict[str, Any]:
+    """What the run did, from the board alone. Unknown usage is None, never 0."""
+    known = board.usage_known
+    checked = [c for c in board.claims if c.active and c.verified]
+    _, unlinked = board.unlinked_bridges(limit=0)
+    return {
+        "stop_reason": board.stop_reason,
+        "iterations": board.iteration,
+        "sources_registered": len(board.sources),
+        "sources_read": sum(1 for s in board.sources if s.read_status == "read"),
+        # Distinct sources behind the claims that passed verification.
+        "sources_verified": len(frozenset().union(*map(board.independent_sources, checked))),
+        "claims": len(board.claims),
+        "claims_verified": len(checked),
+        "targets": {status: sum(1 for t in board.targets if t.status == status)
+                    for status in ("open", "closed", "waived", "blocked")},
+        "targets_reopened": list(dict.fromkeys(
+            e.detail["target_id"] for e in board.events if e.kind == "reopen")),
+        "bridges_unlinked": unlinked,
+        "pairs_reconciled": len(board.reconciled_pairs),
+        "constraints": list(board.constraints),
+        "utilities_enabled": list(board.metadata["enabled_utilities"]),
+        "web_search_enabled": board.allows("search"),
+        "tool_calls": [{"server": o["server"], "name": o["name"], "ok": o["ok"]}
+                       for o in board.observations],
+        "source_exclusions": list(board.metadata.get("source_exclusions") or []),
+        "usage_known": known,
+        "tokens_total": board.total_tokens_used if known else None,
+        "cost_usd": board.cost_usd if known else None,
+        "metered_tokens": board.total_tokens_used,  # a lower bound if a call was unmetered
+        "unmetered_calls": board.unmetered_calls,
+    }
+
+
+RECEIPT_FILES = ("receipt.json", "receipt.md")
+
+
+def _write_receipt(receipt: dict[str, Any], output_dir: Path) -> None:
+    """The one writer of receipts. ``loop/`` can hold no deliverable."""
+    def shown(value: Any) -> str:
+        if value is None:
+            return "unknown"
+        if isinstance(value, bool):
+            return "yes" if value else "no"
+        if isinstance(value, dict):
+            return ", ".join(f"{k} {v}" for k, v in value.items())
+        if isinstance(value, list):
+            return "; ".join(
+                f"{v['server']}/{v['name']} {'ok' if v['ok'] else 'failed'}" if isinstance(v, dict) else str(v)
+                for v in value) or "none"
+        return str(value) or "none"
+
+    folder = output_dir / "loop"
+    folder.mkdir(parents=True, exist_ok=True)
+    as_json, as_text = (folder / name for name in RECEIPT_FILES)
+    as_json.write_text(json.dumps(receipt, indent=2, default=str), encoding="utf-8")
+    lines = [f"- {key.replace('_', ' ').capitalize()}: {' '.join(shown(value).split())}" for key, value in receipt.items()]
+    as_text.write_text("# Run receipt\n\n" + "\n".join(lines) + "\n", encoding="utf-8")
 
 
 def run_loop(task: Task, worker_caller: ModelCaller, smart_caller: ModelCaller | None = None, *,
@@ -225,8 +302,8 @@ def run_loop(task: Task, worker_caller: ModelCaller, smart_caller: ModelCaller |
     worker_caller: runs the read, search, bind and verify executors.
     smart_caller: runs seed, triage, controller, maintenance and analyze.
     utilities: tools the operator allows; the caller opens and closes them.
-    output_dir: where deliverables and the ``loop/`` artifacts go; without it
-        nothing is written.
+    output_dir: where deliverables go, and under ``loop/`` the run's own
+        artifacts, receipt included; without it nothing is written.
     Further keywords: ``synthesis_caller`` (seed and synthesis, default smart)
     and ``audit_caller`` (periodic audit, default synthesis).
 
@@ -249,6 +326,7 @@ def run_loop(task: Task, worker_caller: ModelCaller, smart_caller: ModelCaller |
     metadata["deliverables"] = _checked_deliverables(task.deliverables or metadata.get("deliverables"))
     metadata["web_search_enabled"] = config.web_search_enabled
     metadata["verify_claims"] = config.verify_claims
+    metadata["enabled_utilities"] = list(config.enabled_utilities)
     board = Board(
         instruction=task.instruction,
         metadata=metadata,
@@ -257,6 +335,9 @@ def run_loop(task: Task, worker_caller: ModelCaller, smart_caller: ModelCaller |
         utilities=utilities,
         max_output_tokens=config.max_output_tokens,
     )
+    if output_dir:  # a run that fails must not leave the receipt of an earlier one
+        for name in RECEIPT_FILES:
+            (Path(output_dir) / "loop" / name).unlink(missing_ok=True)
     for doc in task.documents:
         _, added = board.register_source(Source(
             id=doc.id, name=doc.name, path=doc.name, size_bytes=doc.size_bytes, _doc=doc,
@@ -350,6 +431,7 @@ def run_loop(task: Task, worker_caller: ModelCaller, smart_caller: ModelCaller |
             or resolved_delta > 0
             or action_summary.get("claims", 0) > 0
             or action_summary.get("new_observations", 0) > 0
+            or action_summary.get("reopened", 0) > 0
         )
         quiet_rounds = 0 if semantic_progress else quiet_rounds + 1
 
@@ -465,4 +547,7 @@ def run_loop(task: Task, worker_caller: ModelCaller, smart_caller: ModelCaller |
     texts = synthesize(synth, board, plan, repair_caller=smart)
     texts, citations = _finish_outputs(board, texts)
     write_final_state(board)
-    return _result(board, texts, citations, started)
+    result = _result(board, texts, citations, started)
+    if output_dir:
+        _write_receipt(result["receipt"], Path(output_dir))
+    return result

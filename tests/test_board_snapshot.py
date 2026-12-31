@@ -360,6 +360,26 @@ class TestMigration:
         with pytest.raises(ValueError, match="corrupt"):
             Board.from_dict({**_make_board().to_dict(), **change})
 
+    @pytest.mark.parametrize("strict", [True, False])
+    @pytest.mark.parametrize("change", [
+        *({"instruction": v} for v in (None, 5, ["x"], {"a": 1})),
+        *({"cost_usd": v} for v in (True, False, float("nan"), float("inf"), -float("inf"), "1.5", 10 ** 400)),
+        *({"cost_by_model": {"m1": {"input": v}}} for v in (True, float("nan"), float("inf")))])
+    def test_instruction_and_costs_are_not_coerced(self, change, strict):
+        with pytest.raises(ValueError, match="corrupt"):
+            Board.from_dict({**_make_board().to_dict(), **change}, strict=strict)
+
+    @pytest.mark.parametrize("cost", [None, 0, 1.25])
+    def test_valid_cost_survives(self, cost):
+        assert Board.from_dict({**_make_board().to_dict(), "cost_usd": cost}).cost_usd == cost
+
+    @pytest.mark.parametrize("source_id", ["", "   "])
+    def test_empty_source_id_rejected(self, source_id):
+        data = _make_board().to_dict()
+        data["claims"][0]["source_id"] = source_id
+        with pytest.raises(ValueError, match="corrupt.*source_id"):
+            Board.from_dict(data)
+
     def test_missing_part_and_non_object_rejected(self):
         data = _make_board().to_dict()
         del data["claims"]

@@ -29,6 +29,20 @@ def _model_spec(explicit: str | None, *names: str) -> str | None:
     return None
 
 
+def _add_utilities(command: argparse.ArgumentParser) -> None:
+    command.add_argument(
+        "--utilities", metavar="NAMES",
+        help="Comma-separated loop utilities (cross_silo), or none; overrides IRYS_UTILITIES. "
+             "Never enables web search or tools",
+    )
+
+
+def _utilities(args) -> tuple[str, ...] | None:
+    from .loop import parse_utilities
+
+    return None if args.utilities is None else parse_utilities(args.utilities)
+
+
 def _parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(prog="irys", description="Stateful document analysis")
     sub = parser.add_subparsers(dest="command", required=True)
@@ -45,12 +59,14 @@ def _parser() -> argparse.ArgumentParser:
         help="Accepted for compatibility; the loop has no reviewer stage",
     )
     ask.add_argument("--verbose", "-v", action="store_true")
+    _add_utilities(ask)
 
     run = sub.add_parser("run", help="Run one task directory")
     run.add_argument("task_dir", type=Path)
     run.add_argument("--output", "-o", type=Path, default=Path("results"))
     run.add_argument("--worker-model")
     run.add_argument("--synthesis-model")
+    _add_utilities(run)
 
     score = sub.add_parser("score", help="Score every completed task in a batch")
     score.add_argument("results_dir", type=Path)
@@ -107,6 +123,7 @@ def _cmd_ask(args) -> int:
     from .models import Task
     from .providers import make_caller
 
+    config = LoopConfig.from_env(enabled_utilities=_utilities(args))
     docs_path = args.docs.expanduser().resolve()
     if not docs_path.exists():
         print(f"Error: {docs_path} does not exist", file=sys.stderr)
@@ -143,7 +160,7 @@ def _cmd_ask(args) -> int:
     started = time.perf_counter()
     result = run_loop(
         task, worker, smart_caller=smart,
-        config=LoopConfig.from_env(), output_dir=args.output,
+        config=config, output_dir=args.output,
     )
     content = result.get("answer") or ""
     if not content:
@@ -178,6 +195,7 @@ def _cmd_run(args) -> int:
         args.task_dir, args.output,
         worker_model=args.worker_model,
         synthesis_model=args.synthesis_model,
+        enabled_utilities=_utilities(args),
     )
     if result.error:
         print(f"FAILED: {result.error}", file=sys.stderr)

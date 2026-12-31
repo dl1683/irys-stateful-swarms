@@ -72,10 +72,6 @@ class LoopEvalAdapter:
         result = run_loop(
             task, worker, smart_caller=smart, config=config, output_dir=state_dir
         )
-        (state_dir / "receipt.json").write_text(
-            json.dumps(result.get("receipt") or {}, indent=2, default=str),
-            encoding="utf-8",
-        )
         answer = result.get("answer") or ""
         files = dict(result.get("files") or {})
         if files:

@@ -147,7 +147,8 @@ def test_local_adapter_rejects_external_docs_unless_explicitly_allowed(tmp_path)
     assert [document.name for document in tasks[0].generation.documents] == ["source.txt"]
 
 
-def test_loop_adapter_separates_state_and_deliverables(tmp_path, monkeypatch):
+@pytest.mark.parametrize("writes_receipt", [True, False])
+def test_loop_adapter_separates_state_and_deliverables(tmp_path, monkeypatch, writes_receipt):
     captured = {}
 
     def fake_loop(task, worker, smart_caller=None, **kwargs):
@@ -155,6 +156,9 @@ def test_loop_adapter_separates_state_and_deliverables(tmp_path, monkeypatch):
         captured["state_dir"] = state_dir
         (state_dir / "loop").mkdir(parents=True)
         (state_dir / "loop" / "board_snapshot.json").write_text("internal")
+        if writes_receipt:
+            (state_dir / "loop" / "receipt.json").write_text('{"stop_reason": "complete"}')
+            (state_dir / "loop" / "receipt.md").write_text("# Run receipt\n")
         report = state_dir / "report.md"
         report.write_text("submitted report")
         return {
@@ -178,7 +182,12 @@ def test_loop_adapter_separates_state_and_deliverables(tmp_path, monkeypatch):
     assert (run_dir / "output" / "report.md").read_text() == "submitted report"
     assert result["files"] == {"report.md": str(run_dir / "output" / "report.md")}
     assert (run_dir / "state" / "loop" / "board_snapshot.json").is_file()
-    assert (run_dir / "state" / "receipt.json").is_file()
+    # The loop is the one writer of receipts: the adapter neither adds nor changes one.
+    receipts = {p.name: p.read_text() for p in (run_dir / "state" / "loop").glob("receipt.*")}
+    assert receipts == ({"receipt.json": '{"stop_reason": "complete"}', "receipt.md": "# Run receipt\n"}
+                        if writes_receipt else {})
+    assert result["receipt"] == {"stop_reason": "complete"}
+    assert not (run_dir / "state" / "receipt.json").exists()
     assert not (run_dir / "output" / "loop").exists()
     assert not (run_dir / "output" / "stale.md").exists()
     assert not (run_dir / "output" / "stale").exists()
