@@ -440,3 +440,36 @@ def test_part_of_a_figure_is_not_the_figure(content, evidence):
 def test_whole_figure_is_admitted(content, evidence):
     board = _board_with_doc(FIGURES)
     assert _ingest(board, [_claim(content, evidence)], FIGURES)["claims"] == 1
+
+
+# --- where a text is cut into chunks -------------------------------------------
+
+@pytest.mark.parametrize("text, chunks", [
+    ("x" * 92 + "\n$1,250,000 is due\n", ["x" * 92 + "\n", "$1,250,000 is due\n"]),  # after a line
+    ("x" * 91 + "\ny $1,250,000 is due", ["x" * 91 + "\n", "y $1,250,000 is due"]),    # rather than a word
+    ("x" * 92 + " $1,250,000 is due", ["x" * 92 + " ", "$1,250,000 is due"]),          # after a word
+    ("x" * 50 + "\n" + "y" * 100, ["x" * 50 + "\n" + "y" * 49, "y" * 51]),             # not far from the limit
+    ("x" * 92 + "\nthe end", ["x" * 92 + "\nthe end"]),                                # it fits
+])
+def test_text_is_cut_between_lines_or_words(monkeypatch, text, chunks):
+    monkeypatch.setattr("src.loop.actions._CHUNK_CHARS", 100)
+    jobs = [job for _, job in _read_jobs({"source_id": "s0"}, _board_with_doc(text))]
+    assert [job["chunk"] for job in jobs] == chunks
+    assert [text[job["chunk_start"]:job["chunk_end"]] for job in jobs] == chunks
+    assert [(job["chunk_no"], job["chunks_total"]) for job in jobs] == [
+        (n, len(chunks)) for n in range(1, len(chunks) + 1)]
+
+
+@pytest.mark.parametrize("content, evidence, admitted", [
+    ("The fee is $1,250,000", "fee $1,250,000 at closing", 1),
+    ("The fee is $50,000", "50,000 at closing", 0),
+])
+def test_cut_does_not_make_another_figure(monkeypatch, content, evidence, admitted):
+    monkeypatch.setattr("src.loop.actions._CHUNK_CHARS", 100)
+    text = "x" * 91 + "\nfee $1,250,000 at closing\n"  # character 100 is inside the figure
+    board = _board_with_doc(text)
+    claims = 0
+    for _, job in _read_jobs({"source_id": "s0"}, board):
+        claims += _ingest_claims({"claims": [_claim(content, evidence)]}, board, source=job["source"],
+                                 created_by="test", span_text=job["chunk"], span_start=job["chunk_start"])["claims"]
+    assert claims == admitted
