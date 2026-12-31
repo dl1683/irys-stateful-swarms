@@ -14,6 +14,7 @@ import {
 } from "./store.js";
 import type { Blackboard, BlackboardRecord, StoreError } from "./types.js";
 import { renderBlackboardExportHtml } from "./render/html.js";
+import { httpSpecialist, resolveEntities } from "./entity.js";
 
 const VERSION = "1.0.0";
 const server = new McpServer(
@@ -324,6 +325,23 @@ server.tool(
     } catch (error) { return failure(error); }
   },
 );
+
+// Opt-in: the default tool list is unchanged unless this is set.
+if (process.env.BLACKBOARD_ENTITY_RESOLUTION === "1") {
+  server.tool(
+    "entity_resolution",
+    "Read-only: flag party names that look like one person spelled differently, or different people spelled alike.",
+    { blackboard_id: z.string(), names: z.array(z.string().max(100)).max(50).optional() },
+    async ({ blackboard_id, names }) => {
+      try {
+        const board = requiredBoard(blackboard_id);
+        const url = process.env.ENTITY_MODEL_URL;
+        const report = await resolveEntities(board, names, url ? httpSpecialist(url) : undefined);
+        return success({ blackboard_id, revision: board.revision, ...report });
+      } catch (error) { return failure(error); }
+    },
+  );
+}
 
 async function main() {
   await server.connect(new StdioServerTransport());

@@ -118,3 +118,7 @@ The server resolves its project directory from `BLACKBOARD_PROJECT_DIR`, `CLAUDE
 ## License
 
 MIT
+
+## Optional: party-name check
+
+Set `BLACKBOARD_ENTITY_RESOLUTION=1` to add the read-only `entity_resolution` tool. It compares names taken from `person:`/`party:` anchors, honorific or `Name:` mentions, and an optional `names` argument, and reports likely false splits, pairs that need proof, and false-merge risks. Set `ENTITY_MODEL_URL` to an OpenAI-compatible server to let a model make "same" answers more cautious. Name pairs are sent to that server. Example: `node examples/entity-resolution/trace.mjs` after `npm run build`.

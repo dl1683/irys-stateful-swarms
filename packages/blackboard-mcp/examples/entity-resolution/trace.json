@@ -1,0 +1,63 @@
+{
+ "before": {
+  "tool_available": false,
+  "name_warnings": "none: the board stores names as free text and does not compare them"
+ },
+ "after": {
+  "tool_available": true,
+  "names": [
+   "लक्ष्मी देवी",
+   "Amit Sharma",
+   "Laxmi Devi",
+   "R. Kumar",
+   "Lakshmi Devi",
+   "S. Kumar",
+   "Sumit Sharma"
+  ],
+  "false_splits": [
+   {
+    "a": "लक्ष्मी देवी",
+    "b": "Laxmi Devi",
+    "record_ids": [
+     "r1",
+     "r2"
+    ]
+   },
+   {
+    "a": "लक्ष्मी देवी",
+    "b": "Lakshmi Devi",
+    "record_ids": [
+     "r1",
+     "r3"
+    ]
+   },
+   {
+    "a": "Laxmi Devi",
+    "b": "Lakshmi Devi",
+    "record_ids": [
+     "r2",
+     "r3"
+    ]
+   }
+  ],
+  "needs_proof": [],
+  "false_merge_risks": [
+   {
+    "a": "Amit Sharma",
+    "b": "Sumit Sharma",
+    "record_ids": [
+     "r1",
+     "r4"
+    ]
+   },
+   {
+    "a": "R. Kumar",
+    "b": "S. Kumar",
+    "record_ids": [
+     "r2",
+     "r3"
+    ]
+   }
+  ]
+ }
+}

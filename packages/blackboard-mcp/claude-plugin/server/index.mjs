@@ -21890,6 +21890,135 @@ input{box-sizing:border-box;width:100%;padding:12px;margin:18px 0;border:1px sol
   return { html, counts: { nodes: board.records.length, edges } };
 }
 
+// src/entity.ts
+var VOWELS = { 5: "a", 6: "aa", 7: "i", 8: "ii", 9: "u", 10: "uu", 11: "ri", 14: "e", 15: "e", 16: "ai", 18: "o", 19: "o", 20: "au" };
+var CONSONANTS = "k kh g gh n ch chh j jh n t th d dh n t th d dh n n p ph b bh m y r r l l l v sh sh s h".split(" ");
+var MATRAS = { 62: "aa", 63: "i", 64: "ii", 65: "u", 66: "uu", 67: "ri", 70: "e", 71: "e", 72: "ai", 74: "o", 75: "o", 76: "au" };
+var SIGNS = { 1: "n", 2: "n", 3: "h", 112: "n" };
+function romanize(word) {
+  let out = "";
+  let pending = false;
+  let indoAryan = false;
+  for (const ch of word.normalize("NFD")) {
+    const cp = ch.codePointAt(0);
+    if (cp < 2304 || cp > 3455) {
+      out += (pending ? "a" : "") + ch;
+      pending = false;
+      continue;
+    }
+    indoAryan = cp < 2816;
+    const at = cp & 127;
+    if (at === 60) continue;
+    if (at === 77) {
+      pending = false;
+      continue;
+    }
+    if (MATRAS[at]) {
+      out += MATRAS[at];
+      pending = false;
+      continue;
+    }
+    if (pending) out += "a";
+    pending = at >= 21 && at <= 57;
+    out += pending ? CONSONANTS[at - 21] : VOWELS[at] ?? SIGNS[at] ?? "";
+  }
+  return out + (pending && !(indoAryan && out.length > 2) ? "a" : "");
+}
+var HONORIFICS = /^(mr|mrs|ms|smt|shrimati|dr|श्रीमती)\.?$/i;
+function nameTokens(name) {
+  return name.split(/[\s.]+/u).filter((t) => t && !HONORIFICS.test(t)).map((t) => romanize(t).toLowerCase().replace(/[^a-z]/g, "")).filter(Boolean);
+}
+var strictKey = (t) => t.replace(/x/g, "ksh").replace(/ee|ii/g, "i").replace(/oo|uu/g, "u").replace(/aa/g, "a").replace(/w/g, "v").replace(/(.)\1+/g, "$1").replace(/y$/, "i");
+var looseKey = (t) => strictKey(t).replace(/sh/g, "s").replace(/([tdbgkjp])h/g, "$1").replace(/ph|f/g, "p").replace(/z/g, "j");
+function distance(a, b) {
+  let row = Array.from({ length: b.length + 1 }, (_, i) => i);
+  for (let i = 1; i <= a.length; i++) {
+    const next = [i];
+    for (let j = 1; j <= b.length; j++) next[j] = Math.min(row[j] + 1, next[j - 1] + 1, row[j - 1] + (a[i - 1] === b[j - 1] ? 0 : 1));
+    row = next;
+  }
+  return row[b.length];
+}
+function compareNames(a, b) {
+  const x = nameTokens(a), y = nameTokens(b);
+  if (!x.length || !y.length) return "unrelated";
+  if (strictKey(x.join("")) === strictKey(y.join(""))) return "same_party_likely";
+  if (x.length !== y.length) {
+    const [short, long] = x.length < y.length ? [x, y] : [y, x];
+    const keys = long.map(looseKey);
+    return short.length > 0 && short.every((t) => keys.includes(looseKey(t))) ? "needs_proof" : "unrelated";
+  }
+  const differing = x.map((t, i) => [t, y[i]]).filter(([p2, q2]) => strictKey(p2) !== strictKey(q2));
+  if (differing.every(([p2, q2]) => looseKey(p2) === looseKey(q2))) return "needs_proof";
+  if (differing.length > 1) return "unrelated";
+  const [p, q] = differing[0];
+  if (p.length === 1 || q.length === 1) {
+    if (p[0] !== q[0]) return x.length > 1 ? "keep_separate" : "unrelated";
+    return "needs_proof";
+  }
+  const close = distance(looseKey(p), looseKey(q)) <= (Math.min(p.length, q.length) > 3 ? 2 : 1);
+  return close ? "keep_separate" : "unrelated";
+}
+var WORD = String.raw`(?:\p{Lu}[\p{L}]*\.?|[\u0900-\u0963\u0971-\u0d7f]+)`;
+var LABELLED = new RegExp(String.raw`(?<![\p{L}\p{M}])(?:Shri|Smt\.?|Mr\.?|Mrs\.?|Ms\.?|Dr\.?|श्रीमती|श्री|(?:Name|Party|नाम)\s*:)[ \t]*(${WORD}(?:[ \t]+${WORD}){0,3})`, "gu");
+function extractNames(board, extra = []) {
+  const seen = /* @__PURE__ */ new Map();
+  const add = (raw, id) => {
+    const name = raw.normalize("NFC").replace(/\s+/g, " ").replace(new RegExp("(\\p{L}{2,})\\.$", "u"), "$1").trim();
+    if (!nameTokens(name).length) return;
+    const ids = seen.get(name) ?? /* @__PURE__ */ new Set();
+    if (id) ids.add(id);
+    seen.set(name, ids);
+  };
+  for (const record2 of board.records) {
+    if (record2.status === "withdrawn") continue;
+    for (const ref of [...record2.anchors, ...record2.target_ids]) {
+      const tagged = /^(?:person|party):(.+)$/i.exec(ref);
+      if (tagged) add(tagged[1].replace(/_/g, " "), record2.id);
+    }
+    for (const match of record2.content.matchAll(LABELLED)) add(match[1], record2.id);
+  }
+  extra.forEach((name) => add(name));
+  return [...seen].map(([name, ids]) => ({ name, record_ids: [...ids] }));
+}
+async function resolveEntities(board, extra = [], specialist) {
+  const names = extractNames(board, extra).slice(0, 200);
+  const false_splits = [], needs_proof = [], false_merge_risks = [];
+  let specialist_errors = 0;
+  for (let i = 0; i < names.length; i++) {
+    for (let j = i + 1; j < names.length; j++) {
+      const a = names[i], b = names[j];
+      let relation = compareNames(a.name, b.name);
+      if (relation === "unrelated") continue;
+      if (relation === "same_party_likely" && specialist) {
+        try {
+          if ((await specialist(a.name, b.name)).trim().toUpperCase() !== "SAME") relation = "needs_proof";
+        } catch {
+          specialist_errors++;
+        }
+      }
+      const pair = { a: a.name, b: b.name, record_ids: [.../* @__PURE__ */ new Set([...a.record_ids, ...b.record_ids])] };
+      (relation === "same_party_likely" ? false_splits : relation === "needs_proof" ? needs_proof : false_merge_risks).push(pair);
+    }
+  }
+  return { names, false_splits, needs_proof, false_merge_risks, specialist_errors };
+}
+function httpSpecialist(url, timeoutMs = 25e3) {
+  return async (a, b) => {
+    const response = await fetch(`${url.replace(/\/$/, "")}/v1/chat/completions`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      signal: AbortSignal.timeout(timeoutMs),
+      body: JSON.stringify({ temperature: 0, max_tokens: 8, messages: [{ role: "user", content: `Do these two names refer to the same person? Answer SAME, DIFFERENT or NEEDS_PROOF.
+A: ${a}
+B: ${b}` }] })
+    });
+    if (!response.ok) throw new Error(`specialist HTTP ${response.status}`);
+    const body = await response.json();
+    return body.choices[0].message.content;
+  };
+}
+
 // src/index.ts
 var VERSION = "1.0.0";
 var server = new McpServer(
@@ -22211,6 +22340,23 @@ server.tool(
     }
   }
 );
+if (process.env.BLACKBOARD_ENTITY_RESOLUTION === "1") {
+  server.tool(
+    "entity_resolution",
+    "Read-only: flag party names that look like one person spelled differently, or different people spelled alike.",
+    { blackboard_id: external_exports.string(), names: external_exports.array(external_exports.string().max(100)).max(50).optional() },
+    async ({ blackboard_id, names }) => {
+      try {
+        const board = requiredBoard(blackboard_id);
+        const url = process.env.ENTITY_MODEL_URL;
+        const report = await resolveEntities(board, names, url ? httpSpecialist(url) : void 0);
+        return success({ blackboard_id, revision: board.revision, ...report });
+      } catch (error2) {
+        return failure(error2);
+      }
+    }
+  );
+}
 async function main() {
   await server.connect(new StdioServerTransport());
 }
