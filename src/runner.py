@@ -48,6 +48,17 @@ def _generation_metadata(task_data: dict, deliverables: dict) -> dict:
     }
 
 
+def make_caller(model: str):
+    """Build a model caller, choosing the provider from the model name."""
+    if model.startswith("claude-"):
+        from .providers.anthropic import AnthropicCaller
+        return AnthropicCaller(model=model)
+    if model.startswith("gpt-") or model.startswith("o3") or model.startswith("o4"):
+        from .providers.openai import OpenAICaller
+        return OpenAICaller(model=model)
+    return GeminiCaller(model=model)
+
+
 def run_single_task(task_dir: Path, output_dir: Path, *,
                     worker_model: str | None = None,
                     synthesis_model: str | None = None,
@@ -83,24 +94,15 @@ def run_single_task(task_dir: Path, output_dir: Path, *,
     s_model = synthesis_model or os.getenv("SWARM_SYNTHESIS_MODEL", "gemini-3.5-flash")
     r_model = os.getenv("SWARM_REVIEWER_MODEL", "gemini-3.5-flash")
 
-    def _make_caller(model: str):
-        if model.startswith("claude-"):
-            from .providers.anthropic import AnthropicCaller
-            return AnthropicCaller(model=model)
-        if model.startswith("gpt-") or model.startswith("o3") or model.startswith("o4"):
-            from .providers.openai import OpenAICaller
-            return OpenAICaller(model=model)
-        return GeminiCaller(model=model)
-
-    worker_caller = _make_caller(w_model)
-    smart_caller = _make_caller(sm_model) if sm_model != w_model else worker_caller
-    synthesis_caller = _make_caller(s_model) if s_model != sm_model else smart_caller
-    reviewer_caller = _make_caller(r_model) if r_model else None
+    worker_caller = make_caller(w_model)
+    smart_caller = make_caller(sm_model) if sm_model != w_model else worker_caller
+    synthesis_caller = make_caller(s_model) if s_model != sm_model else smart_caller
+    reviewer_caller = make_caller(r_model) if r_model else None
 
     audit_model = os.getenv("SWARM_AUDIT_MODEL", "").strip()
     audit_caller = None
     if audit_model:
-        audit_caller = _make_caller(audit_model)
+        audit_caller = make_caller(audit_model)
 
     out_dir = output_dir / task_id.replace("/", os.sep)
     out_dir.mkdir(parents=True, exist_ok=True)

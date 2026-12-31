@@ -45,6 +45,8 @@ class Blackboard:
     token_budget: int = 3_000_000
     started_at: str = ""
     output_dir: str = ""
+    # Sources the user's instruction forbids (urls / domains / titles).
+    source_exclusions: dict = field(default_factory=dict)
 
     def add_tokens_from_last_call(self, tokens: int) -> None:
         """Add tokens and grab model info from the last call_model invocation."""

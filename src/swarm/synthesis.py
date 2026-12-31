@@ -40,6 +40,31 @@ SELECTED_ITEM_SUMMARY_CHARS = int(os.getenv("SWARM_SYNTHESIS_ITEM_SUMMARY_CHARS"
 CLEAN_ASSEMBLED_DELIVERABLE = os.getenv("SWARM_SYNTHESIS_CLEAN_DELIVERABLE", "1") == "1"
 
 
+def _writing_rules() -> str:
+    """Rules shared by every drafting prompt (appended at the end)."""
+    rules = [
+        "",
+        "WRITING RULES:",
+        "- Write in the same language as the TASK instruction.",
+        "- Never invent dates, names, addressees, organisations, reference numbers "
+        "or classification markings that are not in the evidence.",
+        "- State each fact once; be concise and proportionate to the question. "
+        "No padding, no restating the task, no repetition across sections.",
+        "- Write about the subject only: do not narrate the research process, the "
+        "plan, completeness criteria, or how instructions were followed.",
+    ]
+    from .web_search import web_search_enabled
+    if web_search_enabled():
+        rules.append(
+            "- SOURCE CITATIONS: After every sentence, bullet, or table row that "
+            "states a fact taken from a web source, append (Source: <URL>) using "
+            "the exact URL shown as that evidence's source. Never cite internal "
+            "entry IDs such as [e12], and never write a URL that is not shown in "
+            "the evidence."
+        )
+    return "\n".join(rules)
+
+
 def render_entry(e: Entry, max_content: int = 400) -> str:
     """Render an entry with source provenance and evidence."""
     parts = [f"[{e.id}] ({e.type})"]
@@ -67,41 +92,60 @@ def synthesize_deliverable(blackboard: Blackboard, must_include: list[dict],
         total_tokens = 0
         used_sectioned = len(must_include) > SECTION_THRESHOLD
 
-        # If many items, use sectioned synthesis to avoid output truncation
+        # If many items, use sectioned synthesis to avoid output truncation.
+        # In corpus-free research mode, first plan one coherent outline; plan
+        # notes and exact duplicates are then not demanded as report content.
+        outline = None
         if used_sectioned:
-            draft, draft_tokens = _sectioned_synthesis(blackboard, must_include, active, caller)
+            if _research_mode(blackboard):
+                outline, outline_tokens = _plan_outline(blackboard, must_include, caller)
+                total_tokens += outline_tokens
+                if outline:
+                    must_include = outline["retained"]
+            draft, draft_tokens = _sectioned_synthesis(
+                blackboard, must_include, active, caller, outline=outline,
+            )
         else:
             draft, draft_tokens = _draft_synthesis(blackboard, must_include, active, caller)
         total_tokens += draft_tokens
 
-        if not must_include:
-            return draft, total_tokens
+        final = draft
+        if must_include:
+            # Phase 2: Verify — which must_include items are missing from the draft?
+            missing, verify_tokens = _verify_completeness(draft, must_include, blackboard, caller)
+            total_tokens += verify_tokens
 
-        # Phase 2: Verify — which must_include items are missing from the draft?
-        missing, verify_tokens = _verify_completeness(draft, must_include, blackboard, caller)
-        total_tokens += verify_tokens
+            if missing:
+                # Phase 3: Augment — targeted repair for missing items
+                if used_sectioned:
+                    augmented, augment_tokens = _append_missing_items(
+                        draft, missing, active, blackboard, caller,
+                    )
+                else:
+                    augmented, augment_tokens = _augment_draft(
+                        draft, missing, active, blackboard, caller,
+                    )
+                total_tokens += augment_tokens
 
-        if not missing:
-            return draft, total_tokens
+                repaired_map, ph_tokens = _repair_placeholders(
+                    {"deliverable": augmented}, blackboard, caller,
+                )
+                total_tokens += ph_tokens
+                final = repaired_map.get("deliverable", augmented)
 
-        # Phase 3: Augment — targeted repair for missing items
-        if used_sectioned:
-            augmented, augment_tokens = _append_missing_items(
-                draft, missing, active, blackboard, caller,
+        # Sectioned drafts have no opening; add a title + summary written
+        # only from the finished text.
+        if outline and final:
+            summary, summary_tokens = _executive_summary(
+                blackboard, final, outline.get("title", ""), caller,
             )
-        else:
-            augmented, augment_tokens = _augment_draft(
-                draft, missing, active, blackboard, caller,
-            )
-        total_tokens += augment_tokens
+            total_tokens += summary_tokens
+            if summary:
+                final = f"{summary}\n\n{final}"
+            elif outline.get("title"):
+                final = f"# {outline['title']}\n\n{final}"
 
-        repaired_map, ph_tokens = _repair_placeholders(
-            {"deliverable": augmented}, blackboard, caller,
-        )
-        total_tokens += ph_tokens
-        augmented = repaired_map.get("deliverable", augmented)
-
-        return augmented, total_tokens
+        return final, total_tokens
     finally:
         end_call_model_usage()
 
@@ -340,33 +384,231 @@ def _cap_sections(
     return kept
 
 
+OUTLINE_ITEM_CHARS = 300
+
+
+def _research_mode(blackboard: Blackboard) -> bool:
+    """Corpus-free web research: the report is built from searched sources."""
+    from .web_search import web_search_enabled
+    return web_search_enabled() and not blackboard.documents
+
+
+def _item_summary(m) -> str:
+    return m.get("summary", "") if isinstance(m, dict) else str(m)
+
+
+def _item_entry_ids(m) -> list[str]:
+    if not isinstance(m, dict):
+        return []
+    ids = [str(x).strip() for x in (m.get("entry_ids") or []) if str(x).strip()]
+    ids += [p.strip() for p in str(m.get("entry_id") or "").split(",") if p.strip()]
+    return ids
+
+
+def _split_plan_items(blackboard: Blackboard, must_include: list) -> tuple[list, list[str]]:
+    """Separate content items from the task plan's own notes, dedupe exact repeats.
+
+    Items backed only by the seed plan (analytical framework, completeness
+    criteria) describe how to answer, not the subject: they guide the outline
+    instead of becoming report text. Exact duplicate summaries are merged.
+    Deterministic — no model decides what is dropped.
+    """
+    plan_ids = {
+        e.id for e in blackboard.entries
+        if e.created_by and e.created_by.worker_id == "seed_planner"
+    }
+    content, guidance, seen = [], [], set()
+    for m in must_include:
+        ids = _item_entry_ids(m)
+        if ids and all(i in plan_ids for i in ids):
+            guidance.append(_item_summary(m))
+            continue
+        key = re.sub(r"\s+", " ", _item_summary(m)).strip().casefold()
+        if key and key in seen:
+            continue
+        seen.add(key)
+        content.append(m)
+    return content, guidance
+
+
+def _outline_prompt(blackboard: Blackboard, ids: list[str], items: list,
+                    guidance: list[str]) -> str:
+    listing = "\n".join(
+        f"{i}: {_item_summary(m)[:OUTLINE_ITEM_CHARS]}" for i, m in zip(ids, items)
+    )
+    plan = "\n".join(f"- {g[:OUTLINE_ITEM_CHARS]}" for g in guidance) or "- (none)"
+    return f"""Plan the outline of the final deliverable for this task by ASSIGNING the numbered items below to sections. Do not rewrite the items.
+
+TASK: {blackboard.task_instruction}
+
+PLANNING NOTES (coverage/structure goals; not items):
+{plan}
+
+ITEMS ({len(items)}):
+{listing}
+
+RULES:
+1. Follow any structure the task explicitly asks for. Otherwise build a coherent report outline with as many sections as the question naturally needs (usually 3-10), ordered the way a reader should meet them. Section titles describe the subject matter, in the language of the task.
+2. Assign EVERY item id to exactly one section.
+3. Do not create catch-all sections such as "Additional Items", "Other Findings", or "Miscellaneous".
+
+Return JSON: {{"title": "report title", "sections": [{{"title": "...", "items": ["i1", "i2"]}}]}}"""
+
+
+def _plan_outline(blackboard: Blackboard, must_include: list,
+                  caller: ModelCaller) -> tuple[dict | None, int]:
+    """Assign curated items to one coherent outline.
+
+    Returns ({"title", "sections": [(title, [items])], "retained": [items]}, tokens)
+    or (None, tokens) when the model's answer is unusable — the caller then
+    keeps the original grouping. Every content item lands in exactly one
+    section; only plan notes and exact duplicates (see _split_plan_items)
+    are left out.
+    """
+    content, guidance = _split_plan_items(blackboard, must_include)
+    if not content:
+        return None, 0
+    ids = [f"i{n}" for n in range(1, len(content) + 1)]
+    by_id = dict(zip(ids, content))
+    try:
+        payload, tokens = call_model(
+            caller, _outline_prompt(blackboard, ids, content, guidance), max_tokens=16384,
+        )
+    except Exception:
+        return None, 0
+
+    sections_raw = payload.get("sections") if isinstance(payload, dict) else None
+    if not isinstance(sections_raw, list):
+        return None, tokens
+
+    placed: set[str] = set()
+    order: list[str] = []
+    by_title: dict[str, list[str]] = {}
+    for sec in sections_raw:
+        if not isinstance(sec, dict):
+            continue
+        title = str(sec.get("title") or "").strip()
+        raw = sec.get("items") if isinstance(sec.get("items"), list) else []
+        sec_ids = [str(x).strip() for x in raw]
+        sec_ids = [x for x in dict.fromkeys(sec_ids) if x in by_id and x not in placed]
+        if not title or not sec_ids:
+            continue
+        if title not in by_title:  # repeated titles merge, order of first use
+            by_title[title] = []
+            order.append(title)
+        by_title[title].extend(sec_ids)
+        placed.update(sec_ids)
+    if not order:
+        return None, tokens
+
+    # Nothing may silently vanish: unassigned items join the last section.
+    missing = [x for x in ids if x not in placed]
+    by_title[order[-1]].extend(missing)
+
+    ordered = [(t, [by_id[x] for x in by_title[t]]) for t in order]
+    retained = [m for _, items in ordered for m in items]
+    assert len(retained) == len(content)  # conservation
+    return {
+        "title": str(payload.get("title") or "").strip(),
+        "sections": ordered,
+        "retained": retained,
+        "plan_notes": len(guidance),
+    }, tokens
+
+
+_URL_IN_TEXT = re.compile(r"https?://[^\s)\]>）]+")
+# Any link-like text: scheme URIs (http:, ftp:, mailto:, urn:, data:...),
+# protocol-relative //host, www., or a bare domain followed by a path.
+_ANY_LINK = re.compile(
+    r"\b[a-z][a-z0-9+.-]{2,}:[^\s)\]>）]+|"
+    r"(?<![\w/])//[^\s)\]>）]+|\bwww\.|"
+    r"\b[a-z0-9-]+(?:\.[a-z0-9-]+)*\.[a-z]{2,}/[^\s)\]>）]*",
+    re.IGNORECASE,
+)
+_NUMBER = re.compile(r"\d[\d,.]*\d|\d")
+
+
+def _executive_summary(blackboard: Blackboard, report: str, title_hint: str,
+                       caller: ModelCaller) -> tuple[str, int]:
+    """Title + executive summary written only from the finished report.
+
+    The body carries the citations, so the summary must contain no URLs, and
+    every number in it must appear in the report; otherwise it is discarded
+    ("" returned) rather than repaired.
+    """
+    prompt = f"""Write the title and executive summary for the report below.
+
+TASK: {blackboard.task_instruction}
+
+REPORT:
+{report}
+
+RULES:
+- Use only facts stated in the report; add nothing new. Copy numbers exactly.
+- 150-400 words: the direct answer to the task first, then the most important findings and conclusions.
+- No citations or URLs (the report body carries them).
+- Output markdown only: "# <title>" (suggested: {title_hint or "choose one"}), a blank line, "## Executive Summary", then the summary.{_writing_rules()}"""
+    try:
+        payload, tokens = call_model(caller, prompt, max_tokens=4096, json_mode=False)
+    except Exception:
+        return "", 0
+    text = str(payload.get("text", "")).strip()
+    if not text.startswith("#") or _ANY_LINK.search(text):
+        return "", tokens
+    report_numbers = set(_NUMBER.findall(report))
+    if any(n not in report_numbers for n in _NUMBER.findall(text)):
+        return "", tokens
+    return text, tokens
+
+
+def _strip_leading_heading(text: str) -> str:
+    """Drop a leading level-1/2 heading; the assembler adds section headings."""
+    lines = str(text or "").strip().splitlines()
+    if lines and re.match(r"^#{1,2}\s", lines[0].strip()):
+        lines = lines[1:]
+    return "\n".join(lines).strip()
+
+
 def _sectioned_synthesis(blackboard: Blackboard, must_include: list[dict],
-                         active: list[Entry], caller: ModelCaller) -> tuple[str, int]:
-    """Draft deliverable in sections to avoid output truncation on large tasks."""
+                         active: list[Entry], caller: ModelCaller,
+                         outline: dict | None = None) -> tuple[str, int]:
+    """Draft deliverable in sections to avoid output truncation on large tasks.
+
+    With an ``outline`` (from ``_plan_outline``) sections follow it and long
+    sections continue across chunks under one heading; otherwise items are
+    grouped by their curated section labels.
+    """
     total_tokens = 0
 
-    # Group must_include by section
-    by_section: dict[str, list[dict]] = {}
-    for m in must_include:
-        if isinstance(m, str):
-            section = "General"
-            by_section.setdefault(section, []).append({"summary": m, "section": section})
-        elif isinstance(m, dict):
-            section = m.get("section", "General")
-            by_section.setdefault(section, []).append(m)
-
-    by_section = _cap_sections(_normalize_sections(by_section))
+    if outline:
+        by_section = {title: items for title, items in outline["sections"]}
+    else:
+        by_section = {}
+        for m in must_include:
+            if isinstance(m, str):
+                section = "General"
+                by_section.setdefault(section, []).append({"summary": m, "section": section})
+            elif isinstance(m, dict):
+                section = m.get("section", "General")
+                by_section.setdefault(section, []).append(m)
+        by_section = _cap_sections(_normalize_sections(by_section))
 
     jobs = []
-    section_order = list(by_section.keys())
+    headings: list[str | None] = []
 
-    for section_name in section_order:
-        items = by_section[section_name]
+    for section_name, items in by_section.items():
         item_chunks = _chunks(items, SECTION_CHUNK_SIZE)
         for chunk_index, chunk_items in enumerate(item_chunks, 1):
             chunk_name = section_name
+            heading: str | None = section_name
             if len(item_chunks) > 1:
-                chunk_name = f"{section_name} Part {chunk_index}"
+                if outline:
+                    chunk_name = (f"{section_name} (part {chunk_index} of "
+                                  f"{len(item_chunks)}; continue without a heading)")
+                    heading = section_name if chunk_index == 1 else None
+                else:
+                    chunk_name = f"{section_name} Part {chunk_index}"
+                    heading = chunk_name
             chunk_text = "\n".join(
                 f"- {m.get('summary', '') if isinstance(m, dict) else str(m)}"
                 for m in chunk_items
@@ -379,6 +621,7 @@ def _sectioned_synthesis(blackboard: Blackboard, must_include: list[dict],
                 blackboard, chunk_name, chunk_items, chunk_text, evidence,
             )
             jobs.append((len(jobs), chunk_name, prompt))
+            headings.append(heading)
 
     if not jobs:
         return "", total_tokens
@@ -428,10 +671,17 @@ def _sectioned_synthesis(blackboard: Blackboard, must_include: list[dict],
     for result in results:
         if result is None:
             continue
-        _, chunk_name, section_text, _, _ = result
-        if section_text:
+        sequence, chunk_name, section_text, _, _ = result
+        if not section_text:
+            continue
+        heading = headings[sequence]
+        if outline:
+            section_text = _strip_leading_heading(section_text)
+        else:
             section_text = _strip_redundant_section_heading(section_text, chunk_name)
-            section_drafts.append(f"## {chunk_name}\n\n{section_text}")
+        section_drafts.append(
+            f"## {heading}\n\n{section_text}" if heading else section_text
+        )
 
     # Assemble deterministically. Do not ask the model to reproduce completed
     # sections; that can drop exactly the details sectioning is meant to save.
@@ -465,9 +715,9 @@ PRECISION RULES:
 5. If two items cover the same fact, merge them into one statement with the most specific version.
 6. Omit generic observations not listed as required items above and not supported by specific documents — but KEEP any required item even if it sounds generic.
 7. This is one section of a larger document — focus only on this section's items.
-8. Include STRATEGIC ASSESSMENTS: For each material risk, obligation, or finding in this section, state its practical significance — likelihood (high/medium/low), severity, negotiation leverage, and recommended action. Interpret, don't just list.
+8. INTERPRET: state the significance and implications of the findings for the task's question. Use risk/likelihood/severity labels or recommended actions only where the task calls for a risk assessment or advice.
 9. CROSS-DOCUMENT ANALYSIS: When items or evidence reference multiple source documents on the same topic, EXPLICITLY flag conflicts, inconsistencies, or gaps between them and state the practical consequence.
-10. FORMAL ELEMENTS: If this section is the opening or closing of a professional deliverable, include appropriate formal elements (header, date, addressee, executive summary, signature block, confidentiality/privilege markings, rights-reservation language) as fitting for the document type."""
+10. FORMAT: Do not repeat the section heading (it is added for you); use ### for sub-headings. Include formal document elements (addressee, date, signature block, confidentiality/privilege markings) only if the task explicitly asks for that kind of document.{_writing_rules()}"""
 
 
 def _draft_section_chunk(
@@ -1304,7 +1554,7 @@ CRITICAL INSTRUCTIONS:
 3. Use source-grounded blackboard evidence; do not invent facts.
 4. Make this file complete enough to stand alone for its purpose, but do not dump the entire global analysis.
 5. For spreadsheets, create concise sheet/table content instead of prose paragraphs.
-6. For redlines or markups, provide actual revised language and targeted drafting notes."""
+6. For redlines or markups, provide actual revised language and targeted drafting notes.{_writing_rules()}"""
 
     payload, tokens = call_model(caller, prompt, max_tokens=16384, json_mode=False)
     text = payload.get("text", "").strip()
@@ -1385,7 +1635,7 @@ CRITICAL INSTRUCTIONS:
 5. Keep the content appropriate for {filename}; spreadsheets should use Markdown tables and '# Sheet: ...' headings.
 6. One concise paragraph or bullet per item. Do not pad with background or restating the task.
 7. If two items cover the same fact, merge them into one statement with the most specific version.
-8. Omit generic observations not listed as required items and not supported by specific documents — but KEEP any required item even if it sounds generic."""
+8. Omit generic observations not listed as required items and not supported by specific documents — but KEEP any required item even if it sounds generic.{_writing_rules()}"""
 
             _write_sectioned_synthesis_progress(
                 blackboard, len(section_drafts), total_sections,
@@ -1632,7 +1882,7 @@ CRITICAL INSTRUCTIONS:
 3. Show calculations with full arithmetic steps.
 4. Cite source documents when referencing facts.
 5. Structure with clear headings and professional formatting appropriate to the task type.
-6. Be EXHAUSTIVE — a thorough 10-page deliverable that covers everything beats a polished 3-page summary.
+6. Be COMPLETE without padding: every material fact appears once; length follows from the substance of the question.
 7. Every individual item from numbered lists must appear separately — do NOT summarize groups.
 8. Include ALL financial terms with exact amounts and conditions.
 9. Include ALL party names with full legal designations.
@@ -1642,9 +1892,9 @@ CRITICAL INSTRUCTIONS:
 13. Items listed under KNOWN GAPS AND OPEN ISSUES are unresolved — flag them as open questions or caveats, never as established facts.
 14. The deliverable must stand alone — a reader should get EVERY material fact without needing the source documents.
 15. For drafting tasks: produce the actual document content (not a memo about the document). Include all required sections, clauses, and provisions.
-16. Include STRATEGIC ASSESSMENTS: For each material risk, obligation, or finding, state its practical significance — likelihood of occurrence (high/medium/low), severity of impact, negotiation leverage implications, and recommended course of action. Do not merely list facts; INTERPRET them.
+16. INTERPRET: state the significance and implications of the findings for the task's question. Use risk/likelihood/severity labels or recommended actions only where the task calls for a risk assessment or advice.
 17. CROSS-DOCUMENT ANALYSIS: When multiple source documents address the same topic, EXPLICITLY flag conflicts, inconsistencies, gaps, or reinforcing provisions between them. State which documents agree, which diverge, and the practical consequence of any divergence.
-18. FORMAL DOCUMENT ELEMENTS: Where the task calls for a professional deliverable (memo, letter, report, redline, draft agreement), include standard formal elements: title/header, date, addressee/recipient, subject line, executive summary, signature block or closing, confidentiality/privilege markings, and rights-reservation language as appropriate to the document type. Omit only elements that are clearly inapplicable."""
+18. STRUCTURE: Use the structure the task asks for; otherwise a clear report: title, short executive summary, thematic sections, conclusion. Include formal document elements (addressee, date, subject line, signature block, confidentiality/privilege markings) only if the task explicitly asks for that kind of document (e.g. a memo or letter).{_writing_rules()}"""
 
     payload, tokens = call_model(caller, prompt, max_tokens=32768, json_mode=False)
     deliverable = payload.get("text", "")
@@ -1821,7 +2071,7 @@ INSTRUCTIONS:
 2. ADD the missing items in their appropriate sections.
 3. If a missing item doesn't fit an existing section, create a new section for it.
 4. Maintain professional formatting and document structure.
-5. Include the EXACT specifics for each missing item (exact dollar amounts, dates, party names, etc.)."""
+5. Include the EXACT specifics for each missing item (exact dollar amounts, dates, party names, etc.).{_writing_rules()}"""
 
     payload, tokens = call_model(caller, prompt, max_tokens=32768, json_mode=False)
     augmented = payload.get("text", "")
@@ -1859,7 +2109,7 @@ MISSING ITEMS THAT MUST BE ADDED:
 SOURCE ENTRIES FOR MISSING ITEMS:
 {relevant_text}
 
-Write ONLY a supplemental section that addresses the missing items. Do not rewrite, summarize, or restate the existing deliverable. Include exact numbers, names, dates, citations, and clauses needed for these missing items."""
+Write ONLY a supplemental section that addresses the missing items. Do not rewrite, summarize, or restate the existing deliverable. Include exact numbers, names, dates, citations, and clauses needed for these missing items.{_writing_rules()}"""
 
     payload, tokens = call_model(caller, prompt, max_tokens=16384, json_mode=False)
     supplement = payload.get("text", "").strip()
