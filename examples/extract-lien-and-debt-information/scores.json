@@ -361,6 +361,5 @@
     }
   ],
   "run_id": "banking-finance/extract-lien-and-debt-information-from-ucc-filings",
-  "task": "banking-finance/extract-lien-and-debt-information-from-ucc-filings",
-  "judge_model": "gemini-3.1-flash-lite"
+  "task": "banking-finance/extract-lien-and-debt-information-from-ucc-filings"
 }

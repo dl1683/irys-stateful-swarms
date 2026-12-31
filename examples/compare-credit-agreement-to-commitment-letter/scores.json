@@ -247,6 +247,5 @@
     }
   ],
   "run_id": "banking-finance/compare-credit-agreement-to-commitment-letter",
-  "task": "banking-finance/compare-credit-agreement-to-commitment-letter",
-  "judge_model": "gemini-3.1-flash-lite"
+  "task": "banking-finance/compare-credit-agreement-to-commitment-letter"
 }

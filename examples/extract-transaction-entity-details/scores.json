@@ -517,6 +517,5 @@
     }
   ],
   "run_id": "international-trade-sanctions/extract-transaction-entity-details",
-  "task": "international-trade-sanctions/extract-transaction-entity-details",
-  "judge_model": "gemini-3.1-flash-lite"
+  "task": "international-trade-sanctions/extract-transaction-entity-details"
 }

@@ -42,9 +42,6 @@ AGENTS.md
 # Blackboard state (local working state, not for git)
 .blackboard/
 
-# Codex review artifacts
-codex_*.md
-
 # Environment
 .env
 .env.local
@@ -58,19 +55,17 @@ codex_*.md
 data/
 data_local/
 node_modules/
-.codex*
 release_*/
 irys-output/
 outputs/
 *.tsbuildinfo
 tmp_pytest*/
-.crush/
-.p3_review_temp_*/
+*_review_temp_*/
 *.aux
 *.log
 *.out
 
-# Internal operational docs — Codex-readable, never pushed (opsec)
+# Internal operational docs; excluded from publication
 docs/internal/
 
 # Experiment logs are internal-only

@@ -373,6 +373,5 @@
     }
   ],
   "run_id": "antitrust-competition/compare-proposed-merger-remedies-against-precedent-commitment-decisions",
-  "task": "antitrust-competition/compare-proposed-merger-remedies-against-precedent-commitment-decisions",
-  "judge_model": "gemini-3.1-flash-lite"
+  "task": "antitrust-competition/compare-proposed-merger-remedies-against-precedent-commitment-decisions"
 }

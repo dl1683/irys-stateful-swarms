@@ -13,22 +13,5 @@
   "input_tokens": 750116,
   "output_tokens": 92733,
   "total_tokens": 1084941,
-  "cost_total_usd": 0.8689,
-  "cost_by_model": {
-    "gemini-3.1-flash-lite": {
-      "input_tokens": 485579,
-      "output_tokens": 64522,
-      "total_tokens": 550101,
-      "calls": 68,
-      "cost_usd": 0.2182
-    },
-    "gemini-3.5-flash": {
-      "input_tokens": 264537,
-      "output_tokens": 28211,
-      "total_tokens": 292748,
-      "calls": 18,
-      "cost_usd": 0.6507
-    }
-  },
   "wall_clock_seconds": 709.5194654464722
 }

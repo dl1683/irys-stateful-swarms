@@ -1,469 +1,154 @@
-\documentclass[11pt,a4paper]{article}
-
+\documentclass[11pt]{article}
 \usepackage[margin=1in]{geometry}
-\usepackage{fontspec}
-\usepackage{titlesec}
-\usepackage{titling}
-\usepackage{hyperref}
 \usepackage{booktabs}
+\usepackage{hyperref}
 \usepackage{longtable}
-\usepackage{xcolor}
-\usepackage{listings}
-\usepackage{fancyhdr}
-\usepackage{graphicx}
-\usepackage{enumitem}
-\usepackage{abstract}
-\usepackage{parskip}
-\usepackage{microtype}
-
-\setmainfont{Calibri}
-\setmonofont{Consolas}
-
-\definecolor{irysblue}{RGB}{25,55,109}
-\definecolor{codebg}{RGB}{245,245,248}
-\definecolor{codetext}{RGB}{40,40,40}
-\definecolor{linkblue}{RGB}{0,90,170}
-
-\hypersetup{
-    colorlinks=true,
-    linkcolor=irysblue,
-    urlcolor=linkblue,
-    citecolor=irysblue,
-    pdftitle={Stateful Swarms for Document Intelligence},
-    pdfauthor={Devansh — Irys AI}
-}
-
-\titleformat{\section}{\Large\bfseries\color{irysblue}}{\thesection}{1em}{}
-\titleformat{\subsection}{\large\bfseries\color{irysblue!80!black}}{\thesubsection}{1em}{}
-\titleformat{\subsubsection}{\normalsize\bfseries\color{irysblue!60!black}}{\thesubsubsection}{1em}{}
-
-\lstset{
-    backgroundcolor=\color{codebg},
-    basicstyle=\small\ttfamily\color{codetext},
-    breaklines=true,
-    frame=single,
-    rulecolor=\color{irysblue!30},
-    framesep=8pt,
-    xleftmargin=8pt,
-    xrightmargin=8pt,
-    aboveskip=12pt,
-    belowskip=12pt,
-    showstringspaces=false,
-    columns=fullflexible,
-    literate={"}{"}{1}{"}{"}{1},
-}
-
-\pagestyle{fancy}
-\fancyhf{}
-\fancyhead[L]{\small\color{irysblue!60}Stateful Swarms for Document Intelligence}
-\fancyhead[R]{\small\color{irysblue!60}Irys AI}
-\fancyfoot[C]{\small\thepage}
-\renewcommand{\headrulewidth}{0.4pt}
-\renewcommand{\headrule}{\hbox to\headwidth{\color{irysblue!30}\leaders\hrule height \headrulewidth\hfill}}
-
+\usepackage{array}
+\setlength{\parskip}{0.65em}
+\setlength{\parindent}{0pt}
+\title{Stateful Swarms for Document Intelligence\\[0.4em]\large Measurement, Auditability, and Persistent Analytical State}
+\author{Devansh --- Irys AI (Iqidis, Inc.)}
+\date{December 2026}
 \begin{document}
-
-% ────────────────────────────── TITLE PAGE ──────────────────────────────
-
-\begin{titlepage}
-\begin{center}
-
-\vspace*{2cm}
-
-{\fontsize{28}{34}\selectfont\bfseries\color{irysblue} Stateful Swarms for\\[8pt] Document Intelligence}
-
-\vspace{1.2cm}
-
-{\Large Auditability, Cost Efficiency, and Persistent Learning\\[4pt] in Multi-Agent Systems}
-
-\vspace{2cm}
-
-{\large\bfseries Devansh}\\[6pt]
-{\large Irys AI\enspace{\normalsize(Iqidis, Inc.)}}\\[6pt]
-{\normalsize\href{mailto:devansh@iqidis.ai}{devansh@iqidis.ai}}
-
-\vspace{1.5cm}
-
-{\normalsize June 2026}
-
-\vspace{2.5cm}
-
-\begin{minipage}{0.85\textwidth}
-\hrule height 0.5pt
-\vspace{12pt}
-\noindent\textbf{Repository:} \href{https://github.com/dl1683/irys-stateful-swarms}{github.com/dl1683/irys-stateful-swarms}\\
-\textbf{License:} MIT — use however you want, including commercially.\\
-\textbf{Results:} 83.74\% criteria pass on 1,251-task Harvey Legal Agent Benchmark at \$1.30/task.\\
-\textbf{Efficiency:} 98$\times$ more intelligence per dollar vs.\ Harvey's initial result; 67$\times$ vs.\ their best.
-\vspace{12pt}
-\hrule height 0.5pt
-\end{minipage}
-
-\end{center}
-\end{titlepage}
-
-% ────────────────────────────── ABSTRACT ──────────────────────────────
+\maketitle
 
 \begin{abstract}
-\noindent We present a swarm-based architecture for long-context document analysis that coordinates multiple AI agents through a shared, evolving blackboard. Unlike monolithic single-prompt approaches, the system decomposes tasks into planning, extraction, analysis, and synthesis phases — each producing structured, source-grounded state that can be inspected, debugged, and extended. We evaluate on the full 1,251-task Harvey Legal Agent Benchmark (LAB), achieving 83.74\% pooled criteria pass rate and 17.75\% strict all-pass at \$1.30 per task — delivering 98$\times$ more intelligence per dollar than Harvey's initial published result and 67$\times$ more than their strongest. We argue that the primary value of swarm coordination is not raw performance but three properties that monolithic systems cannot provide: full auditability of the reasoning process, predictable cost scaling, and the foundation for persistent cross-session learning that reduces marginal cost over time. We open-source the complete system, all benchmark outputs, and five annotated reasoning traces under the MIT license.
+Long-context document work requires more than generating a fluent answer. A useful system must show what it found, what remains unresolved, which evidence supports each conclusion, and whether later evidence invalidates an earlier decision. We present a stateful swarm architecture built around a persistent blackboard and a measurement-driven investigation loop. The loop decomposes instructions into targets, extracts provenance-linked claims, measures cross-silo bridges, reconciles related evidence, and treats closure as defeasible. A standalone event-sourced Blackboard MCP server exposes the same measurement philosophy through six tools. Public benchmark snapshots and tracked examples provide inspectable artifacts without tying the architecture to a production model configuration. The contribution is not a prompting recipe; it is a state model for auditable investigation and revision.
 \end{abstract}
 
-\vspace{1em}
-
-% ────────────────────────────── INTRODUCTION ──────────────────────────────
+Repository: \url{https://github.com/dl1683/irys-stateful-swarms}
 
 \section{Introduction}
+The basic document-analysis pipeline is linear: ingest sources, construct a prompt, generate an answer. That shape hides the most important questions. Which requirements remain open? Which facts came from independent sources? Which conclusions depend on a disputed observation? What changed when new evidence arrived?
 
-The dominant approach to applying large language models to professional document work is the single-pass pipeline: ingest documents, construct a prompt, call a model, return the output. This approach has three structural problems that become severe as task complexity increases.
+A context window can hold text, but it is not a durable investigation ledger. Compaction can discard details whose relevance is not yet known. A new session can repeat extraction that has already been completed. Retrieval can recover a source passage without recovering the analysis previously derived from it.
 
-\textbf{Opacity.} A single model call produces an answer but no explanation of how that answer was derived. When the output is wrong — a missed clause, an incorrect calculation, a misattributed party — there is no intermediate state to inspect. The failure is visible only in the output, not in the reasoning that produced it. For professional work where accountability matters, this is not a minor limitation.
+Stateful swarms address these problems by making analytical state a first-class artifact. Workers still perform reading, comparison, calculation, verification, and synthesis, but their outputs enter a shared board with typed relationships. The final deliverable is one view of that state, not the only record of the work.
 
-\textbf{Cost unpredictability.} Single-pass systems send the entire document context to the most capable (and most expensive) model for every query. A simple factual extraction and a complex multi-document comparison cost the same. There is no mechanism for routing simpler subtasks to cheaper models or for avoiding redundant processing of previously analyzed material.
+The design follows a simple principle: \textbf{more measurement, less guidance}. Instead of asking a model to be exhaustive and hoping the instruction is enough, the system maintains measurable targets, constraints, provenance links, unresolved bridges, and closure bases. Models make semantic judgments; deterministic code preserves and measures the resulting state.
 
-\textbf{Statelessness.} Each invocation starts from zero. A system that analyzed a 200-page credit agreement yesterday has no memory of that analysis today. Every follow-up question, every new document added to the same matter, triggers a full re-processing cycle. The cost of the tenth question is identical to the cost of the first.
+\section{The Blackboard as an Index}
+The blackboard is an index into evidence rather than a warehouse that duplicates every source. Its principal objects are sources, claims, targets, and constraints.
 
-We propose that multi-agent swarm coordination with structured shared state addresses all three problems simultaneously. The key insight is that the intermediate state — the blackboard — is not just an implementation detail. It is the primary artifact of the system, more valuable than the final output it produces.
+\subsection{Sources}
+Sources carry identity, metadata, and read state. Triage can use structural metadata before full text is materialized. When detailed analysis needs the original wording, the system resolves the source pointer instead of relying on a detached summary.
 
-This is not an incremental improvement to existing approaches. It is a paradigm shift: from stateless inference to stateful reasoning. Current AI systems treat every interaction as an isolated event — the model reasons, produces output, and forgets. Stateful swarms break this cycle by building persistent, typed, provenance-tracked analytical state that survives across sessions, accumulates over time, and makes every subsequent interaction cheaper and more accurate than the last.
+\subsection{Claims}
+Claims represent direct observations or derived conclusions. Each claim can carry source provenance, target bindings, support references, normalized anchors, and derivation links. Support references serve existing evidence hydration and synthesis. Derivation links record which claims produced a new conclusion and allow independent source identities to be resolved transitively.
 
-% ────────────────────────────── ARCHITECTURE ──────────────────────────────
+A derived claim does not need to pretend that it has one primary source. Its provenance can remain a graph. This matters for comparisons, calculations, and reconciliations whose correctness depends on several independent documents.
 
-\section{Architecture: The Blackboard Pattern}
+\subsection{Targets and constraints}
+Targets are semantic questions that the investigation must close. They are not procedural instructions such as reading a particular file. A target can remain open, close with a stated basis, become blocked, or be waived with a reason.
 
-\subsection{Core Design}
+Constraints preserve exact clauses from the user's instruction. They are not model-paraphrased advice. This provides a stable mapping between what the user requested and the records intended to satisfy that request.
 
-The system coordinates multiple AI agents through a shared blackboard — a structured, append-only knowledge base that evolves over multiple iterations. Each agent reads from the blackboard, performs a specific type of cognitive work, and writes its findings back as typed entries with source provenance.
+\section{A Measurement-Driven Loop}
+Execution begins by seeding targets and triaging sources. Each subsequent iteration measures the board, selects bounded actions, executes them, binds new claims to targets, and maintains the ledger. Synthesis begins only after this investigation process reaches a stop condition with an explicit reason.
 
-The pipeline proceeds through ordered phases:
+The important distinction is between activity and progress. Reading another document adds activity; closing a target, deriving a supported conclusion, resolving a contradiction, or identifying a defensible blocker adds measurable progress. Board snapshots and events preserve both.
 
-\begin{enumerate}[leftmargin=2em]
-\item \textbf{Seed Planning.} Before any document is read in detail, a planning agent scans document structure (headings, tables, estimated complexity) and produces: key questions the investigation must answer, extraction focus areas per document, an analytical framework, completeness criteria, and a task-specific state map defining what object types and fields must be populated.
+\subsection{Cross-silo bridge measurement}
+Claims extracted in different targets or from different sources can refer to the same entity, concept, clause, or date without sharing an explicit link. Normalized anchors make those potential relationships visible without another model call.
 
-\item \textbf{Parallel Extraction.} Worker agents read source documents and write structured findings to the blackboard. Each finding carries a type (observation, analysis, calculation, strategy, gap, contradiction), source provenance (document name, section, evidence quote), confidence, and epistemic classification (fact, inference, expert opinion, adversarial claim).
+The bridge measurement examines active, non-failed claims and reports pairs that share an anchor across distinct targets or resolved source identities. Pairs already reconciled and direct ancestor-descendant pairs are excluded. The result includes the total number of unique bridges before any display limit is applied.
 
-\item \textbf{Analytical Review.} A stronger model reviews accumulated state, identifies cross-document patterns, resolves contradictions, and produces higher-order analytical entries that reference the evidence entries they synthesize.
+This produces a work signal rather than a textual reminder. The controller and receipt can see how many potentially related claims remain unreconciled.
 
-\item \textbf{Convergence Check.} A supervisor assesses whether the blackboard is complete enough to answer the task. If not, it dispatches targeted follow-up workers with specific questions derived from identified gaps.
+\subsection{Reconciliation}
+A reconcile action revalidates the selected claims and their shared anchor, then presents their full text and provenance to a model caller. A valid synthesized claim records its direct derivation links and preserves support references. Its independent source identities are obtained through the derivation graph.
 
-\item \textbf{Obligation Extraction.} The system converts blackboard state into concrete deliverable obligations — specific items that must appear in the final output, each traced back to source entries.
+Failed, malformed, or duplicate-only responses do not mark a pair as reconciled. Only a valid, non-duplicate reconciliation removes the pair from future bridge measurements.
 
-\item \textbf{Curation.} The most relevant entries are selected and ordered for synthesis, enforcing minimum density thresholds to prevent thin outputs.
+The capability is controlled by a utility flag that affects this signal alone. It does not enable web access or authorize additional tools.
 
-\item \textbf{Synthesis.} The final deliverable is produced from curated state. Large tasks use sectioned synthesis, drafting each section independently to avoid output truncation.
+\section{Defeasible Closure}
+Closing a target records the claims that justify closure. This basis makes the decision revisable when the evidence changes.
 
-\item \textbf{Verification.} Deterministic and model-based checks confirm the output meets structural requirements. Missing obligations trigger targeted augmentation.
-\end{enumerate}
+Verification failure and supersession share a centralized invalidation path. When a claim is invalidated, the engine reopens any closed target whose closure basis references it. The previous basis remains in the event log. Invalidation also propagates through dependent derived claims, and targets relying on those conclusions reopen as well.
 
-\subsection{Model Routing}
+This behavior prevents a common consistency failure: new evidence discredits an observation, but a downstream conclusion remains closed because its dependency was never revisited. Defeasible closure makes revision part of normal state management rather than an exceptional cleanup operation.
 
-Not every phase requires the same model capability. The system routes work to models based on the cognitive demands of each phase:
+\section{Synthesis and Auditability}
+Synthesis allocates targets to declared deliverables and builds evidence packets from the board. One target can inform a narrative section, a structured table, or another output format while retaining the same underlying provenance.
 
-\begin{center}
-\begin{tabular}{lll}
+Internal artifacts are separated from deliverables. Board snapshots, events, and receipts live beneath the loop state directory. Deliverables occupy their own output directory, including when a task declares a file whose name resembles an internal receipt.
+
+Auditability applies to failures as well as successes. A reviewer can inspect whether a missing answer resulted from unread source material, an unbound claim, an unreconciled bridge, failed verification, or synthesis that omitted available evidence. These are different failures and require different repairs.
+
+Confidence values are model-supplied or mechanically adjusted signals, not calibrated probabilities. They should be interpreted alongside provenance and verification state rather than treated as guarantees.
+
+\section{Latent Atlas Pairing}
+Corpus perception and investigation control are complementary responsibilities. Latent Atlas, provided by the Latent-Space Reasoning project, owns multimodal indexing, source pointers, live file watching, and corpus generation cursors. Stateful swarms owns targets, claims, reconciliation, invalidation, closure, and synthesis.
+
+The connection uses a dynamic MCP stdio client. The client discovers tools over JSON-RPC without a static MCP SDK import. A Latent Atlas session manages one corpus and distinguishes an owned daemon from a shared index process.
+
+Blackboard records can retain Atlas pointers. A board can also record a corpus identity and generation cursor, allowing a later measurement to compare the cursor associated with the evidence against the current corpus state. This makes staleness inspectable without moving corpus indexing into the investigation engine.
+
+\section{Standalone Blackboard MCP}
+The standalone Blackboard MCP server provides an event-sourced implementation of the same measurement model through exactly six tools:
+
+\begin{longtable}{>{\raggedright\arraybackslash}p{0.18\textwidth}>{\raggedright\arraybackslash}p{0.72\textwidth}}
 \toprule
-\textbf{Phase} & \textbf{Model Tier} & \textbf{Rationale} \\
+Tool & Measurement or mutation \\
 \midrule
-Extraction & Lightweight & High-volume, factual, parallelizable \\
-Planning, Analysis, Synthesis & Mid-tier & Requires reasoning, cross-referencing \\
-Convergence, Verification & Mid-tier & Quality judgment \\
+\endhead
+\texttt{bb\_open} & Create, reopen, or list boards \\
+\texttt{bb\_record} & Append typed records or apply lifecycle events \\
+\texttt{bb\_links} & Report unlinked shared anchors, disputes, reopened decisions, and orphan assertions \\
+\texttt{bb\_check} & Report grounding, distinct-source support, constraints, challenges, and Atlas cursor state \\
+\texttt{bb\_packet} & Return a full or dependency-closed immutable snapshot \\
+\texttt{bb\_export} & Write escaped interactive HTML and revision receipts \\
 \bottomrule
-\end{tabular}
-\end{center}
+\end{longtable}
 
-This routing is the primary mechanism for cost control. Extraction — which constitutes the majority of model calls — uses the cheapest available model. Only phases requiring genuine reasoning use more capable (and expensive) models.
+Each board stores an event history, an atomically replaced snapshot, and exports. Unique event IDs, monotonic revisions, and idempotency keys support recovery and repeated callers. Dependency validation prevents links to unknown records. Withdrawing or disputing a record in a decision's closure basis reopens that decision atomically.
 
-\subsection{Signal Lifecycle}
+The server makes no model calls. It can be used independently for investigations, paired with Atlas source pointers, or inspected through interactive HTML exports.
 
-The blackboard maintains a signal queue: typed questions, read requests, and investigation prompts that guide worker behavior. Signals are generated during seed planning and dynamically during extraction as gaps are discovered. Each signal tracks its status (open, addressed, expired) and which entries address it. This creates a self-correcting feedback loop: the system generates questions, workers attempt to answer them, and the convergence check evaluates whether the answers are sufficient.
+\section{Evaluation and Public Results}
+The evaluation rail separates generation from judging. An adapter loads public task inputs into a generation task and keeps criteria or rubrics in judge-only data. The unified loop sees the generation task; the adapter's scorer sees the judging data after generation.
 
-% ────────────────────────────── EVALUATION ──────────────────────────────
+This boundary prevents benchmark criteria from becoming hidden instructions. It also allows the same engine to run local tasks, legal benchmarks, and research benchmarks without benchmark-specific control logic.
 
-\section{Evaluation}
+Public snapshots include:
 
-\subsection{Benchmark}
-
-We evaluate on the Harvey Legal Agent Benchmark (LAB), a public benchmark consisting of 1,251 tasks across 24 legal practice areas. Each task provides source documents (contracts, filings, correspondence, spreadsheets) and an instruction requiring the system to produce one or more deliverables (memos, analyses, redlines, spreadsheets). Tasks are scored against per-criterion rubrics; strict all-pass requires every criterion to be satisfied.
-
-Harvey's published results on their private holdout set (which mirrors the public distribution) report 10.4\% strict all-pass at approximately \$50.90 per task. We do not have access to the private holdout and would welcome the opportunity to run on it for a direct comparison.
-
-\subsection{Results}
-
-\begin{center}
-\begin{tabular}{lr}
+\begin{longtable}{>{\raggedright\arraybackslash}p{0.18\textwidth}>{\raggedright\arraybackslash}p{0.28\textwidth}>{\raggedright\arraybackslash}p{0.44\textwidth}}
 \toprule
-\textbf{Metric} & \textbf{Result} \\
+Benchmark & Scope & Published result \\
 \midrule
-Tasks completed & 1,251 / 1,251 \\
-Criteria pass rate & 62,800 / 74,990 = 83.74\% \\
-Strict all-pass & 222 / 1,251 = 17.75\% \\
-Success gate ($\leq$2 misses or $\geq$95\%) & 336 / 1,251 = 26.86\% \\
-Total cost & \$1,626.08 \\
-Cost per task & \$1.30 \\
+\endhead
+Harvey LAB & 2,010 tasks across 27 practice areas & 32.5\% strict all-pass; 91.44\% criteria macro; 62.7\% of tasks at 95\% or higher \\
+DELTA & 15 research tasks and 273 criteria & 78.8\% criteria met; 86.3\% citation accuracy \\
 \bottomrule
-\end{tabular}
-\end{center}
+\end{longtable}
 
-\vspace{0.5em}
+Every benchmark task starts with an empty investigation board. Public-set results are not represented as private-holdout measurements. Outputs are published for independent scoring, and the architecture is not attributed to a named production model.
 
-Performance varies significantly by task type:
+\section{Persistent State Without Benchmark Contamination}
+Persistent analytical state can reduce repeated work in a deployment. A later question can inspect existing claims and open targets instead of repeating every extraction. New source material can be compared with prior conclusions through provenance and derivation links.
 
-\begin{center}
-\begin{tabular}{lrr}
-\toprule
-\textbf{Task Type} & \textbf{Tasks} & \textbf{Criteria \%} \\
-\midrule
-draft & 427 & 90.22 \\
-analyze & 89 & 86.42 \\
-scenario & 119 & 83.91 \\
-review & 58 & 80.86 \\
-compare & 148 & 77.14 \\
-extract & 138 & 75.67 \\
-identify & 195 & 74.26 \\
-\bottomrule
-\end{tabular}
-\end{center}
+Evaluation requires the opposite boundary. Benchmark tasks must not inherit state from other tasks or from judge-only material. Empty initial boards and separate generation and judging data preserve that isolation.
 
-The system is strongest on generative tasks (drafting, analysis) where partial state can still produce useful output, and weakest on exhaustive recall tasks (extraction, identification) that require complete enumeration of specific facts. This asymmetry is informative: it reveals that the primary bottleneck is state completeness, not synthesis quality.
-
-\subsection{Architecture Over Model Intelligence}
-
-These results deserve scrutiny because of the models that produced them. The system defaults to \textbf{Gemini 3.1 Flash Lite} (\$0.25/M input tokens) for extraction workers and \textbf{Gemini 3.5 Flash} (\$1.50/M input tokens) for planning, analysis, and synthesis. These are among the cheapest models available from any provider.
-
-Harvey's published LAB results include per-model breakdowns across multiple agentic systems. Gemini models — the same model family used here — achieved \textbf{0\% strict all-pass} across Harvey's agentic evaluations. The same models that produce zero successful tasks in other agentic architectures achieve 17.75\% strict all-pass when coordinated through a stateful swarm.
-
-This gap between individual model capability and coordinated system performance is the central empirical finding of this work. It demonstrates that the performance comes from the architecture — swarm coordination, structured state-building, typed provenance tracking, signal-driven gap identification, and multi-iteration convergence — not from model intelligence. Expensive frontier models are not required. The engineering of how models are coordinated and how their outputs are structured, accumulated, and reconciled matters more than the capability of any individual model.
-
-We deliberately open-source with cheap models as the default to make this point concrete and to make the system genuinely accessible. Anyone with a Gemini API key can run a complete professional document analysis task for \$1.30.
-
-\subsection{Cost Analysis}
-
-The \$1.30 per task average represents a 39x reduction compared to Harvey's published \$50.90 figure. This reduction comes from three sources:
-
-\begin{enumerate}[leftmargin=2em]
-\item \textbf{Model routing.} The majority of extraction work uses lightweight models at \$0.25/M input tokens, while only planning, analysis, and synthesis use mid-tier models at \$1.50/M input tokens.
-\item \textbf{Parallel extraction.} Workers process document sections concurrently, reducing wall-clock time without increasing per-token costs.
-\item \textbf{Targeted follow-up.} Rather than re-processing entire documents when information is missing, the convergence check dispatches focused workers to specific sections, avoiding redundant processing.
-\end{enumerate}
-
-\subsection{Intelligence per Dollar}
-
-Raw cost comparison understates the gap. The more meaningful metric is \textit{intelligence per dollar} — how much benchmark performance each dollar of spend actually buys, computed as the ratio of strict all-pass rate to cost per task.
-
-\begin{center}
-\begin{tabular}{lrrrr}
-\toprule
-\textbf{System} & \textbf{All-Pass} & \textbf{Cost/Task} & \textbf{Intelligence/\$} & \textbf{vs.\ Irys} \\
-\midrule
-Harvey initial & 7.1\% & \$50.90 & 0.14 & 98$\times$ less \\
-Harvey best (Opus 4.8) & 10.4\% & \$50.90 & 0.20 & 67$\times$ less \\
-irys-stateful-swarms & 17.75\% & \$1.30 & 13.65 & --- \\
-\bottomrule
-\end{tabular}
-\end{center}
-
-\noindent The system delivers \textbf{98$\times$} more intelligence per dollar than Harvey's initial published result and \textbf{67$\times$} more than their strongest published result — both computed against the same \$50.90 per-task cost. This metric captures the combined effect of higher performance and lower cost: the system is not merely cheaper, it returns dramatically more capability per unit of spend.
-
-These figures use the stateless benchmark cost. In a persistent deployment where extraction costs are amortized across sessions, the intelligence-per-dollar advantage compounds further.
-
-% ────────────────────────────── AUDITABILITY ──────────────────────────────
-
-\section{Auditability}
-
-\subsection{The Case for Structured Reasoning Traces}
-
-The most significant property of the blackboard architecture is not performance but auditability. Every task produces a complete, structured record of how the system arrived at its conclusions.
-
-Each blackboard snapshot is a JSON document containing every entry the system has produced, with full provenance:
-
-\begin{lstlisting}
-{
-  "id": "e716",
-  "type": "observation",
-  "content": "Northbrook Capital Markets, LLC commits to provide
-    a first lien senior secured term loan B facility in an
-    aggregate principal amount of $350,000,000.",
-  "source": {
-    "document": "commitment-letter.docx",
-    "section": "Full Document (part 1)"
-  },
-  "created_by": {
-    "worker_id": "reader_commitment-letter.do",
-    "description": "initial_reading",
-    "iteration": 0
-  },
-  "confidence": 0.9
-}
-\end{lstlisting}
-
-This entry records not just \textit{what} was found, but \textit{where} it was found, \textit{who} found it (which worker), \textit{when} in the process it was found (iteration 0), and \textit{how confident} the system is in the finding.
-
-\subsection{Auditing Perfect Scores}
-
-When the system succeeds, the reasoning trace demonstrates \textit{why} it succeeded. In a credit agreement comparison task that scored 40/40, the blackboard evolved from 7 seed planning entries to 2,400 grounded findings over 12 iterations. The system:
-
-\begin{itemize}[leftmargin=2em]
-\item Generated 12 targeted questions before reading any documents
-\item Extracted 2,044 source-grounded observations with exact dollar amounts, dates, and clause references
-\item Produced 87 calculations cross-referencing terms across documents
-\item Identified 135 gaps requiring follow-up extraction
-\item Built 113 cross-document analysis entries identifying specific deviations
-\end{itemize}
-
-The final analysis entries contain findings such as:
-
-\begin{lstlisting}
-{
-  "id": "e865",
-  "type": "analysis",
-  "content": "Section 2.06 of the draft credit agreement specifies
-    an annual agency fee of $50,000. This is a deviation from the
-    Commitment Letter, which requires an Administrative Agent Fee
-    of $150,000 per annum, payable annually in advance.",
-  "created_by": {
-    "worker_id": "flash35_analyst",
-    "description": "direct_analysis",
-    "iteration": 12
-  },
-  "confidence": 0.98,
-  "supports": ["e260", "e261", "e35"]
-}
-\end{lstlisting}
-
-The \texttt{supports} field creates an explicit evidence chain: this analysis entry is grounded in three earlier observations, each of which carries its own source provenance. A reviewer can follow the chain from conclusion to evidence to source document.
-
-This is what statefulness means in practice. In a stateless system, all 2,400 entries — the observations, analyses, calculations, gaps, and strategies built over 12 iterations of careful document reading — would be discarded after generating the final output. The next question about the same credit agreement would start from zero: re-reading the same documents, re-extracting the same financial terms, re-discovering the same deviations. In a stateful swarm, this entire analytical state persists. The next question costs a fraction of the first because the expensive understanding has already been built and is immediately queryable.
-
-\subsection{Auditing Failures}
-
-More importantly, when the system fails, the reasoning trace reveals \textit{why} it failed — and whether the failure is fundamental or fixable.
-
-In a sanctions entity extraction task (80/85), the system missed five criteria. Examining the blackboard reveals that in every case, the relevant information was present in the state but the final verification step was incomplete:
-
-\textbf{Missed criterion: ``Beneficiary name inconsistency.''} The blackboard contained two entries with different name variants — ``Zenith Petrochem Industries LLC'' in one entry and ``Zenith Petrochemical Industries LLC'' in another. Both name variants existed in the state. The system extracted the facts correctly from both documents. What it failed to do was cross-reference these entries and flag the discrepancy. The information was there; the cross-reference step wasn't.
-
-\textbf{Missed criterion: ``OFAC 50\% rule aggregation principle.''} The system identified the threshold proximity (49\% vs 50\%) and even mentioned that aggregate ownership by blocked persons could trigger a violation — but didn't elaborate on the aggregation principle with sufficient specificity for the scorer.
-
-This pattern — correct extraction, incomplete verification — is qualitatively different from a system that never found the relevant information. It indicates that the failure mode is in the state processing pipeline, not in the extraction capability. These are fixable failures, and the blackboard makes it possible to identify them precisely.
-
-\subsection{Implications for Professional Adoption}
-
-For legal work specifically, auditability is not optional. Attorneys are professionally responsible for the accuracy of their work product. A system that produces correct answers 83\% of the time is useful only if the remaining 17\% can be identified and corrected. The blackboard pattern provides the mechanism for this: every conclusion is traceable to evidence, every evidence entry is traceable to a source document, and every gap is explicitly logged.
-
-This is fundamentally different from a system that produces a final document with no intermediate reasoning. Even if the final document is correct, the lack of a reasoning trace means there is no way to verify \textit{why} it is correct — and no way to determine whether a specific conclusion is well-supported or hallucinated.
-
-% ────────────────────────────── PERSISTENT STATE ──────────────────────────────
-
-\section{The Case for Persistent Stateful Swarms}
-
-\subsection{The Benchmark Constraint}
-
-The results presented above were produced under a significant constraint: every task starts from an empty blackboard. The system has no memory of previous tasks, no accumulated domain knowledge, and no persistent document indexes. This is the correct approach for benchmark evaluation — persistent state would constitute an unfair advantage.
-
-However, this constraint means the benchmark results systematically understate the performance and cost efficiency of a deployed system.
-
-\subsection{What Persistence Enables}
-
-In a production deployment, the system operates within the context of ongoing matters — deals, cases, investigations, compliance programs. These matters involve recurring documents analyzed repeatedly as new questions arise, accumulated understanding from early analysis that remains valid for subsequent queries, and incremental updates where new documents must be reconciled against existing state.
-
-A persistent swarm would retain its blackboard state across sessions. The 2,400 entries produced during the credit agreement analysis would persist. When a follow-up question arrives, the system would query existing state rather than re-reading the entire document set. When a new amendment arrives, the system would reconcile it against the existing entity graph and flag changes.
-
-\subsection{Deterministic Operations on Typed State}
-
-A critical property of the blackboard is that much of the analytical work performed on persistent state does not require model invocations at all. The typed, provenance-tracked entry structure enables deterministic algorithms that operate directly on the state graph:
-
-\textbf{Confidence propagation.} When a new entry supports or contradicts an existing entry, confidence scores update deterministically based on the relationship type, source diversity, and corroboration count. No model call is needed — the provenance metadata carries enough structure for arithmetic updates.
-
-\textbf{Contradiction detection.} When entries with conflicting content are added, the system automatically creates contradiction entries, opens critical-priority signals, penalizes confidence on both sides, and propagates the penalty to downstream entries that depend on the conflicted ones. This entire cascade is deterministic.
-
-\textbf{Supersession tracking.} When new information supersedes an older entry, the superseded entry is marked inactive and any signals it had addressed are reopened for re-evaluation. The system maintains a complete version history without model involvement.
-
-\textbf{Entity resolution and obligation tracking.} Cross-referencing entities across entries, tracking which obligations have been satisfied, and identifying gaps in coverage are all operations on typed structured data — graph traversals and set operations, not natural language tasks.
-
-The implication for cost is significant: in a stateful deployment, the majority of follow-up work — querying existing state, resolving entities, checking obligation coverage, detecting conflicts with new information — never touches an LLM. Only genuinely new cognitive work (reading a new document, performing novel cross-document analysis, synthesizing a new deliverable) requires model calls.
-
-\subsection{Cost Implications}
-
-The cost structure of the open-source benchmark system is dominated by extraction — lightweight worker calls constituting roughly 70\% of total model spend. With persistent state, subsequent queries on the same document set skip extraction entirely and proceed directly to analysis and synthesis from cached state.
-
-\href{https://www.irys.ai}{Irys}, our production platform, takes this further. By combining stateful swarm coordination with hierarchical embeddings, persistent knowledge graphs, entity linking, and the deterministic state operations described above, Irys reduces the cost of multi-turn inference by up to \textbf{1,000x} compared to stateless re-computation. The system does not spend tokens constantly re-reading documents, re-extracting entities, or re-deriving analyses it has already performed. Typed provenance tracking allows the system to deterministically isolate exactly which state needs updating when new information arrives — rather than re-processing everything, it targets only the affected subgraph. Combined with deterministic algorithms for entity resolution, obligation tracking, and conflict detection, the vast majority of follow-up work never touches an LLM at all.
-
-For practices that work on recurring document types (credit agreements, compliance filings, standard contracts), the amortized cost per insight drops by orders of magnitude over time. This changes the economic model of AI-assisted document analysis from ``pay full price for every question'' to ``invest in understanding a document set once, then query cheaply forever.''
-
-\subsection{Learning Across Sessions}
-
-Beyond caching, persistent state enables a more sophisticated form of learning. As the system processes more documents within a domain, it accumulates entity knowledge (named entities, roles, relationships, prior appearances), domain patterns (common structures, typical formulations, standard obligation types), and quality feedback (which extraction strategies produced useful state).
-
-This is not fine-tuning. The model weights remain unchanged. The learning happens in the structured state layer — the system becomes more effective because it has more context, not because it has been retrained. This preserves the auditability property: every piece of accumulated knowledge is traceable to the document that produced it.
-
-\subsection{Evaluation Isolation}
-
-Persistent state creates a tension with benchmark evaluation. If the system retains knowledge from previous benchmark tasks, its performance is no longer a clean measurement. This is why we deliberately strip all persistence for benchmark runs.
-
-The solution is evaluation-aware persistence: strict boundaries between benchmark and production state, separate storage contexts, and audit mechanisms that verify no benchmark-derived knowledge contaminates generation. We have implemented a provenance audit system that monitors every model prompt for forbidden benchmark metadata and logs violations.
-
-% ────────────────────────────── RELATED WORK ──────────────────────────────
-
-\section{Related Approaches}
-
-The swarm architecture intersects with several active research directions that we believe are complementary:
-
-\textbf{Latent space reasoning.} Inference-time perturbation of model activations can improve reasoning without training. We have demonstrated +19.6pp arithmetic improvement on frozen models through soft token injection. Applied to swarm worker models, this could improve extraction accuracy on the precise numerical and citation tasks where the current system is weakest.\footnote{\url{https://github.com/dl1683/Latent-Space-Reasoning}}
-
-\textbf{Hierarchical embeddings.} Standard dense embeddings treat all dimensions equally, but document semantics are hierarchical. Multi-scale embeddings that align dimensional structure to semantic hierarchy improve retrieval quality. We have demonstrated that correct geometric hierarchy causally improves embedding quality.\footnote{\url{https://github.com/dl1683/moonshot-fractal-embeddings}}
-
-\textbf{Representation quality theory.} We have derived a universal law governing learned representation quality from first principles using extreme value theory, validated across 12 NLP architectures ($R^2$=0.955) and biological neural systems. This provides a theoretical framework for optimal model routing in multi-model swarms.\footnote{\url{https://github.com/dl1683/moonshot-cti-universal-law}}
-
-\textbf{Persistent agent memory.} Provenance-backed knowledge memory systems that maintain source attribution, conflict state, and temporal validity across sessions are a necessary complement to the swarm pattern for production deployment.\footnote{\url{https://github.com/dl1683/MapU}}
-
-% ────────────────────────────── LIMITATIONS ──────────────────────────────
+Persistence therefore means retaining structured, inspectable work where the operator intends it, not allowing benchmark knowledge to leak across tasks. Model weights remain unchanged; the accumulated asset is the evidence graph.
 
 \section{Limitations}
+A blackboard does not guarantee complete extraction or correct reasoning. It makes some omissions and inconsistencies visible, but source triage can still miss material, semantic binding can still fail, and synthesis can still omit supported content.
 
-\textbf{Recall on exhaustive tasks.} The system achieves 90\%+ on generative tasks but 74--77\% on extraction and identification tasks requiring complete enumeration.
+Bridge anchors indicate candidates for reconciliation, not proof that two claims should be merged. Reconciliation still requires semantic review. Likewise, a closure basis records dependency but does not prove that the original judgment was correct.
 
-\textbf{Single-run benchmark.} The results represent a single full benchmark run. We have not performed statistical analysis of run-to-run variance.
-
-\textbf{Public benchmark only.} We do not have access to Harvey's private holdout set. We would welcome the opportunity to run on it for a direct comparison.
-
-\textbf{No persistent state evaluation.} The cost and accuracy benefits of persistent state are projections based on observed cost structure, not measured results from a deployed persistent system.
-
-\textbf{API-only.} The system uses only standard API calls to frontier language models. No fine-tuning, custom embeddings, or model modifications. This is both a limitation and a deliberate design choice — it establishes a baseline for what coordination alone can achieve.
-
-% ────────────────────────────── DOMAIN-AGNOSTIC ──────────────────────────────
-
-\section{Beyond Legal: The Stateful Swarm Paradigm Is Domain-Agnostic}
-
-The system was validated on a legal benchmark, but the underlying paradigm — task decomposition, persistent blackboard state-building, multi-agent coordination with typed provenance — is not legal-specific. Any domain where professionals build understanding over time through repeated analysis of complex documents is a domain where stateful swarms outperform stateless approaches: financial due diligence, regulatory compliance, medical research synthesis, insurance underwriting, patent analysis, investigative journalism.
-
-The architecture requires no domain-specific training, no custom embeddings, and no fine-tuning. The entire system operates through prompt engineering and coordination logic over standard API calls. Adapting to a new domain requires only a benchmark adapter — the swarm coordination, blackboard management, and state persistence machinery is domain-independent.
-
-% ────────────────────────────── CONCLUSION ──────────────────────────────
+Public benchmark snapshots are measurements of complete runs, not controlled comparisons across every possible caller or deployment. Persistent-state benefits in production depend on workload reuse, source churn, and operator retention policies. The architecture should be evaluated with complete populations and independently inspectable artifacts rather than selected successes.
 
 \section{Conclusion}
+Stateful swarms treat investigation as the construction and revision of evidence-backed state. Targets define remaining work, claims preserve provenance and derivation, bridge measurements expose unreconciled relationships, and defeasible closure keeps decisions responsive to new evidence.
 
-We have presented a stateful swarm architecture for document analysis that achieves competitive benchmark performance at dramatically lower cost than published alternatives — using some of the cheapest models available. The system delivers 98$\times$ more intelligence per dollar than Harvey's initial published result and 67$\times$ more than their strongest, combining higher strict all-pass (17.75\% vs.\ 7.1--10.4\%) with 39$\times$ lower cost per task (\$1.30 vs.\ \$50.90). The central empirical finding is that the performance comes from the architecture, not from model intelligence: Gemini models that achieve 0\% strict all-pass in other agentic systems achieve 17.75\% when coordinated through a stateful swarm. This demonstrates that how models are coordinated and how their outputs are structured, accumulated, and reconciled matters more than the capability of any individual model.
+The result is an architecture that can be audited between input and output. Its value lies in making reasoning state measurable and revisable across sources, targets, deliverables, and sessions. The public implementation pairs this coordination layer with dynamic MCP corpus adapters and a standalone six-tool Blackboard server while keeping generation isolated from evaluation.
 
-The system's primary contribution is not raw performance but a paradigm shift from stateless inference to stateful reasoning, supported by three structural properties: full auditability of the reasoning process through structured blackboard state, predictable cost through model routing and targeted processing, and a natural foundation for persistent cross-session learning that reduces marginal cost by orders of magnitude over time.
-
-The memory problem in current agentic systems — context compaction destroying information, session boundaries erasing understanding, RAG retrieving text but not analysis — is not a minor inconvenience. It is the reason that AI-assisted professional work remains fragile and expensive. Systems that forget what they learned yesterday will always pay the full cost of understanding today. Structured persistent state offers a path out of this cycle: pay the cost of understanding once, then build on that understanding incrementally.
-
-We deliberately open-source with cheap models as the default to make the system genuinely accessible. The barrier to entry is a Gemini API key and \$1.30 per task — not an enterprise contract or a frontier model subscription. The complete system is open-source under the MIT license. The repository includes source code, the full benchmark manifest, five annotated example tasks with complete reasoning traces, and verification instructions. Benchmark outputs for all 1,251 tasks are available for independent scoring.
-
-We believe that stateful multi-agent coordination represents an important direction for professional AI systems — not because agents are inherently better than monolithic models, but because the structured intermediate state they produce is essential for accountability, cost control, and continuous improvement. We invite collaborators interested in extending this work to additional benchmarks, new problem domains, or production deployment.
-
-\vspace{1.5em}
-\noindent\textbf{Contact:} \href{mailto:devansh@iqidis.ai}{devansh@iqidis.ai}\\
-\textbf{Repository:} \href{https://github.com/dl1683/irys-stateful-swarms}{github.com/dl1683/irys-stateful-swarms}\\
-\textbf{License:} MIT — use however you want, including commercially.
-
-% ────────────────────────────── REFERENCES ──────────────────────────────
-
-\section*{References}
-
-\begin{enumerate}[leftmargin=2em]
-\item Harvey AI. ``Legal Agent Benchmark Initial Results.'' \url{https://www.harvey.ai/blog/legal-agent-benchmark-initial-results}, 2025.
-\item Harvey AI. ``Opus 4.8 Now Live in Harvey.'' \url{https://www.harvey.ai/blog/opus-4-8-now-live-in-harvey}, 2026.
-\item Harvey AI. Harvey Legal Agent Benchmark. \url{https://github.com/harveyai/harvey-labs}, 2025.
-\end{enumerate}
+\begin{thebibliography}{9}
+\bibitem{harvey} Harvey AI. Harvey Legal Agent Benchmark. \url{https://github.com/harveyai/harvey-labs}
+\bibitem{delta} Legal Benchmarks. DELTA. \url{https://github.com/legalbenchmarks/delta}
+\bibitem{atlas} Latent-Space Reasoning. \url{https://github.com/dl1683/Latent-Space-Reasoning}
+\bibitem{blackboard} Blackboard MCP package and API reference. \url{https://github.com/dl1683/irys-stateful-swarms/tree/master/packages/blackboard-mcp}
+\end{thebibliography}
 
 \end{document}

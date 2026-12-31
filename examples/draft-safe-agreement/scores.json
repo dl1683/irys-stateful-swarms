@@ -421,6 +421,5 @@
     }
   ],
   "run_id": "emerging-companies-venture-capital/draft-safe-agreement",
-  "task": "emerging-companies-venture-capital/draft-safe-agreement",
-  "judge_model": "gemini-3.1-flash-lite"
+  "task": "emerging-companies-venture-capital/draft-safe-agreement"
 }
