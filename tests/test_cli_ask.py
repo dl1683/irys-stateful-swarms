@@ -97,4 +97,5 @@ def _clean_env():
                 "GEMINI_API_KEY", "GOOGLE_API_KEY"):
         if key in os.environ:
             env[key] = os.environ[key]
+    env["IRYS_NO_DOTENV"] = "1"
     return env

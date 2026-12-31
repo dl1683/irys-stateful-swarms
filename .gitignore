@@ -49,6 +49,26 @@ codex_*.md
 .env
 .env.local
 .env.anthropic
+.env.*
+!.env.example
+
+# Local worktrees, review scratch, and generated output
+.review_tmp/
+.worktrees/
+data/
+data_local/
+node_modules/
+.codex*
+release_*/
+irys-output/
+outputs/
+*.tsbuildinfo
+tmp_pytest*/
+.crush/
+.p3_review_temp_*/
+*.aux
+*.log
+*.out
 
 # Internal operational docs — Codex-readable, never pushed (opsec)
 docs/internal/

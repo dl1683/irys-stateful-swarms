@@ -17,6 +17,8 @@ def _load_dotenv() -> None:
 
     Real environment variables always win; .env only fills in unset keys.
     """
+    if os.getenv("IRYS_NO_DOTENV", "").strip().lower() in ("1", "true", "yes"):
+        return
     env_path = Path(__file__).resolve().parent.parent / ".env"
     if not env_path.is_file():
         return

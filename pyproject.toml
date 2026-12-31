@@ -30,3 +30,6 @@ dependencies = [
 irys = "src.cli:main"
 irys-stateful-swarms = "src.cli:main"
 irys-state = "src.mcp_server:main"
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
