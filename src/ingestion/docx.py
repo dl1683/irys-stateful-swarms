@@ -10,11 +10,14 @@ def read_docx(path: Path) -> tuple[str, dict]:
     if not pandoc:
         return _read_docx_fallback(path), {}
 
-    result = subprocess.run(
-        [pandoc, str(path), "-t", "markdown", "--wrap=none", "--track-changes=accept"],
-        capture_output=True, text=True, timeout=30,
-        encoding="utf-8", errors="replace",
-    )
+    try:
+        result = subprocess.run(
+            [pandoc, str(path), "-t", "markdown", "--wrap=none", "--track-changes=accept"],
+            capture_output=True, text=True, timeout=30,
+            encoding="utf-8", errors="replace",
+        )
+    except (subprocess.TimeoutExpired, OSError):
+        return _read_docx_fallback(path), {}
     if result.returncode != 0:
         return _read_docx_fallback(path), {}
     return result.stdout, {}
