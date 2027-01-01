@@ -21182,25 +21182,30 @@ function makeRecord(payload, event, id, forcedType) {
   };
 }
 function reopenDecisions(board, event) {
+  const records = board.records.filter((record2) => !COORDINATION_TYPES.has(record2.type));
   const dependents = /* @__PURE__ */ new Map();
-  for (const record2 of board.records) {
+  for (const record2 of records) {
     for (const id of new Set(record2.closure_basis)) {
       const list = dependents.get(id);
       if (list) list.push(record2);
       else dependents.set(id, [record2]);
     }
   }
-  const invalid = new Set(
-    board.records.filter(
-      (record2) => record2.status === "withdrawn" || record2.status === "disputed" || record2.status === "reopened"
-    )
+  const affected = /* @__PURE__ */ new Set();
+  const queue = records.filter(
+    (record2) => record2.status === "withdrawn" || record2.status === "disputed" || record2.status === "reopened"
   );
-  for (const record2 of invalid) {
-    for (const dependent of dependents.get(record2.id) || []) invalid.add(dependent);
+  for (let i = 0; i < queue.length; i++) {
+    for (const dependent of dependents.get(queue[i].id) || []) {
+      if (!affected.has(dependent)) {
+        affected.add(dependent);
+        queue.push(dependent);
+      }
+    }
   }
-  for (const decision of board.records) {
+  for (const decision of records) {
     if (decision.type !== "decision" || decision.status === "withdrawn" || decision.status === "reopened") continue;
-    if (invalid.has(decision)) {
+    if (affected.has(decision)) {
       decision.status = "reopened";
       decision.reopened_by_event_id = event.event_id;
       decision.updated_event_id = event.event_id;

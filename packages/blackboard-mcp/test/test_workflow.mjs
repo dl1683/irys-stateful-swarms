@@ -956,6 +956,24 @@ export async function runGrounding(serverPath, label) {
     const html = readFileSync((await configured.ok("bb_export", { blackboard_id: "live" })).html_path, "utf8");
     assert(html.includes("<dt>Grounding at export</dt><dd>failed (quote_mismatch)</dd>"));
     assert(html.includes("<dt>Agent-declared verification</dt><dd>verified</dd>"));
+    // Directly challenging a decision must leave it disputed (not reopened), reopen downstream decisions,
+    // and restore it to active when the challenge is resolved.
+    await plain.ok("bb_open", { id: "direct-challenge" });
+    const d1 = (await record(plain, "direct-challenge", "d1", { type: "decision", content: "primary decision" })).record_id;
+    const d2 = (await record(plain, "direct-challenge", "d2", { type: "decision", content: "downstream decision", closure_basis: [d1] })).record_id;
+    const ch = (await plain.ok("bb_record", {
+      blackboard_id: "direct-challenge", idempotency_key: "ch-d1", action: "challenge", record_id: d1, content: "challenge d1",
+    })).record_id;
+    const snapDuring = JSON.parse(readFileSync(join(project, ".blackboard", "direct-challenge", "state.json"), "utf8"));
+    assert.equal(snapDuring.records.find(r => r.id === d1).status, "disputed");
+    assert.equal(snapDuring.records.find(r => r.id === d2).status, "reopened");
+    await plain.ok("bb_record", {
+      blackboard_id: "direct-challenge", idempotency_key: "res-ch-d1", action: "resolve", record_id: ch, content: "challenge cleared",
+    });
+    const snapAfter = JSON.parse(readFileSync(join(project, ".blackboard", "direct-challenge", "state.json"), "utf8"));
+    assert.equal(snapAfter.records.find(r => r.id === d1).status, "active");
+    assert.equal(snapAfter.records.find(r => r.id === d2).status, "reopened");
+
     console.log(`${label}: ${cases.length} grounding cases per corpus source, precedence, aggregation, basis graphs, external citations, drift, and export passed`);
   } finally {
     await Promise.all(clients.map(client => client.close().catch(() => {})));
