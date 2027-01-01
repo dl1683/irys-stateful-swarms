@@ -84,6 +84,49 @@ export async function runWorkflow(serverPath, label, concurrentWrites = 150) {
     const disputedPacket = await client.ok("bb_packet", { blackboard_id: "workflow", record_ids: [secondDecision.record_id] });
     assert(disputedPacket.snapshot.records.find(item => item.id === secondDecision.record_id).reopened_by_event_id === disputed.event_id);
 
+    // Transitive closure_basis reopening across derived claims, decision chains, and cycles.
+    await client.ok("bb_open", { id: "transitive-reopen", atlas });
+    for (const action of ["withdraw", "dispute", "challenge"]) {
+      const obs = await record(client, "transitive-reopen", `tr-obs-${action}`, {
+        type: "observation", standing: "established", content: `obs ${action}`,
+        provenance: { source_id: "src-a", quote: "quote a", verification_status: "verified" },
+      });
+      const derived = await record(client, "transitive-reopen", `tr-derived-${action}`, {
+        type: "claim", standing: "derived", content: `derived ${action}`,
+        closure_basis: [obs.record_id],
+      });
+      const dec = await record(client, "transitive-reopen", `tr-dec-${action}`, {
+        type: "decision", content: `decision ${action}`,
+        closure_basis: [derived.record_id],
+      });
+      const res = await client.ok("bb_record", {
+        blackboard_id: "transitive-reopen", idempotency_key: `tr-act-${action}`,
+        action, record_id: obs.record_id,
+        ...(action === "challenge" ? { content: "contradicts source" } : {}),
+      });
+      assert(res.reopened_decisions.includes(dec.record_id), `${action} must transitively reopen decision`);
+      const pkt = await client.ok("bb_packet", { blackboard_id: "transitive-reopen", record_ids: [dec.record_id] });
+      const rec = pkt.snapshot.records.find(item => item.id === dec.record_id);
+      assert.equal(rec.status, "reopened");
+      assert.equal(rec.reopened_by_event_id, res.event_id);
+    }
+    const chainObs = await record(client, "transitive-reopen", "chain-obs", {
+      type: "observation", standing: "established", content: "chain root",
+      provenance: { source_id: "src-b", quote: "quote b", verification_status: "verified" },
+    });
+    const chainDec1 = await record(client, "transitive-reopen", "chain-dec1", {
+      type: "decision", content: "chain step 1", closure_basis: [chainObs.record_id],
+    });
+    const chainDec2 = await record(client, "transitive-reopen", "chain-dec2", {
+      type: "decision", content: "chain step 2", closure_basis: [chainDec1.record_id],
+    });
+    const chainWithdraw = await client.ok("bb_record", {
+      blackboard_id: "transitive-reopen", idempotency_key: "chain-withdraw",
+      action: "withdraw", record_id: chainObs.record_id,
+    });
+    assert(chainWithdraw.reopened_decisions.includes(chainDec1.record_id));
+    assert(chainWithdraw.reopened_decisions.includes(chainDec2.record_id));
+
     await client.ok("bb_open", { id: "resolution", atlas });
     const challengedClaim = await record(client, "resolution", "challenged-claim", {
       type: "claim", target_ids: ["challenged-target"],
@@ -913,6 +956,24 @@ export async function runGrounding(serverPath, label) {
     const html = readFileSync((await configured.ok("bb_export", { blackboard_id: "live" })).html_path, "utf8");
     assert(html.includes("<dt>Grounding at export</dt><dd>failed (quote_mismatch)</dd>"));
     assert(html.includes("<dt>Agent-declared verification</dt><dd>verified</dd>"));
+    // Directly challenging a decision must leave it disputed (not reopened), reopen downstream decisions,
+    // and restore it to active when the challenge is resolved.
+    await plain.ok("bb_open", { id: "direct-challenge" });
+    const d1 = (await record(plain, "direct-challenge", "d1", { type: "decision", content: "primary decision" })).record_id;
+    const d2 = (await record(plain, "direct-challenge", "d2", { type: "decision", content: "downstream decision", closure_basis: [d1] })).record_id;
+    const ch = (await plain.ok("bb_record", {
+      blackboard_id: "direct-challenge", idempotency_key: "ch-d1", action: "challenge", record_id: d1, content: "challenge d1",
+    })).record_id;
+    const snapDuring = JSON.parse(readFileSync(join(project, ".blackboard", "direct-challenge", "state.json"), "utf8"));
+    assert.equal(snapDuring.records.find(r => r.id === d1).status, "disputed");
+    assert.equal(snapDuring.records.find(r => r.id === d2).status, "reopened");
+    await plain.ok("bb_record", {
+      blackboard_id: "direct-challenge", idempotency_key: "res-ch-d1", action: "resolve", record_id: ch, content: "challenge cleared",
+    });
+    const snapAfter = JSON.parse(readFileSync(join(project, ".blackboard", "direct-challenge", "state.json"), "utf8"));
+    assert.equal(snapAfter.records.find(r => r.id === d1).status, "active");
+    assert.equal(snapAfter.records.find(r => r.id === d2).status, "reopened");
+
     console.log(`${label}: ${cases.length} grounding cases per corpus source, precedence, aggregation, basis graphs, external citations, drift, and export passed`);
   } finally {
     await Promise.all(clients.map(client => client.close().catch(() => {})));

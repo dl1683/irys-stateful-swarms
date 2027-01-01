@@ -91,14 +91,32 @@ function makeRecord(
 }
 
 function reopenDecisions(board: Blackboard, event: BlackboardEvent): void {
-  const byId = new Map(board.records.map(record => [record.id, record]));
-  for (const decision of board.records) {
+  const records = board.records.filter(record => !COORDINATION_TYPES.has(record.type));
+  const dependents = new Map<string, BlackboardRecord[]>();
+  for (const record of records) {
+    for (const id of new Set(record.closure_basis)) {
+      const list = dependents.get(id);
+      if (list) list.push(record);
+      else dependents.set(id, [record]);
+    }
+  }
+  // Keep initial invalid seeds separate from propagated dependents so directly
+  // challenged/disputed decisions remain "disputed" instead of being overwritten to "reopened".
+  const affected = new Set<BlackboardRecord>();
+  const queue = records.filter(record =>
+    record.status === "withdrawn" || record.status === "disputed" || record.status === "reopened"
+  );
+  for (let i = 0; i < queue.length; i++) {
+    for (const dependent of dependents.get(queue[i].id) || []) {
+      if (!affected.has(dependent)) {
+        affected.add(dependent);
+        queue.push(dependent);
+      }
+    }
+  }
+  for (const decision of records) {
     if (decision.type !== "decision" || decision.status === "withdrawn" || decision.status === "reopened") continue;
-    const invalidBasis = decision.closure_basis.some(id => {
-      const status = byId.get(id)?.status;
-      return status === "withdrawn" || status === "disputed";
-    });
-    if (invalidBasis) {
+    if (affected.has(decision)) {
       decision.status = "reopened";
       decision.reopened_by_event_id = event.event_id;
       decision.updated_event_id = event.event_id;
