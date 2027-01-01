@@ -338,6 +338,8 @@ def _extract_new_sources(sources: list[Source], action: dict, board: Board,
     totals = {"sources_added": len({job["source"].id for _, job in jobs})}
     if not jobs:
         return totals
+    sources_in_jobs: dict[str, Source] = {job["source"].id: job["source"] for _, job in jobs}
+    failed_sources: set[str] = set()
     # Several searches may run at once, each with its own pages.
     with ThreadPoolExecutor(max_workers=_MAX_PARALLEL // 2) as pool:
         futures = {pool.submit(_run_read_chunk, job, board, caller): job["source"] for _, job in jobs}
@@ -346,12 +348,17 @@ def _extract_new_sources(sources: list[Source], action: dict, board: Board,
             try:
                 result = fut.result()
             except Exception as exc:
+                failed_sources.add(source.id)
                 totals["failed"] = totals.get("failed", 0) + 1
                 board.log("action_error", f"{tag}: extracting {source.name} failed: {exc}")
                 continue
-            source.read_status = "read"
             for k, v in result.items():
                 totals[k] = totals.get(k, 0) + v
+    # A page is read only when every one of its chunks succeeded: one failed
+    # chunk leaves the page unread so it can be read again.
+    for sid, source in sources_in_jobs.items():
+        if sid not in failed_sources:
+            source.read_status = "read"
     if target_ids:
         totals["bound"] = totals.get("bound", 0) + totals.get("claims", 0)
     return totals
