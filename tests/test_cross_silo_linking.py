@@ -746,6 +746,36 @@ def test_reviews_survive_a_snapshot():
             Board.from_dict({**data, "reviewed_disturbances": bad})
 
 
+def _contradiction(c1_contradicts=("c2",), c2_contradicts=()):
+    """c1 (derived, bound to t1) and c2 (a separate fact) contradict in one direction or the other."""
+    board = Board(instruction="x", metadata=ON)
+    board.add_target(Target(id="t1", need="is it so", materiality="critical"))
+    board.add_claim(Claim(id="c1", kind="analysis", content="derived view", target_refs=["t1"],
+                          contradicts_refs=list(c1_contradicts)))
+    board.add_claim(Claim(id="c2", content="a fact", contradicts_refs=list(c2_contradicts)))
+    return board
+
+
+@pytest.mark.parametrize("superseded", [False, True])
+def test_an_inactive_contradicted_claim_no_longer_blocks_the_target(superseded):
+    board = _contradiction()
+    target = board.find_target("t1")
+    assert "has_contradiction" in board.target_blockers(target)
+    board.invalidate_claim("c2", superseded=superseded)
+    assert "has_contradiction" not in board.target_blockers(target)
+
+
+@pytest.mark.parametrize("superseded", [False, True])
+@pytest.mark.parametrize("direction", ["c1_to_c2", "c2_to_c1"])
+def test_an_inactive_claim_does_not_disturb_a_closure(direction, superseded):
+    board = _contradiction(c1_contradicts=["c2"] if direction == "c1_to_c2" else [],
+                           c2_contradicts=["c1"] if direction == "c2_to_c1" else [])
+    board.resolve_target("t1", "closed", "answered")
+    assert [r["target_id"] for r in board.reopen_candidates()] == ["t1"]
+    board.invalidate_claim("c2", superseded=superseded)
+    assert board.reopen_candidates() == []
+
+
 def _reviewed_run(tmp_path, rounds, max_iterations=9, analysis=None):
     """Round 1 reads both documents. Round 2 closes t1 while a reconciliation is about to add c3 to it."""
     seen = []
