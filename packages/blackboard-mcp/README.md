@@ -130,7 +130,7 @@ Grounding is measured on each call and never stored. Every `evidence` item has a
 
 | `grounding` | Meaning |
 | --- | --- |
-| `verified` | The server found the quote in the source file, ignoring whitespace differences |
+| `verified` | The server found the quote in the source file, ignoring differences in whitespace and in how Unicode stores the same letter |
 | `declared` | The agent declared it verified, but the server could not check: no corpus, no quote, an external citation, or a binary, unreadable, or over-10 MiB source |
 | `failed` | The source is missing, outside the corpus, or changed since its recorded hash, the quote is not in it, or the agent marked it failed |
 | `unknown` | Not declared verified, or missing a source or a quote/pointer |
