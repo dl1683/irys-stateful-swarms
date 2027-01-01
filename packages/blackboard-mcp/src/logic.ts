@@ -91,14 +91,26 @@ function makeRecord(
 }
 
 function reopenDecisions(board: Blackboard, event: BlackboardEvent): void {
-  const byId = new Map(board.records.map(record => [record.id, record]));
+  const dependents = new Map<string, BlackboardRecord[]>();
+  for (const record of board.records) {
+    for (const id of new Set(record.closure_basis)) {
+      const list = dependents.get(id);
+      if (list) list.push(record);
+      else dependents.set(id, [record]);
+    }
+  }
+  // Walk closure_basis transitively with cycle safety, matching measureStaleness().
+  const invalid = new Set(
+    board.records.filter(record =>
+      record.status === "withdrawn" || record.status === "disputed" || record.status === "reopened"
+    )
+  );
+  for (const record of invalid) {
+    for (const dependent of dependents.get(record.id) || []) invalid.add(dependent);
+  }
   for (const decision of board.records) {
     if (decision.type !== "decision" || decision.status === "withdrawn" || decision.status === "reopened") continue;
-    const invalidBasis = decision.closure_basis.some(id => {
-      const status = byId.get(id)?.status;
-      return status === "withdrawn" || status === "disputed";
-    });
-    if (invalidBasis) {
+    if (invalid.has(decision)) {
       decision.status = "reopened";
       decision.reopened_by_event_id = event.event_id;
       decision.updated_event_id = event.event_id;
