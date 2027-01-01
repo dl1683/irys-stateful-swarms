@@ -21680,7 +21680,7 @@ function measureConstraints(board) {
 }
 function measureStaleness(board, groundings) {
   const records = board.records.filter((record2) => !COORDINATION_TYPES.has(record2.type));
-  const stale = records.filter((record2) => ["changed", "missing"].includes(groundings.get(record2).file_check?.file_status || ""));
+  const allStale = records.filter((record2) => ["changed", "missing"].includes(groundings.get(record2).file_check?.file_status || ""));
   const dependents = /* @__PURE__ */ new Map();
   for (const record2 of records) {
     for (const id of new Set(record2.closure_basis)) {
@@ -21689,23 +21689,25 @@ function measureStaleness(board, groundings) {
       else dependents.set(id, [record2]);
     }
   }
-  const affected = new Set(stale);
+  const affected = new Set(allStale);
   for (const record2 of affected) {
     for (const dependent of dependents.get(record2.id) || []) affected.add(dependent);
   }
+  const toRow = (record2) => {
+    const { source_id, locator, file_sha256 } = record2.provenance;
+    const { file_status, actual_sha256 } = groundings.get(record2).file_check;
+    return {
+      record_id: record2.id,
+      source_id,
+      ...locator !== void 0 ? { locator } : {},
+      expected_sha256: file_sha256,
+      ...actual_sha256 !== void 0 ? { actual_sha256 } : {},
+      reason: file_status === "missing" ? "source_missing" : "source_changed"
+    };
+  };
   return {
-    stale_records: stale.map((record2) => {
-      const { source_id, locator, file_sha256 } = record2.provenance;
-      const { file_status, actual_sha256 } = groundings.get(record2).file_check;
-      return {
-        record_id: record2.id,
-        source_id,
-        ...locator !== void 0 ? { locator } : {},
-        expected_sha256: file_sha256,
-        ...actual_sha256 !== void 0 ? { actual_sha256 } : {},
-        reason: file_status === "missing" ? "source_missing" : "source_changed"
-      };
-    }),
+    stale_records: allStale.filter(activeEnough).map(toRow),
+    historical_stale_records: allStale.filter((record2) => !activeEnough(record2)).map(toRow),
     stale_reopen_candidates: [...new Set(records.filter((record2) => record2.type === "decision" && record2.status === "active" && affected.has(record2)).map((record2) => record2.id))]
   };
 }
@@ -22496,6 +22498,7 @@ function renderBlackboardExportHtml(board, { groundings, summary, staleness }) {
     ["Supported by verified basis", summary.supported_by_verified],
     ["Ungrounded records", summary.ungrounded_record_ids],
     ["Stale sources", staleness.stale_records.map((item) => `${item.record_id}: ${item.source_id} (${item.reason})`)],
+    ["Historical stale sources", staleness.historical_stale_records.map((item) => `${item.record_id}: ${item.source_id} (${item.reason})`)],
     ["Stale decision candidates", staleness.stale_reopen_candidates]
   ]);
   const html = `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
@@ -22522,7 +22525,7 @@ ${measured}
 }
 
 // src/index.ts
-var VERSION = "1.3.0";
+var VERSION = "1.3.1";
 var server = new McpServer(
   { name: "blackboard", version: VERSION },
   { instructions: "Persistent event-sourced blackboard recording and measurement." }

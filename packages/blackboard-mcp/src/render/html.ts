@@ -55,6 +55,7 @@ export function renderBlackboardExportHtml(
     ["Supported by verified basis", summary.supported_by_verified],
     ["Ungrounded records", summary.ungrounded_record_ids],
     ["Stale sources", staleness.stale_records.map(item => `${item.record_id}: ${item.source_id} (${item.reason})`)],
+    ["Historical stale sources", staleness.historical_stale_records.map(item => `${item.record_id}: ${item.source_id} (${item.reason})`)],
     ["Stale decision candidates", staleness.stale_reopen_candidates],
   ]);
   const html = `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">

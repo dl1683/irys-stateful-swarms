@@ -732,7 +732,7 @@ export function measureStaleness(
   groundings: Map<BlackboardRecord, GroundingResult>,
 ): StalenessSummary {
   const records = board.records.filter(record => !COORDINATION_TYPES.has(record.type));
-  const stale = records.filter(record =>
+  const allStale = records.filter(record =>
     ["changed", "missing"].includes(groundings.get(record)!.file_check?.file_status || ""));
   const dependents = new Map<string, BlackboardRecord[]>();
   for (const record of records) {
@@ -742,24 +742,27 @@ export function measureStaleness(
       else dependents.set(id, [record]);
     }
   }
-  // Inactive intermediates are followed too: history must not hide a stale dependency.
-  const affected = new Set(stale);
+  // Follow ALL stale sources (including resolved/withdrawn) and inactive intermediates:
+  // closing a stale record must never hide an un-updated active decision that still depends on it.
+  const affected = new Set(allStale);
   for (const record of affected) {
     for (const dependent of dependents.get(record.id) || []) affected.add(dependent);
   }
+  const toRow = (record: BlackboardRecord) => {
+    const { source_id, locator, file_sha256 } = record.provenance;
+    const { file_status, actual_sha256 } = groundings.get(record)!.file_check!;
+    return {
+      record_id: record.id,
+      source_id,
+      ...(locator !== undefined ? { locator } : {}),
+      expected_sha256: file_sha256!,
+      ...(actual_sha256 !== undefined ? { actual_sha256 } : {}),
+      reason: (file_status === "missing" ? "source_missing" : "source_changed") as "source_missing" | "source_changed",
+    };
+  };
   return {
-    stale_records: stale.map(record => {
-      const { source_id, locator, file_sha256 } = record.provenance;
-      const { file_status, actual_sha256 } = groundings.get(record)!.file_check!;
-      return {
-        record_id: record.id,
-        source_id,
-        ...(locator !== undefined ? { locator } : {}),
-        expected_sha256: file_sha256!,
-        ...(actual_sha256 !== undefined ? { actual_sha256 } : {}),
-        reason: file_status === "missing" ? "source_missing" : "source_changed",
-      };
-    }),
+    stale_records: allStale.filter(activeEnough).map(toRow),
+    historical_stale_records: allStale.filter(record => !activeEnough(record)).map(toRow),
     stale_reopen_candidates: [...new Set(records
       .filter(record => record.type === "decision" && record.status === "active" && affected.has(record))
       .map(record => record.id))],

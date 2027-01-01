@@ -1,4 +1,4 @@
-# Blackboard MCP 1.3.0
+# Blackboard MCP 1.3.1
 
 A local, event-sourced MCP server for typed records, provenance, dependency tracking, and revisioned exports. It makes no model or API calls.
 
@@ -154,8 +154,9 @@ A basis is sound when following `closure_basis` always ends at active grounded r
 
 Records with a `file_sha256` also get a `file_check` in their `evidence` item: `file_status` is `matched`, `changed`, `missing`, or `unchecked`, with the `actual_sha256` when it was measured. Files up to 512 MiB are hashed, at most once per call. A matching hash without a verifiable quote is `declared` (`file_hash_matched`): it proves the file is the same, not that the claim is right.
 
-- `stale_records`: records whose recorded hash no longer matches, or whose hashed file is missing.
-- `stale_reopen_candidates`: active decisions resting on a stale record, directly or through `closure_basis`. They are advisory; `reopened_decisions` still lists only decisions that were actually reopened.
+- `stale_records`: active/open records (`status` not `resolved` or `withdrawn`) whose recorded hash no longer matches, or whose hashed file is missing.
+- `historical_stale_records`: closed (`resolved` or `withdrawn`) records whose recorded hash no longer matches or whose file is missing, preserved for auditability without cluttering active `stale_records`.
+- `stale_reopen_candidates`: active decisions resting on any stale record (active or closed), directly or through `closure_basis`. They are advisory; `reopened_decisions` still lists only decisions that were actually reopened.
 
 It also reports:
 

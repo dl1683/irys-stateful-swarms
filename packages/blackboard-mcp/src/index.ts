@@ -30,7 +30,7 @@ import {
 import type { AtlasUpdatePayload, Blackboard, BlackboardRecord, Grounding, StoreError } from "./types.js";
 import { renderBlackboardExportHtml } from "./render/html.js";
 
-const VERSION = "1.3.0";
+const VERSION = "1.3.1";
 const server = new McpServer(
   { name: "blackboard", version: VERSION },
   { instructions: "Persistent event-sourced blackboard recording and measurement." },

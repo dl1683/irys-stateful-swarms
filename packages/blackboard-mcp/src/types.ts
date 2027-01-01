@@ -61,6 +61,7 @@ export interface StaleRecord {
 
 export interface StalenessSummary {
   stale_records: StaleRecord[];
+  historical_stale_records: StaleRecord[];
   stale_reopen_candidates: string[];
 }
 

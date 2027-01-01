@@ -335,7 +335,7 @@ export async function runContracts(serverPath, label) {
   try {
     // Distribution: one version everywhere.
     const { version } = readJson("package.json");
-    assert.equal(version, "1.3.0");
+    assert.equal(version, "1.3.1");
     assert.equal(client.serverInfo.version, version);
     assert.equal(readJson("claude-plugin/.claude-plugin/plugin.json").version, version);
     assert.equal(readJson("package-lock.json").version, version);
@@ -972,6 +972,21 @@ export async function runGrounding(serverPath, label) {
     assert.deepEqual((await staleness()).stale_reopen_candidates, [transitive, own]);
     put("drift.txt", `${quote} v1`);
     assert.deepEqual(await staleness(), clean);
+    // Resolving/withdrawing stale records moves them to historical_stale_records while still flagging un-updated active decisions.
+    const changedAgain = put("drift.txt", `${quote} v3`);
+    await configured.ok("bb_record", { blackboard_id: "drift", idempotency_key: "res-source", action: "resolve", record_id: source, content: "re-verified on v3" });
+    await configured.ok("bb_record", { blackboard_id: "drift", idempotency_key: "wd-own", action: "withdraw", record_id: own });
+    const afterClose = await check(configured, "drift");
+    assert.deepEqual(afterClose.stale_records, []);
+    assert.deepEqual(afterClose.historical_stale_records, [source, own].map(record_id => ({
+      record_id, ...staleRow, actual_sha256: changedAgain, reason: "source_changed",
+    })));
+    assert.deepEqual(afterClose.stale_reopen_candidates, [transitive]);
+    await configured.ok("bb_record", { blackboard_id: "drift", idempotency_key: "wd-transitive", action: "withdraw", record_id: transitive });
+    const fullyCleared = await check(configured, "drift");
+    assert.deepEqual(fullyCleared.stale_records, []);
+    assert.deepEqual(fullyCleared.stale_reopen_candidates, []);
+    assert.equal(fullyCleared.historical_stale_records.length, 2);
 
     // Grounding follows the corpus as it is now, and exports show it beside the agent's declaration.
     await configured.ok("bb_open", { id: "live" });
