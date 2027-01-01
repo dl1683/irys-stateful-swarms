@@ -415,6 +415,17 @@ def test_a_failed_page_costs_no_other_page_its_claims_and_stays_unread():
         "https://a.org/x": "read", "https://b.org/y": "unread"}
 
 
+def test_one_failed_chunk_leaves_the_whole_page_unread(monkeypatch):
+    monkeypatch.setattr(actions, "_CHUNK_CHARS", 40)
+    pages = [_page("https://a.org/x", "Alpha grew 12 percent. Now the rest is filler text here."),
+             _page("https://b.org/y", "Beta shrank 9 percent.")]
+    board = _search_board()
+    summary, _ = _search(board, PageCaller([("https://a.org/x", "Alpha grew 12 percent")], "filler"), pages)
+    assert summary["claims"] == 1 and summary["failed"] == 1
+    assert {s.name: s.read_status for s in board.sources} == {
+        "https://a.org/x": "unread", "https://b.org/y": "read"}
+
+
 def test_parallel_searches_register_one_page_once():
     page = _page("https://a.org/x", "Alpha grew 12 percent.", requested="https://short.ly/1")
     board, caller = _search_board(), PageCaller([("https://a.org/x", "Alpha grew 12 percent")])
