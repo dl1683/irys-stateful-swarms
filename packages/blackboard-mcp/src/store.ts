@@ -446,7 +446,8 @@ function recover(dir: string, id: string, readOnly = false): Recovery | null {
     events = [event];
   }
   let board: Blackboard | null = null;
-  for (const event of events) board = applyEvent(board, event);
+  // Clone each event (not the growing board) so replayed records never alias the returned events.
+  for (const event of events) board = applyEvent(board, structuredClone(event), { inPlace: true });
   if (!board || board.id !== id) throw new StoreFailure("snapshot_corrupt", "Blackboard identity mismatch");
   if (readOnly) return { board, events };
   if (parsed.repaired || events[0].action === "legacy_migration" && !existsSync(statePath)) {
