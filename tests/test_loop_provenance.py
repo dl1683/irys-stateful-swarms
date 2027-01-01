@@ -242,6 +242,77 @@ def test_hydration_cycle_protection():
     assert stats["merged_windows"] == 0
 
 
+def test_hydration_derived_from_only_yields_leaf_source():
+    board = _make_board()
+    src = _make_source("doc.pdf", "QRSTUVWXYZ" * 100)
+    board.add_source(src)
+    leaf = Claim(id="leaf", content="raw fact", source_doc="doc.pdf", source_span=(0, 10))
+    board.add_claim(leaf)
+    top = Claim(id="top", content="conclusion", kind="analysis", derived_from=[leaf.id])
+    board.add_claim(top)
+
+    context, stats = build_evidence_context(board, [top])
+    assert stats["merged_windows"] == 1
+    assert leaf.id in stats["hydrated_claim_ids"]
+    assert "QRSTUVWXYZ" in context
+
+
+def test_hydration_mixed_parents_multi_hop_without_duplicates():
+    board = _make_board()
+    board.add_source(_make_source("doc.pdf", "A" * 2000 + "B" * 2000))
+    left = Claim(id="left", content="left fact", source_doc="doc.pdf", source_span=(0, 10))
+    right = Claim(id="right", content="right fact", source_doc="doc.pdf", source_span=(2000, 2010))
+    board.add_claim(left)
+    board.add_claim(right)
+    mid = Claim(id="mid", content="mid", kind="analysis", derived_from=[left.id])
+    board.add_claim(mid)
+    top = Claim(id="top", content="top", kind="analysis",
+                derived_from=[mid.id, left.id], support_refs=[right.id])
+    board.add_claim(top)
+
+    found = [c.id for c, _ in source_claims_for_hydration(board, top)]
+    assert sorted(found) == ["left", "right"]
+
+    context, stats = build_evidence_context(board, [top])
+    assert stats["source_windows"] == 2
+    assert stats["merged_windows"] == 2
+    assert set(stats["hydrated_claim_ids"]) == {left.id, right.id}
+
+
+def test_hydration_skips_inactive_derived_from_parent():
+    board = _make_board()
+    board.add_source(_make_source("doc.pdf", "Z" * 200))
+    leaf = Claim(id="leaf", content="raw", source_doc="doc.pdf", source_span=(0, 10))
+    board.add_claim(leaf)
+    top = Claim(id="top", content="top", kind="analysis", derived_from=[leaf.id])
+    board.add_claim(top)
+    leaf.superseded = True
+
+    assert source_claims_for_hydration(board, top) == []
+
+    context, stats = build_evidence_context(board, [top])
+    assert stats["merged_windows"] == 0
+
+
+def test_hydration_cycle_across_derived_from_and_support_refs():
+    board = _make_board()
+    board.add_source(_make_source("doc.pdf", "Y" * 200))
+    leaf = Claim(id="leaf", content="raw", source_doc="doc.pdf", source_span=(0, 10))
+    board.add_claim(leaf)
+    c1 = Claim(id="c1", content="a", kind="analysis", derived_from=[leaf.id])
+    board.add_claim(c1)
+    c2 = Claim(id="c2", content="b", kind="analysis", support_refs=[c1.id])
+    board.add_claim(c2)
+    c1.derived_from = [c2.id, leaf.id]
+
+    found = [c.id for c, _ in source_claims_for_hydration(board, c1)]
+    assert found == [leaf.id]
+
+    context, stats = build_evidence_context(board, [c1])
+    assert stats["merged_windows"] == 1
+    assert stats["hydrated_claim_ids"] == [leaf.id]
+
+
 def test_hydration_overlap_merge():
     board = _make_board()
     text = "A" * 200

@@ -12,7 +12,11 @@ def source_claims_for_hydration(
     board: Board,
     claim: Claim,
 ) -> list[tuple[Claim, str]]:
-    """Walk support_refs recursively to find source-backed leaf claims."""
+    """Walk parents (derived_from + support_refs) recursively for source-backed leaves.
+
+    Only active parents are followed, each parent is yielded at most once per
+    pass, and cycles break on the claims still being visited.
+    """
     leaves: list[tuple[Claim, str]] = []
     emitted: set[str] = set()
     visiting: set[str] = set()
@@ -25,7 +29,7 @@ def source_claims_for_hydration(
             emitted.add(c.id)
             return
         visiting.add(c.id)
-        for ref in c.support_refs:
+        for ref in c.parents:
             sup = board.find_claim(str(ref))
             if sup is not None and sup.active:
                 visit(sup)
