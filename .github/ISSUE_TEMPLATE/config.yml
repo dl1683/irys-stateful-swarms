@@ -1,0 +1,11 @@
+blank_issues_enabled: true
+contact_links:
+  - name: Blackboard MCP Setup & Fair-Comparison Guide
+    url: https://github.com/dl1683/irys-stateful-swarms/blob/master/docs/MCP_SETUP.md
+    about: Install @iqidis/blackboard-mcp from npm and run before-and-after tests across projects.
+  - name: Contributing Guide
+    url: https://github.com/dl1683/irys-stateful-swarms/blob/master/CONTRIBUTING.md
+    about: Design principles, scope boundary, mandatory dogfooding, and PR guidelines.
+  - name: Latent Atlas (Recommended Companion MCP)
+    url: https://github.com/dl1683/Latent-Space-Reasoning
+    about: Global multimodal corpus indexing, file watching, and latent corpus views.

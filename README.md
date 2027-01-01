@@ -96,26 +96,26 @@ Install [Latent-Space Reasoning](https://github.com/dl1683/Latent-Space-Reasonin
 
 The separation is deliberate: Atlas supplies corpus perception and source pointers; irys supplies investigation state, reconciliation, closure, and synthesis.
 
-## Blackboard MCP v1.0
+## Blackboard MCP v1.3.1
 
 [`@iqidis/blackboard-mcp`](https://www.npmjs.com/package/@iqidis/blackboard-mcp) is a standalone local server for event-sourced investigation boards. It makes no model calls and exposes exactly six tools:
 
 | Tool | Purpose |
 | --- | --- |
-| `bb_open` | Create, reopen, or list boards |
-| `bb_record` | Append records or apply lifecycle events |
-| `bb_links` | Measure unlinked anchors, disputes, reopened decisions, and orphan assertions |
-| `bb_check` | Measure grounding, source support, constraints, challenges, and Atlas cursor state |
+| `bb_open` | Create, reopen, update Atlas cursor metadata, or list boards |
+| `bb_record` | Append typed records (with automatic local `file_sha256` pinning) or apply lifecycle events |
+| `bb_links` | Measure unlinked anchors, disputes, reopened decisions, orphan assertions, and unconsumed assertions |
+| `bb_check` | Read-only audit of verbatim quote grounding, transitive `closure_basis` support, constraints, hypotheses, lifecycle collisions, and file-hash drift |
 | `bb_packet` | Read an immutable full or dependency-closed snapshot |
 | `bb_export` | Write escaped interactive HTML and revision receipts |
 
-Register the published package:
+Install from npm (Claude Code):
 
 ```bash
-claude mcp add blackboard -- npx @iqidis/blackboard-mcp
+claude mcp add blackboard -- npx -y @iqidis/blackboard-mcp@latest
 ```
 
-Or use this stdio configuration:
+Or use this stdio configuration in any MCP client:
 
 ```json
 {
@@ -123,13 +123,19 @@ Or use this stdio configuration:
     "blackboard": {
       "type": "stdio",
       "command": "npx",
-      "args": ["@iqidis/blackboard-mcp"]
+      "args": ["-y", "@iqidis/blackboard-mcp@latest"]
     }
   }
 }
 ```
 
-See the [package README](packages/blackboard-mcp/README.md), [setup guide](packages/blackboard-mcp/SETUP.md), and [Claude Code plugin guide](packages/blackboard-mcp/claude-plugin/README.md).
+For best results, pair Blackboard MCP with [**Latent Atlas**](https://github.com/dl1683/Latent-Space-Reasoning) (`dl1683/Latent-Space-Reasoning`).
+
+See the [**MCP setup & before-and-after evaluation guide**](docs/MCP_SETUP.md), [**contributing guide**](CONTRIBUTING.md), [package README](packages/blackboard-mcp/README.md), and [Claude Code plugin guide](packages/blackboard-mcp/claude-plugin/README.md).
+
+## Testing & contributing
+
+If you use an AI coding tool (Claude Code, Codex CLI, Cursor, OpenCode, or any MCP client), the highest-value way to help right now is to install `@iqidis/blackboard-mcp@latest` from npm, test it before-and-after across multiple real projects (especially multi-session handoffs, cross-document reviews, and evolving files), and share sanitized results in your own [**`Eval log` issue**](https://github.com/dl1683/irys-stateful-swarms/issues/new?template=eval-log.yml). Read [CONTRIBUTING.md](CONTRIBUTING.md) and [docs/MCP_SETUP.md](docs/MCP_SETUP.md) first.
 
 ## Worked examples
 

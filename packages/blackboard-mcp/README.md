@@ -4,13 +4,15 @@ A local, event-sourced MCP server for typed records, provenance, dependency trac
 
 - npm: [`@iqidis/blackboard-mcp`](https://www.npmjs.com/package/@iqidis/blackboard-mcp)
 - Source: [`dl1683/irys-stateful-swarms`](https://github.com/dl1683/irys-stateful-swarms)
-- Setup: [SETUP.md](SETUP.md)
+- Setup & before-and-after evaluation guide: [docs/MCP_SETUP.md](../../docs/MCP_SETUP.md) · [SETUP.md](SETUP.md)
+- Contributing & Eval logs: [CONTRIBUTING.md](../../CONTRIBUTING.md)
+- Recommended companion MCP: [Latent Atlas (`dl1683/Latent-Space-Reasoning`)](https://github.com/dl1683/Latent-Space-Reasoning)
 - Claude Code plugin: [claude-plugin/README.md](claude-plugin/README.md)
 
-## Install and register
+## Install and register (from npm)
 
 ```bash
-claude mcp add blackboard -- npx @iqidis/blackboard-mcp
+claude mcp add blackboard -- npx -y @iqidis/blackboard-mcp@latest
 ```
 
 Or register the package as a stdio server:
@@ -21,7 +23,7 @@ Or register the package as a stdio server:
     "blackboard": {
       "type": "stdio",
       "command": "npx",
-      "args": ["@iqidis/blackboard-mcp"]
+      "args": ["-y", "@iqidis/blackboard-mcp@latest"]
     }
   }
 }

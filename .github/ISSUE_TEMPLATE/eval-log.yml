@@ -1,0 +1,72 @@
+name: "Eval log (before-and-after testing)"
+description: Open your own living issue to share before-and-after Blackboard MCP evaluation results across projects.
+title: "Eval log: "
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Use **one living issue per contributor** (`Eval log: <your-handle>`) and post additional rounds as comments as you test across multiple projects.
+
+        **Privacy reminder:** issues here are public. Remove private repo names, file paths, questions, credentials, and source excerpts before posting.
+  - type: input
+    id: client
+    attributes:
+      label: AI coding tool(s) & model(s)
+      placeholder: "e.g., Claude Code 2.x, Codex CLI, Cursor, OpenCode"
+    validations:
+      required: true
+  - type: input
+    id: mcp_version
+    attributes:
+      label: "@iqidis/blackboard-mcp version (installed via npm)"
+      description: Confirm you installed `@iqidis/blackboard-mcp@latest` from npm (e.g. `1.3.1`).
+      placeholder: "e.g., 1.3.1 (via npx -y @iqidis/blackboard-mcp@latest)"
+    validations:
+      required: true
+  - type: dropdown
+    id: atlas_paired
+    attributes:
+      label: Paired with Latent Atlas (dl1683/Latent-Space-Reasoning)?
+      options:
+        - "No — Blackboard MCP only"
+        - "Yes — Blackboard MCP + Latent Atlas"
+        - "Tested both (Blackboard only and Blackboard + Latent Atlas)"
+    validations:
+      required: true
+  - type: input
+    id: platform
+    attributes:
+      label: Operating system & Node.js version
+      placeholder: "e.g., macOS 15 / Windows 11 / Ubuntu 24.04, Node v22.x"
+    validations:
+      required: true
+  - type: textarea
+    id: projects
+    attributes:
+      label: Projects & task types tested (sanitized)
+      description: Briefly describe the projects/domains (e.g., 2 codebases + 1 multi-PDF spec folder) and task shapes (multi-session handoff, cross-document comparison, changing files, multi-constraint synthesis). Confirm answer criteria were written before running.
+      placeholder: |
+        - Project A (TypeScript app, ~300 files): 2-session architecture audit + handoff
+        - Project B (Mixed specs + PDFs, 25 files): cross-document constraint reconciliation + file edit between S1 and S2
+        - Answer keys written before running: Yes
+    validations:
+      required: true
+  - type: textarea
+    id: results
+    attributes:
+      label: Before-and-after results (Without vs. With Blackboard)
+      description: Report every run honestly — wins, ties, and losses. Include correctness/grounding grade, cost/tokens (if visible), wall time, tool calls, and whether Blackboard was used organically without prompt coaching.
+      placeholder: |
+        | Task | Kind | Without Blackboard | With Blackboard | With Blackboard + Atlas (optional) |
+        | --- | --- | --- | --- | --- |
+        | T1 | multi-session handoff | grade · cost · time · calls | grade · cost · time · calls | - |
+        | T2 | cross-doc + file edit | grade · cost · time · calls | grade · cost · time · calls | - |
+    validations:
+      required: true
+  - type: textarea
+    id: observations
+    attributes:
+      label: What worked, what failed, and friction points
+      description: Concrete behavioral observations — e.g., grounding catches, stale-file detection, handoff quality, ignored tools, false positives in `bb_check`/`bb_links`, token overhead, or setup issues.
+    validations:
+      required: true

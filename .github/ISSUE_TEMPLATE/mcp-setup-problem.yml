@@ -1,0 +1,43 @@
+name: Blackboard MCP setup problem
+description: Something went wrong installing `@iqidis/blackboard-mcp` from npm or connecting it to an AI coding client.
+title: "MCP setup: "
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Thanks for reporting. Issues here are public — remove private paths, workspace names, and document text before submitting.
+  - type: textarea
+    id: versions
+    attributes:
+      label: Node.js & npm package versions
+      description: Run `node -v` and `npm view @iqidis/blackboard-mcp version` and paste the output.
+      render: text
+    validations:
+      required: true
+  - type: textarea
+    id: what_happened
+    attributes:
+      label: What happened
+      description: What you were doing, what you expected, and what happened instead. Paste the exact error message or stderr output.
+    validations:
+      required: true
+  - type: input
+    id: client
+    attributes:
+      label: AI coding client & version
+      placeholder: "e.g., Claude Code 2.x, Codex CLI, Cursor, OpenCode"
+    validations:
+      required: true
+  - type: input
+    id: os
+    attributes:
+      label: Operating system
+      placeholder: "e.g., Windows 11, macOS 15 (Apple Silicon), Ubuntu 24.04"
+    validations:
+      required: true
+  - type: textarea
+    id: config
+    attributes:
+      label: MCP config or command used (sanitized)
+      description: Paste the command or JSON/TOML block you used, with private paths shortened.
+      render: shell
