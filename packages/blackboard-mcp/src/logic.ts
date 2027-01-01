@@ -186,7 +186,11 @@ function reevaluateChallengedRecord(
   challenged.updated_event_id = event.event_id;
 }
 
-export function applyEvent(board: Blackboard | null, event: BlackboardEvent): Blackboard {
+export function applyEvent(
+  board: Blackboard | null,
+  event: BlackboardEvent,
+  options: { inPlace?: boolean } = {},
+): Blackboard {
   if (event.action === "open") {
     if (board) throw new Error("Duplicate open event");
     return createBoard(event.payload, event);
@@ -195,7 +199,8 @@ export function applyEvent(board: Blackboard | null, event: BlackboardEvent): Bl
     return migrateLegacy(event.payload.snapshot, event);
   }
   if (!board) throw new Error("Event log has no opening snapshot");
-  const next = structuredClone(board);
+  // Replay owns its board, so copying it for every event would make replay quadratic.
+  const next = options.inPlace ? board : structuredClone(board);
   next.revision = event.revision;
   next.updated_at = event.created_at;
   next.last_event_id = event.event_id;

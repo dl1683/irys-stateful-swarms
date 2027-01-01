@@ -21257,7 +21257,7 @@ function reevaluateChallengedRecord(board, challenge, event) {
   challenged.status = hasOpenChallenge ? "disputed" : "active";
   challenged.updated_event_id = event.event_id;
 }
-function applyEvent(board, event) {
+function applyEvent(board, event, options = {}) {
   if (event.action === "open") {
     if (board) throw new Error("Duplicate open event");
     return createBoard(event.payload, event);
@@ -21266,7 +21266,7 @@ function applyEvent(board, event) {
     return migrateLegacy(event.payload.snapshot, event);
   }
   if (!board) throw new Error("Event log has no opening snapshot");
-  const next = structuredClone(board);
+  const next = options.inPlace ? board : structuredClone(board);
   next.revision = event.revision;
   next.updated_at = event.created_at;
   next.last_event_id = event.event_id;
@@ -22144,7 +22144,7 @@ function recover(dir, id, readOnly = false) {
     events = [event];
   }
   let board = null;
-  for (const event of events) board = applyEvent(board, event);
+  for (const event of events) board = applyEvent(board, structuredClone(event), { inPlace: true });
   if (!board || board.id !== id) throw new StoreFailure("snapshot_corrupt", "Blackboard identity mismatch");
   if (readOnly) return { board, events };
   if (parsed.repaired || events[0].action === "legacy_migration" && !existsSync(statePath)) {
