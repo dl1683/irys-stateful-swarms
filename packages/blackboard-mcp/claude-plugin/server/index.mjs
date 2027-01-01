@@ -21387,7 +21387,7 @@ function migrateLegacy(snapshot, event) {
   base.next_record_num = Number.isSafeInteger(savedNext) && savedNext > 0 ? Math.max(migratedNext, savedNext) : migratedNext;
   return base;
 }
-var normalizeWhitespace = (text) => text.replace(/\s+/g, " ").trim();
+var normalizeText = (text) => text.normalize("NFC").replace(/\s+/g, " ").trim();
 var EXTERNAL_SCHEME = /^(?:https?:\/\/|doi:|urn:|arxiv:)/i;
 var URI_LIKE = /^[\s\x00-\x1f\x7f]*(?:(?:https?|doi|urn|arxiv|file):|[a-z][a-z0-9+.-]*:\/\/)/i;
 var MAX_ENCODING_DEPTH = 8;
@@ -21443,7 +21443,7 @@ function groundAgainstFile(record2, measured, text, canonicalSource) {
   if (text === void 0 || !needsText(record2)) {
     return { grounding: "declared", check_reason: expected !== void 0 ? "file_hash_matched" : measured.text_problem };
   }
-  return text.includes(normalizeWhitespace(record2.provenance.quote)) ? { grounding: "verified", check_reason: "file_quote_verified", canonical_source: canonicalSource } : { grounding: "failed", check_reason: "quote_mismatch" };
+  return text.includes(normalizeText(record2.provenance.quote)) ? { grounding: "verified", check_reason: "file_quote_verified", canonical_source: canonicalSource } : { grounding: "failed", check_reason: "quote_mismatch" };
 }
 function checkFile(expected, measured) {
   if (measured.problem) return { file_status: measured.problem === "source_missing" ? "missing" : "unchecked" };
@@ -21483,7 +21483,7 @@ function groundRecords(records, corpus) {
       text: group.some(needsText),
       hash: group.some((record2) => record2.provenance.file_sha256 !== void 0)
     });
-    const text = measured.text === void 0 ? void 0 : normalizeWhitespace(measured.text);
+    const text = measured.text === void 0 ? void 0 : normalizeText(measured.text);
     for (const record2 of group) settle(record2, measured, text, file.canonical_source);
   }
   return results;

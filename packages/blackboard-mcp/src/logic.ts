@@ -324,7 +324,8 @@ export function migrateLegacy(snapshot: unknown, event: BlackboardEvent): Blackb
   return base;
 }
 
-const normalizeWhitespace = (text: string): string => text.replace(/\s+/g, " ").trim();
+/** Text as quotes are compared: one space between words, and one encoding (NFC) for letters Unicode can write two ways. */
+const normalizeText = (text: string): string => text.normalize("NFC").replace(/\s+/g, " ").trim();
 
 const EXTERNAL_SCHEME = /^(?:https?:\/\/|doi:|urn:|arxiv:)/i;
 // Anything shaped like a URI, including padded or incomplete forms of the accepted schemes.
@@ -423,7 +424,7 @@ function groundAgainstFile(
   if (text === undefined || !needsText(record)) {
     return { grounding: "declared", check_reason: expected !== undefined ? "file_hash_matched" : measured.text_problem! };
   }
-  return text.includes(normalizeWhitespace(record.provenance.quote))
+  return text.includes(normalizeText(record.provenance.quote))
     ? { grounding: "verified", check_reason: "file_quote_verified", canonical_source: canonicalSource }
     : { grounding: "failed", check_reason: "quote_mismatch" };
 }
@@ -476,7 +477,7 @@ export function groundRecords(
       text: group.some(needsText),
       hash: group.some(record => record.provenance.file_sha256 !== undefined),
     });
-    const text = measured.text === undefined ? undefined : normalizeWhitespace(measured.text);
+    const text = measured.text === undefined ? undefined : normalizeText(measured.text);
     for (const record of group) settle(record, measured, text, file.canonical_source);
   }
   return results;

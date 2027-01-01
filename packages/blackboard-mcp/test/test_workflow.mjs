@@ -635,7 +635,8 @@ export async function runGrounding(serverPath, label) {
   mkdirSync(join(corpus, "sub"), { recursive: true });
   mkdirSync(outside);
   const quote = "the exact quote";
-  writeFileSync(join(corpus, "good.txt"), `Before the\r\n\texact   quote after`);
+  // Ends with accents stored as separate marks (e + U+0301), a second encoding of the same letters.
+  writeFileSync(join(corpus, "good.txt"), `Before the\r\n\texact   quote after Cafe\u0301 \u092a\u0922\u093c\u093e \ufb01rst`);
   writeFileSync(join(corpus, "sub", "nested.txt"), quote);
   writeFileSync(join(corpus, "paper.pdf"), quote);
   writeFileSync(join(corpus, "nul.txt"), `${quote}\0`);
@@ -675,6 +676,10 @@ export async function runGrounding(serverPath, label) {
     ["", {}, "unknown", "unverified"],
     ["good.txt", { verification_status: "unknown" }, "unknown", "unverified"],
     ["good.txt", { verification_status: "failed" }, "failed", "agent_marked_failed"],
+    ["good.txt", { quote: "after Caf\u00e9" }, "verified", "file_quote_verified"],
+    ["good.txt", { quote: "\u092a\u095d\u093e" }, "verified", "file_quote_verified"],
+    ["good.txt", { quote: "after Cafe " }, "failed", "quote_mismatch"],
+    ["good.txt", { quote: "first" }, "failed", "quote_mismatch"],
   ];
   const clients = [];
   const start = async env => { clients.push(await makeClient(serverPath, project, env)); return clients.at(-1); };
