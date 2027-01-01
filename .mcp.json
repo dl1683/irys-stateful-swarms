@@ -2,8 +2,8 @@
   "mcpServers": {
     "blackboard": {
       "type": "stdio",
-      "command": "node",
-      "args": ["${CLAUDE_PROJECT_DIR:-.}/packages/blackboard-mcp/dist/index.js"]
+      "command": "npx",
+      "args": ["-y", "@iqidis/blackboard-mcp@latest"]
     }
   }
 }

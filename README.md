@@ -2,7 +2,19 @@
 
 **General-purpose investigation loops with persistent evidence, measurable convergence, and auditable deliverables.**
 
+[Install Blackboard MCP (npm)](docs/MCP_SETUP.md) · [Contributing & Eval Logs](CONTRIBUTING.md) · [Open an Eval Log Issue](https://github.com/dl1683/irys-stateful-swarms/issues/new?template=eval-log.yml) · [Pair with Latent Atlas](https://github.com/dl1683/Latent-Space-Reasoning) · [Architecture](docs/ARCHITECTURE.md)
+
 irys coordinates model callers through one unified loop. It turns a task instruction into targets, builds a provenance-backed blackboard, measures unresolved work, and dispatches bounded actions until the remaining uncertainty is explicit. The architecture is domain-agnostic and does not require fine-tuning or task-specific scaffolding.
+
+> **Using an AI coding tool (Claude Code, Codex CLI, Cursor, OpenCode)? Start here:**
+>
+> 1. **Install [`@iqidis/blackboard-mcp@latest`](https://www.npmjs.com/package/@iqidis/blackboard-mcp) from npm** (`v1.3.1+`) — or just clone this repo (`.mcp.json` and `CLAUDE.md` auto-wire it for you):
+>    ```bash
+>    claude mcp add blackboard -- npx -y @iqidis/blackboard-mcp@latest
+>    ```
+>    See [docs/MCP_SETUP.md](docs/MCP_SETUP.md) for Codex CLI, Cursor, OpenCode, and generic stdio configs.
+> 2. **For best results, also install [Latent Atlas](https://github.com/dl1683/Latent-Space-Reasoning/blob/research-review/docs/MCP_SETUP.md)** so your agent combines global multimodal corpus perception with persistent Blackboard grounding and drift tracking.
+> 3. **Test before-and-after across multiple real projects** (multi-session handoffs, cross-document reviews, evolving files) and share sanitized results in your own [**`Eval log: <your-handle>` issue**](https://github.com/dl1683/irys-stateful-swarms/issues/new?template=eval-log.yml). See [CONTRIBUTING.md](CONTRIBUTING.md).
 
 > **Scope**
 >
