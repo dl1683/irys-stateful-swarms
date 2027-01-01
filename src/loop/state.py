@@ -761,7 +761,11 @@ class Board:
             for c in map(self._claim_index.get, t.closure_basis):
                 if c is None:
                     continue
-                against = contradicted_by.get(c.id, set()) | set(c.contradicts_refs)
+                active_refs = {
+                    cid for cid in c.contradicts_refs
+                    if (other := self._claim_index.get(cid)) is not None and other.active
+                }
+                against = contradicted_by.get(c.id, set()) | active_refs
                 contradicting |= against
                 if against or not c.active:
                     disturbed.add(c.id)
@@ -893,7 +897,10 @@ class Board:
             blockers.append("needs_analysis")
         contradicted = [
             c for c in derived
-            if c.contradicts_refs or any(
+            if any(
+                (other := self._claim_index.get(cid)) is not None and other.active
+                for cid in c.contradicts_refs
+            ) or any(
                 c.id in (o.contradicts_refs or [])
                 for o in bound if o.id != c.id
             )
