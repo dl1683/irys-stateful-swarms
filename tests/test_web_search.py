@@ -43,6 +43,33 @@ class TestSSRF:
         assert not _is_safe_url("")
         assert not _is_safe_url("not-a-url")
 
+    def test_blocks_non_http_schemes(self):
+        assert not _is_safe_url("file://example.com/etc/passwd")
+        assert not _is_safe_url("ftp://example.com/a")
+        assert not _is_safe_url("gopher://example.com/")
+
+    def test_blocks_reserved_hostnames_with_trailing_dot_and_subdomains(self):
+        assert not _is_safe_url("http://localhost./")
+        assert not _is_safe_url("http://sub.localhost/")
+        assert not _is_safe_url("http://metadata.google.internal./")
+
+    def test_blocks_non_canonical_ipv4_literals(self):
+        assert not _is_safe_url("http://127.1/")
+        assert not _is_safe_url("http://2130706433/")
+        assert not _is_safe_url("http://0x7f000001/")
+        assert not _is_safe_url("http://0177.0.0.1/")
+
+    def test_blocks_ipv4_mapped_ipv6(self):
+        assert not _is_safe_url("http://[::ffff:127.0.0.1]/")
+        assert not _is_safe_url("http://[::ffff:169.254.169.254]/")
+
+    def test_blocks_cgnat_and_multicast(self):
+        assert not _is_safe_url("http://100.64.0.1/")
+        assert not _is_safe_url("http://224.0.0.1/")
+
+    def test_allows_public_ips(self):
+        assert _is_safe_url("https://8.8.8.8/")
+
 
 class TestSearchWeb:
     @patch("src.web_search._ddg_search")

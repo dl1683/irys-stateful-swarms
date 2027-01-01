@@ -17,6 +17,7 @@ import json
 import logging
 import os
 import re
+import socket
 import threading
 import time
 import unicodedata
@@ -560,27 +561,34 @@ def _is_safe_url(url: str) -> bool:
     """Block SSRF: reject localhost, private IPs, and metadata endpoints."""
     try:
         parsed = urlparse(url)
-        hostname = parsed.hostname or ""
     except Exception:
         return False
 
-    if not hostname:
+    if parsed.scheme.lower() not in {"http", "https"}:
+        return False
+    host = (parsed.hostname or "").lower().rstrip(".")
+    if not host:
         return False
 
-    blocked_hosts = {
-        "localhost", "127.0.0.1", "0.0.0.0", "[::1]",
-        "metadata.google.internal",
-    }
-    if hostname.lower() in blocked_hosts:
-        return False
-    if hostname.startswith("169.254."):
+    if (
+        host in {"localhost", "metadata.google.internal"}
+        or host.endswith(".localhost")
+        or host.endswith(".metadata.google.internal")
+    ):
         return False
 
+    addr = None
     try:
-        addr = ipaddress.ip_address(hostname)
-        if addr.is_private or addr.is_loopback or addr.is_link_local or addr.is_reserved:
-            return False
+        addr = ipaddress.ip_address(host)
     except ValueError:
-        pass
+        try:
+            addr = ipaddress.IPv4Address(socket.inet_aton(host))
+        except OSError:
+            addr = None
+
+    if addr is not None:
+        addr = getattr(addr, "ipv4_mapped", None) or addr
+        if not addr.is_global or addr.is_multicast:
+            return False
 
     return True
