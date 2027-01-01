@@ -11,6 +11,23 @@ export type Grounding = "verified" | "declared" | "failed" | "unknown";
 /** Aggregate only: "supported" means every unverified assertion rests on a complete verified closure_basis. */
 export type GroundingStatus = Grounding | "supported";
 
+export type SupportTier = "verified" | "declared";
+
+export interface LifecycleCollisions {
+  superseded_active_records: string[];
+  competing_decisions: string[];
+  prior_active_handoffs: string[];
+}
+
+export interface ConstraintCoverage {
+  constraint_id: string;
+  text: string;
+  /** All records referencing this constraint (preserved for backward compatibility). */
+  record_ids: string[];
+  /** Active non-coordination, non-hypothesis records referencing this constraint. */
+  active_record_ids: string[];
+}
+
 /** Byte identity of a local source against its recorded hash; says nothing about the claim itself. */
 export type FileStatus = "matched" | "changed" | "missing" | "unchecked";
 

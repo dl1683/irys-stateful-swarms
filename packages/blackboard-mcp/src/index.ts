@@ -9,6 +9,10 @@ import {
   classifySource,
   COORDINATION_TYPES,
   decisionsWithHypothesisBasis,
+  measureConstraints,
+  measureLifecycleCollisions,
+  measureLinks,
+  openHypotheses,
   outstandingWork,
   publicError,
   STANDINGS,
@@ -26,7 +30,7 @@ import {
 import type { AtlasUpdatePayload, Blackboard, BlackboardRecord, Grounding, StoreError } from "./types.js";
 import { renderBlackboardExportHtml } from "./render/html.js";
 
-const VERSION = "1.2.0";
+const VERSION = "1.3.0";
 const server = new McpServer(
   { name: "blackboard", version: VERSION },
   { instructions: "Persistent event-sourced blackboard recording and measurement." },
@@ -181,6 +185,7 @@ server.tool(
         links: supplied.links?.map(withoutUndefined),
       });
       const eventAction = action === "create" ? "record" : action;
+      const createsRecord = ["create", "challenge", "resolve"].includes(action);
       const transaction = transactBoard(
         blackboard_id,
         idempotency_key,
@@ -195,17 +200,21 @@ server.tool(
             if (!ids.has(dependency)) throw { code: "invalid_dependency", message: `Unknown dependency: ${dependency}` };
           }
         },
+        { autoPinSourceHash: createsRecord },
       );
       if (!transaction.ok) return failure(transaction.error);
       const { board, event, deduped } = transaction.value;
-      const createdRecord = ["create", "challenge", "resolve"].includes(action)
+      const createdRecord = createsRecord
         ? board.records.find(record => record.created_event_id === event.event_id) : undefined;
+      const autoPinned = input.provenance?.file_sha256 === undefined
+        ? createdRecord?.provenance.file_sha256 : undefined;
       return success({
         blackboard_id,
         event_id: event.event_id,
         revision: board.revision,
-        record_id: ["create", "challenge", "resolve"].includes(action) ? createdRecord?.id : input.record_id,
+        record_id: createsRecord ? createdRecord?.id : input.record_id,
         deduped,
+        ...(autoPinned ? { auto_pinned_file_sha256: autoPinned } : {}),
         reopened_decisions: board.records.filter(record => record.reopened_by_event_id === event.event_id).map(record => record.id),
       });
     } catch (error) { return failure(error); }
@@ -214,41 +223,15 @@ server.tool(
 
 server.tool(
   "bb_links",
-  "Measure unlinked shared anchors, disputes, reopened decisions, and orphan assertions.",
+  "Measure unlinked shared anchors (including observation-vs-commitment collisions), disputes, reopened decisions, orphan assertions, and unconsumed assertions unreachable from active decisions, questions, or challenges.",
   { blackboard_id: z.string() },
   async ({ blackboard_id }) => {
     try {
       const board = requiredBoard(blackboard_id);
-      const records = board.records.filter(activeEnough).sort((a, b) => a.id.localeCompare(b.id));
-      const explicitlyLinked = new Set<string>();
-      for (const record of board.records) {
-        for (const link of record.links) {
-          explicitlyLinked.add([record.id, link.target_id].sort().join("|"));
-        }
-      }
-      const linkable = records.filter(record => !COORDINATION_TYPES.has(record.type));
-      const pairs = [];
-      for (let left = 0; left < linkable.length; left++) {
-        for (let right = left + 1; right < linkable.length; right++) {
-          const a = linkable[left];
-          const b = linkable[right];
-          const key = [a.id, b.id].sort().join("|");
-          if (explicitlyLinked.has(key)) continue;
-          const shared = [...new Set(a.anchors.filter(anchor => anchor && b.anchors.includes(anchor)))].sort();
-          if (!shared.length) continue;
-          const distinctSources = Boolean(a.provenance.source_id && b.provenance.source_id && a.provenance.source_id !== b.provenance.source_id);
-          const distinctTargets = a.target_ids.slice().sort().join("|") !== b.target_ids.slice().sort().join("|");
-          if (!distinctSources && !distinctTargets) continue;
-          pairs.push({ record_a: a.id, record_b: b.id, shared_anchors: shared, distinct_sources: distinctSources, distinct_targets: distinctTargets });
-        }
-      }
       return success({
         blackboard_id,
         revision: board.revision,
-        unlinked_shared_anchor_pairs: pairs,
-        active_disputes: records.filter(record => record.status === "disputed").map(record => record.id),
-        reopened_decisions: outstandingWork(board).reopened_decisions,
-        orphan_assertions: board.records.filter(record => ["claim", "decision"].includes(record.type) && !record.anchors.length && !record.provenance.source_id).map(record => record.id),
+        ...measureLinks(board),
       });
     } catch (error) { return failure(error); }
   },
@@ -256,7 +239,7 @@ server.tool(
 
 server.tool(
   "bb_check",
-  "Measure grounding, distinct-source support, source drift, constraint references, outstanding work, epistemic standing, decisions resting on hypotheses, and Atlas cursor state, without writing anything. Grounding is measured by the server: verified = quote found in its corpus file; declared = the agent says verified but the server could not check the quote (including external citations and hash-only matches); failed = source missing, changed since its recorded hash, outside the corpus, or lacking the quote, or marked failed by the agent; unknown = not claimed as verified. The aggregate grounding_status is supported when the remaining unknown assertions rest, through closure_basis only, entirely on verified quotes. stale_reopen_candidates are active decisions resting on changed or missing sources; they are not reopened automatically. The corpus is the board's atlas.corpus_dir, else BLACKBOARD_CORPUS_DIR. Questions and handoffs never affect aggregate grounding or support.",
+  "Measure grounding, distinct-source support, source drift, constraint coverage, outstanding work, epistemic standing, lifecycle collisions, decisions resting on hypotheses, and Atlas cursor state, without writing anything. Grounding is measured by the server separately from epistemic standing: verified = quote found in its corpus file; declared = the agent says verified but the server could not check the quote (including external citations and hash-only matches); failed = source missing, changed since its recorded hash, outside the corpus, or lacking the quote, or marked failed by the agent; unknown = not claimed as verified. Aggregate grounding_status is supported when the remaining unknown assertions rest, through closure_basis only, entirely on verified quotes (or declared when mixed with declared leaves). stale_reopen_candidates are active decisions resting on changed or missing sources; they are not reopened automatically. The corpus is the board's atlas.corpus_dir, else BLACKBOARD_CORPUS_DIR. Questions and handoffs never affect aggregate grounding or support.",
   { blackboard_id: z.string(), atlas: atlasSchema.optional() },
   async ({ blackboard_id, atlas }) => {
     try {
@@ -312,19 +295,14 @@ server.tool(
         distinct_declared_sources: declaredSources,
         distinct_declared_source_count: declaredSources.length,
         target_support: support,
-        constraints: board.constraints.map((text, index) => {
-          const constraintId = `constraint_${index + 1}`;
-          return {
-            constraint_id: constraintId,
-            text,
-            record_ids: board.records.filter(record => record.constraint_ids.includes(constraintId) || record.constraint_ids.includes(text)).map(record => record.id),
-          };
-        }),
+        ...measureConstraints(board),
         unmatched_constraint_ids: board.records.map(record => ({
           record_id: record.id,
           constraint_ids: record.constraint_ids.filter(id => !knownConstraints.has(id)),
         })).filter(item => item.constraint_ids.length),
         ...outstandingWork(board),
+        open_hypotheses: openHypotheses(board),
+        lifecycle_collisions: measureLifecycleCollisions(board),
         by_standing: byStanding,
         decisions_with_hypothesis_basis: decisionsWithHypothesisBasis(board),
         atlas: {

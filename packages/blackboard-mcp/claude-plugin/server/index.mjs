@@ -21488,14 +21488,16 @@ function groundRecords(records, corpus) {
   }
   return results;
 }
-function canSupport(record2) {
-  return record2.status === "active" && !COORDINATION_TYPES.has(record2.type) && record2.standing !== "hypothesis";
+function directSupportTier(result) {
+  if (result.grounding === "verified" && result.check_reason === "file_quote_verified") return "verified";
+  if (result.grounding === "declared") return "declared";
+  return null;
 }
-function recordsWithSoundBasis(records, groundings) {
+function summarizeGrounding(board, groundings) {
+  const records = board.records;
   const byId = new Map(records.map((record2) => [record2.id, record2]));
   const dependents = /* @__PURE__ */ new Map();
   const undecided = /* @__PURE__ */ new Map();
-  const broken = /* @__PURE__ */ new Set();
   for (const record2 of records) {
     const basis = new Set(record2.closure_basis);
     undecided.set(record2, basis.size);
@@ -21507,36 +21509,173 @@ function recordsWithSoundBasis(records, groundings) {
       else dependents.set(dependency, [record2]);
     }
   }
-  const sound = /* @__PURE__ */ new Set();
+  const tiers = /* @__PURE__ */ new Map();
+  const exemptHypotheses = /* @__PURE__ */ new Set();
   const ready = records.filter((record2) => !record2.closure_basis.length);
   while (ready.length) {
     const record2 = ready.pop();
     const direct = groundings.get(record2);
-    const hasSoundBasis = record2.closure_basis.length > 0 && !broken.has(record2);
-    if (hasSoundBasis) sound.add(record2);
-    const supports = canSupport(record2) && direct.grounding !== "failed" && (hasSoundBasis || !record2.closure_basis.length && direct.grounding === "verified" && direct.check_reason === "file_quote_verified");
+    const validNode = !COORDINATION_TYPES.has(record2.type) && (record2.status === "active" || record2.status === "resolved") && direct.grounding !== "failed";
+    if (validNode) {
+      const own = directSupportTier(direct);
+      const deps = [...new Set(record2.closure_basis)].map((id) => byId.get(id));
+      if (record2.status === "active" && own !== null) {
+        const requiredDeps = deps.filter((dep) => !(dep.status === "resolved" && dep.type === "challenge" && groundings.get(dep).grounding !== "failed"));
+        if (requiredDeps.every((dep) => tiers.has(dep))) {
+          const allVerified = own === "verified" && requiredDeps.every((dep) => tiers.get(dep) === "verified");
+          tiers.set(record2, allVerified ? "verified" : "declared");
+        }
+      } else if (record2.standing !== "hypothesis" && deps.length > 0 && deps.every((dep) => tiers.has(dep))) {
+        tiers.set(record2, deps.every((dep) => tiers.get(dep) === "verified") ? "verified" : "declared");
+      } else if (record2.status === "active" && record2.standing === "hypothesis" && deps.every((dep) => tiers.has(dep) || exemptHypotheses.has(dep))) {
+        exemptHypotheses.add(record2);
+      }
+    }
     for (const dependent of dependents.get(record2) || []) {
-      if (!supports) broken.add(dependent);
       const remaining = undecided.get(dependent) - 1;
       undecided.set(dependent, remaining);
       if (!remaining) ready.push(dependent);
     }
   }
-  return sound;
-}
-function summarizeGrounding(board, groundings) {
-  const sound = recordsWithSoundBasis(board.records, groundings);
-  const counted = board.records.filter((record2) => !COORDINATION_TYPES.has(record2.type) && activeEnough(record2));
+  const counted = records.filter((record2) => !COORDINATION_TYPES.has(record2.type) && activeEnough(record2));
   const isUnknown = (record2) => groundings.get(record2).grounding === "unknown";
-  const ungrounded = counted.filter((record2) => !canSupport(record2) || (record2.closure_basis.length ? !sound.has(record2) : isUnknown(record2)));
-  const blocked = new Set(ungrounded);
-  const supported = counted.filter((record2) => isUnknown(record2) && !blocked.has(record2));
-  const has = (grounding) => counted.some((record2) => groundings.get(record2).grounding === grounding);
-  const ids = (records) => [...new Set(records.map((record2) => record2.id))];
+  const isFailed = (record2) => groundings.get(record2).grounding === "failed";
+  const ungrounded = counted.filter((record2) => {
+    if (record2.status !== "active") return true;
+    if (exemptHypotheses.has(record2) || isFailed(record2)) return false;
+    return !tiers.has(record2);
+  });
+  const supported = counted.filter((record2) => record2.status === "active" && isUnknown(record2) && tiers.get(record2) === "verified");
+  const hasFailed = counted.some(isFailed);
+  const hasDeclared = counted.some((record2) => groundings.get(record2).grounding === "declared" || record2.status === "active" && isUnknown(record2) && tiers.get(record2) === "declared");
+  const substantive = counted.filter((record2) => !exemptHypotheses.has(record2));
+  const ids = (list) => [...new Set(list.map((record2) => record2.id))];
   return {
-    grounding_status: has("failed") ? "failed" : !counted.length || ungrounded.length ? "unknown" : has("declared") ? "declared" : supported.length ? "supported" : "verified",
+    grounding_status: hasFailed ? "failed" : !substantive.length || ungrounded.length ? "unknown" : hasDeclared ? "declared" : supported.length ? "supported" : "verified",
     supported_by_verified: ids(supported),
     ungrounded_record_ids: ids(ungrounded)
+  };
+}
+var SUPERSEDE_KINDS = /* @__PURE__ */ new Set(["supersedes", "replaces", "obsoletes"]);
+var CONFLICT_KINDS = /* @__PURE__ */ new Set(["supersedes", "replaces", "obsoletes", "contradicts"]);
+function normalizeAnchors(anchors) {
+  return [...new Set(anchors.map((anchor) => anchor.trim().toLowerCase()).filter(Boolean))].sort();
+}
+function measureLinks(board) {
+  const records = board.records.filter(activeEnough).sort((a, b) => a.id.localeCompare(b.id));
+  const explicitlyLinked = /* @__PURE__ */ new Set();
+  for (const record2 of board.records) {
+    for (const link of record2.links) explicitlyLinked.add([record2.id, link.target_id].sort().join("|"));
+    for (const basisId of record2.closure_basis) explicitlyLinked.add([record2.id, basisId].sort().join("|"));
+  }
+  const linkable = records.filter((record2) => !COORDINATION_TYPES.has(record2.type));
+  const anchorsById = new Map(linkable.map((record2) => [record2.id, normalizeAnchors(record2.anchors)]));
+  const pairs = [];
+  for (let left = 0; left < linkable.length; left++) {
+    for (let right = left + 1; right < linkable.length; right++) {
+      const a = linkable[left];
+      const b = linkable[right];
+      const key = [a.id, b.id].sort().join("|");
+      if (explicitlyLinked.has(key)) continue;
+      const anchorsB = new Set(anchorsById.get(b.id));
+      const shared = anchorsById.get(a.id).filter((anchor) => anchorsB.has(anchor));
+      if (!shared.length) continue;
+      const srcA = a.provenance.source_id.trim();
+      const srcB = b.provenance.source_id.trim();
+      const distinctSources = Boolean(srcA || srcB) && srcA !== srcB;
+      const distinctTargets = a.target_ids.slice().sort().join("|") !== b.target_ids.slice().sort().join("|");
+      if (!distinctSources && !distinctTargets) continue;
+      pairs.push({ record_a: a.id, record_b: b.id, shared_anchors: shared, distinct_sources: distinctSources, distinct_targets: distinctTargets });
+    }
+  }
+  const byId = new Map(board.records.map((record2) => [record2.id, record2]));
+  const consumed = /* @__PURE__ */ new Set();
+  const queue = [];
+  for (const record2 of board.records) {
+    const isSeed = record2.type === "decision" && (record2.status === "active" || record2.status === "reopened") || (record2.type === "question" || record2.type === "challenge") && activeEnough(record2);
+    if (isSeed) {
+      consumed.add(record2.id);
+      queue.push(record2);
+    }
+  }
+  for (let i = 0; i < queue.length; i++) {
+    const current = queue[i];
+    for (const id of [...current.closure_basis, ...current.links.map((link) => link.target_id), ...current.target_ids]) {
+      const next = byId.get(id);
+      if (next && next.status !== "withdrawn" && !consumed.has(next.id)) {
+        consumed.add(next.id);
+        queue.push(next);
+      }
+    }
+  }
+  const unconsumed = board.records.filter((record2) => record2.status === "active" && (record2.type === "observation" || record2.type === "claim") && !consumed.has(record2.id)).map((record2) => record2.id);
+  return {
+    unlinked_shared_anchor_pairs: pairs,
+    active_disputes: records.filter((record2) => record2.status === "disputed").map((record2) => record2.id),
+    reopened_decisions: outstandingWork(board).reopened_decisions,
+    orphan_assertions: board.records.filter((record2) => ["claim", "decision"].includes(record2.type) && !record2.anchors.length && !record2.provenance.source_id).map((record2) => record2.id),
+    unconsumed_assertions: unconsumed
+  };
+}
+function openHypotheses(board) {
+  return board.records.filter((record2) => record2.status === "active" && !COORDINATION_TYPES.has(record2.type) && record2.standing === "hypothesis").map((record2) => record2.id);
+}
+function measureLifecycleCollisions(board) {
+  const supersededIds = /* @__PURE__ */ new Set();
+  for (const record2 of board.records) {
+    if (record2.status !== "active") continue;
+    for (const link of record2.links) {
+      if (link.target_id !== record2.id && SUPERSEDE_KINDS.has(link.kind.trim().toLowerCase())) {
+        supersededIds.add(link.target_id);
+      }
+    }
+  }
+  const supersededActive = board.records.filter((record2) => activeEnough(record2) && supersededIds.has(record2.id)).map((record2) => record2.id);
+  const activeDecisions = board.records.filter((record2) => record2.type === "decision" && record2.status === "active");
+  const competingIds = /* @__PURE__ */ new Set();
+  for (let left = 0; left < activeDecisions.length; left++) {
+    for (let right = left + 1; right < activeDecisions.length; right++) {
+      const a = activeDecisions[left];
+      const b = activeDecisions[right];
+      const abLinkKinds = [
+        ...a.links.filter((link) => link.target_id === b.id).map((link) => link.kind.trim().toLowerCase()),
+        ...b.links.filter((link) => link.target_id === a.id).map((link) => link.kind.trim().toLowerCase())
+      ];
+      const hasConflict = abLinkKinds.some((kind) => CONFLICT_KINDS.has(kind));
+      const composed = a.closure_basis.includes(b.id) || b.closure_basis.includes(a.id) || abLinkKinds.some((kind) => !CONFLICT_KINDS.has(kind));
+      const sameGlobalScope = !a.target_ids.length && !b.target_ids.length;
+      const sharesTarget = a.target_ids.some((id) => b.target_ids.includes(id));
+      const anchorsB = new Set(normalizeAnchors(b.anchors));
+      const sharesAnchor = normalizeAnchors(a.anchors).some((anchor) => anchorsB.has(anchor));
+      if (hasConflict || !composed && (sameGlobalScope || sharesTarget || sharesAnchor)) {
+        competingIds.add(a.id);
+        competingIds.add(b.id);
+      }
+    }
+  }
+  const competingDecisions = activeDecisions.filter((record2) => competingIds.has(record2.id)).map((record2) => record2.id);
+  const priorActiveHandoffs = board.records.filter((record2) => record2.type === "handoff" && activeEnough(record2)).slice(0, -1).map((record2) => record2.id);
+  return {
+    superseded_active_records: supersededActive,
+    competing_decisions: competingDecisions,
+    prior_active_handoffs: priorActiveHandoffs
+  };
+}
+function measureConstraints(board) {
+  const covers = (record2) => record2.status === "active" && !COORDINATION_TYPES.has(record2.type) && record2.standing !== "hypothesis";
+  const constraints = board.constraints.map((text, index) => {
+    const constraintId = `constraint_${index + 1}`;
+    const matching = board.records.filter((record2) => record2.constraint_ids.includes(constraintId) || record2.constraint_ids.includes(text));
+    return {
+      constraint_id: constraintId,
+      text,
+      record_ids: matching.map((record2) => record2.id),
+      active_record_ids: matching.filter(covers).map((record2) => record2.id)
+    };
+  });
+  return {
+    constraints,
+    uncovered_constraint_ids: constraints.filter((item) => !item.active_record_ids.length).map((item) => item.constraint_id)
   };
 }
 function measureStaleness(board, groundings) {
@@ -22012,13 +22151,13 @@ function recover(dir, id, readOnly = false) {
   if (events[0].action === "legacy_migration") saveSnapshot(dir, board);
   return { board, events };
 }
-function newEvent(board, action, idempotencyKey, payload) {
+function newEvent(board, action, idempotencyKey, payload, reqHash = requestHash(payload)) {
   return {
     event_id: randomUUID(),
     revision: (board?.revision || 0) + 1,
     idempotency_key: idempotencyKey,
     action,
-    request_hash: requestHash(payload),
+    request_hash: reqHash,
     payload: structuredClone(payload),
     created_at: (/* @__PURE__ */ new Date()).toISOString()
   };
@@ -22072,15 +22211,56 @@ function inspectBoard(id) {
     return { ok: false, error: publicError(error2) };
   }
 }
-function transactBoard(id, idempotencyKey, action, payload, validate) {
+function hashLocalSourceForPin(corpusDir, provenance) {
+  if (provenance.file_sha256 !== void 0) return void 0;
+  const sourceId = typeof provenance.source_id === "string" ? provenance.source_id : "";
+  if (!sourceId.trim() || classifySource(sourceId) !== "local") return void 0;
+  const configured = corpusDir.trim() || process.env.BLACKBOARD_CORPUS_DIR?.trim();
+  if (!configured) return void 0;
+  let root;
+  try {
+    root = realpathSync(configured);
+    if (!statSync(root).isDirectory()) return void 0;
+  } catch {
+    return void 0;
+  }
+  const file = resolveCorpusFile(root, sourceId);
+  if ("problem" in file) return void 0;
+  const measured = readCorpusFile(file, { text: false, hash: true });
+  if (measured.problem || !measured.sha256) return void 0;
+  const verification = String(provenance.verification_status || "unknown");
+  const quote = typeof provenance.quote === "string" ? provenance.quote.trim() : "";
+  const atlasPtr = typeof provenance.atlas_ptr === "string" ? provenance.atlas_ptr.trim() : "";
+  const locator = typeof provenance.locator === "string" ? provenance.locator.trim() : "";
+  if (verification === "verified" && !quote && !atlasPtr) {
+    return measured.text_problem !== void 0 && Boolean(locator) ? measured.sha256 : void 0;
+  }
+  return measured.sha256;
+}
+function transactBoard(id, idempotencyKey, action, payload, validate, options) {
   const resolved = resolveBoardDir(id);
   if (!resolved.ok) return resolved;
   try {
     if (!existsSync(resolved.value)) throw new StoreFailure("not_found", "Blackboard not found");
     if (!idempotencyKey) throw new StoreFailure("invalid_idempotency_key", "idempotency_key is required");
-    return {
-      ok: true,
-      value: withLock(resolved.value, () => {
+    const rawProv = options?.autoPinSourceHash && payload.provenance && typeof payload.provenance === "object" ? payload.provenance : null;
+    const needsAutoPin = Boolean(
+      rawProv && rawProv.file_sha256 === void 0 && typeof rawProv.source_id === "string" && rawProv.source_id.trim()
+    );
+    let preCorpusDir = null;
+    let preHash;
+    for (let attempt = 0; attempt < 3; attempt++) {
+      if (needsAutoPin && preCorpusDir === null) {
+        try {
+          const pre = recover(resolved.value, id, true);
+          if (pre && !pre.events.some((event) => event.idempotency_key === idempotencyKey)) {
+            preCorpusDir = pre.board.atlas?.corpus_dir || "";
+            preHash = hashLocalSourceForPin(preCorpusDir, rawProv);
+          }
+        } catch {
+        }
+      }
+      const outcome = withLock(resolved.value, () => {
         const recovered = recover(resolved.value, id);
         if (!recovered) throw new StoreFailure("not_found", "Blackboard not found");
         const hash = requestHash(payload);
@@ -22089,16 +22269,30 @@ function transactBoard(id, idempotencyKey, action, payload, validate) {
           if (previous.request_hash !== hash || previous.action !== action) {
             throw new StoreFailure("idempotency_conflict", "Idempotency key was used for a different request");
           }
-          return { board: recovered.board, event: previous, deduped: true };
+          return { tx: { board: recovered.board, event: previous, deduped: true } };
         }
         validate?.(recovered.board);
-        const event = newEvent(recovered.board, action, idempotencyKey, payload);
+        let committedPayload = payload;
+        if (needsAutoPin) {
+          const currentCorpusDir = recovered.board.atlas?.corpus_dir || "";
+          if (preCorpusDir !== currentCorpusDir && attempt < 2) {
+            return { retryCorpusDir: currentCorpusDir };
+          }
+          if (preCorpusDir === currentCorpusDir && preHash) {
+            committedPayload = { ...payload, provenance: { ...rawProv, file_sha256: preHash } };
+          }
+        }
+        const event = newEvent(recovered.board, action, idempotencyKey, committedPayload, hash);
         const board = applyEvent(recovered.board, event);
         appendEvent(resolved.value, event);
         saveSnapshot(resolved.value, board);
-        return { board, event, deduped: false };
-      })
-    };
+        return { tx: { board, event, deduped: false } };
+      });
+      if ("tx" in outcome) return { ok: true, value: outcome.tx };
+      preCorpusDir = outcome.retryCorpusDir;
+      preHash = hashLocalSourceForPin(preCorpusDir, rawProv);
+    }
+    throw new StoreFailure("lock_timeout", "Timed out committing blackboard transaction");
   } catch (error2) {
     return { ok: false, error: publicError(error2) };
   }
@@ -22146,10 +22340,15 @@ function readCorpusFile(file, want) {
       const chunk = Buffer.allocUnsafe(HASH_CHUNK_BYTES);
       const kept = [];
       let total = 0;
+      let sniffed = 0;
       for (let length; (length = readSync(fd, chunk, 0, chunk.length, null)) > 0; ) {
         total += length;
         if (total > before.size) return { problem: "source_unreadable" };
         const bytes = chunk.subarray(0, length);
+        if (!textProblem && sniffed < BINARY_SNIFF_BYTES) {
+          if (bytes.subarray(0, BINARY_SNIFF_BYTES - sniffed).includes(0)) textProblem = "binary_source_unparsed";
+          sniffed += length;
+        }
         hash?.update(bytes);
         if (keepText) kept.push(Buffer.from(bytes));
       }
@@ -22158,7 +22357,6 @@ function readCorpusFile(file, want) {
         return { problem: "source_unreadable" };
       }
       const contents = Buffer.concat(kept);
-      if (contents.subarray(0, BINARY_SNIFF_BYTES).includes(0)) textProblem = "binary_source_unparsed";
       return {
         ...hash ? { sha256: hash.digest("hex") } : {},
         ...keepText && !textProblem ? { text: contents.toString("utf8") } : { text_problem: textProblem }
@@ -22281,13 +22479,18 @@ function renderBlackboardExportHtml(board, { groundings, summary, staleness }) {
 </dl></details></article>`).join("\n");
   const tags = (board.tags || []).map((tag) => `<span class="badge">${escapeHtml(tag)}</span>`).join(" ");
   const work = outstandingWork(board);
+  const collisions = measureLifecycleCollisions(board);
   const idList = (sections) => sections.map(([label, ids]) => `<dt>${label} (${ids.length})</dt><dd>${escapeHtml(ids.join(", ") || "none")}</dd>`).join("\n");
   const outstanding = idList([
     ["Open questions", work.open_questions],
     ["Handoffs", work.handoffs],
     ["Unresolved challenges", work.unresolved_challenges],
     ["Reopened decisions", work.reopened_decisions],
-    ["Decisions with hypothesis basis", decisionsWithHypothesisBasis(board)]
+    ["Open hypotheses", openHypotheses(board)],
+    ["Decisions with hypothesis basis", decisionsWithHypothesisBasis(board)],
+    ["Superseded active records", collisions.superseded_active_records],
+    ["Competing decisions", collisions.competing_decisions],
+    ["Prior active handoffs", collisions.prior_active_handoffs]
   ]);
   const measured = idList([
     ["Supported by verified basis", summary.supported_by_verified],
@@ -22319,7 +22522,7 @@ ${measured}
 }
 
 // src/index.ts
-var VERSION = "1.2.0";
+var VERSION = "1.3.0";
 var server = new McpServer(
   { name: "blackboard", version: VERSION },
   { instructions: "Persistent event-sourced blackboard recording and measurement." }
@@ -22452,6 +22655,7 @@ server.tool(
         links: supplied.links?.map(withoutUndefined)
       });
       const eventAction = action === "create" ? "record" : action;
+      const createsRecord = ["create", "challenge", "resolve"].includes(action);
       const transaction = transactBoard(
         blackboard_id,
         idempotency_key,
@@ -22465,17 +22669,20 @@ server.tool(
           for (const dependency of [...input.closure_basis || [], ...(input.links || []).map((link) => link.target_id)]) {
             if (!ids.has(dependency)) throw { code: "invalid_dependency", message: `Unknown dependency: ${dependency}` };
           }
-        }
+        },
+        { autoPinSourceHash: createsRecord }
       );
       if (!transaction.ok) return failure(transaction.error);
       const { board, event, deduped } = transaction.value;
-      const createdRecord = ["create", "challenge", "resolve"].includes(action) ? board.records.find((record2) => record2.created_event_id === event.event_id) : void 0;
+      const createdRecord = createsRecord ? board.records.find((record2) => record2.created_event_id === event.event_id) : void 0;
+      const autoPinned = input.provenance?.file_sha256 === void 0 ? createdRecord?.provenance.file_sha256 : void 0;
       return success({
         blackboard_id,
         event_id: event.event_id,
         revision: board.revision,
-        record_id: ["create", "challenge", "resolve"].includes(action) ? createdRecord?.id : input.record_id,
+        record_id: createsRecord ? createdRecord?.id : input.record_id,
         deduped,
+        ...autoPinned ? { auto_pinned_file_sha256: autoPinned } : {},
         reopened_decisions: board.records.filter((record2) => record2.reopened_by_event_id === event.event_id).map((record2) => record2.id)
       });
     } catch (error2) {
@@ -22485,41 +22692,15 @@ server.tool(
 );
 server.tool(
   "bb_links",
-  "Measure unlinked shared anchors, disputes, reopened decisions, and orphan assertions.",
+  "Measure unlinked shared anchors (including observation-vs-commitment collisions), disputes, reopened decisions, orphan assertions, and unconsumed assertions unreachable from active decisions, questions, or challenges.",
   { blackboard_id: external_exports.string() },
   async ({ blackboard_id }) => {
     try {
       const board = requiredBoard(blackboard_id);
-      const records = board.records.filter(activeEnough).sort((a, b) => a.id.localeCompare(b.id));
-      const explicitlyLinked = /* @__PURE__ */ new Set();
-      for (const record2 of board.records) {
-        for (const link of record2.links) {
-          explicitlyLinked.add([record2.id, link.target_id].sort().join("|"));
-        }
-      }
-      const linkable = records.filter((record2) => !COORDINATION_TYPES.has(record2.type));
-      const pairs = [];
-      for (let left = 0; left < linkable.length; left++) {
-        for (let right = left + 1; right < linkable.length; right++) {
-          const a = linkable[left];
-          const b = linkable[right];
-          const key = [a.id, b.id].sort().join("|");
-          if (explicitlyLinked.has(key)) continue;
-          const shared = [...new Set(a.anchors.filter((anchor) => anchor && b.anchors.includes(anchor)))].sort();
-          if (!shared.length) continue;
-          const distinctSources = Boolean(a.provenance.source_id && b.provenance.source_id && a.provenance.source_id !== b.provenance.source_id);
-          const distinctTargets = a.target_ids.slice().sort().join("|") !== b.target_ids.slice().sort().join("|");
-          if (!distinctSources && !distinctTargets) continue;
-          pairs.push({ record_a: a.id, record_b: b.id, shared_anchors: shared, distinct_sources: distinctSources, distinct_targets: distinctTargets });
-        }
-      }
       return success({
         blackboard_id,
         revision: board.revision,
-        unlinked_shared_anchor_pairs: pairs,
-        active_disputes: records.filter((record2) => record2.status === "disputed").map((record2) => record2.id),
-        reopened_decisions: outstandingWork(board).reopened_decisions,
-        orphan_assertions: board.records.filter((record2) => ["claim", "decision"].includes(record2.type) && !record2.anchors.length && !record2.provenance.source_id).map((record2) => record2.id)
+        ...measureLinks(board)
       });
     } catch (error2) {
       return failure(error2);
@@ -22528,7 +22709,7 @@ server.tool(
 );
 server.tool(
   "bb_check",
-  "Measure grounding, distinct-source support, source drift, constraint references, outstanding work, epistemic standing, decisions resting on hypotheses, and Atlas cursor state, without writing anything. Grounding is measured by the server: verified = quote found in its corpus file; declared = the agent says verified but the server could not check the quote (including external citations and hash-only matches); failed = source missing, changed since its recorded hash, outside the corpus, or lacking the quote, or marked failed by the agent; unknown = not claimed as verified. The aggregate grounding_status is supported when the remaining unknown assertions rest, through closure_basis only, entirely on verified quotes. stale_reopen_candidates are active decisions resting on changed or missing sources; they are not reopened automatically. The corpus is the board's atlas.corpus_dir, else BLACKBOARD_CORPUS_DIR. Questions and handoffs never affect aggregate grounding or support.",
+  "Measure grounding, distinct-source support, source drift, constraint coverage, outstanding work, epistemic standing, lifecycle collisions, decisions resting on hypotheses, and Atlas cursor state, without writing anything. Grounding is measured by the server separately from epistemic standing: verified = quote found in its corpus file; declared = the agent says verified but the server could not check the quote (including external citations and hash-only matches); failed = source missing, changed since its recorded hash, outside the corpus, or lacking the quote, or marked failed by the agent; unknown = not claimed as verified. Aggregate grounding_status is supported when the remaining unknown assertions rest, through closure_basis only, entirely on verified quotes (or declared when mixed with declared leaves). stale_reopen_candidates are active decisions resting on changed or missing sources; they are not reopened automatically. The corpus is the board's atlas.corpus_dir, else BLACKBOARD_CORPUS_DIR. Questions and handoffs never affect aggregate grounding or support.",
   { blackboard_id: external_exports.string(), atlas: atlasSchema.optional() },
   async ({ blackboard_id, atlas }) => {
     try {
@@ -22579,19 +22760,14 @@ server.tool(
         distinct_declared_sources: declaredSources,
         distinct_declared_source_count: declaredSources.length,
         target_support: support,
-        constraints: board.constraints.map((text, index) => {
-          const constraintId = `constraint_${index + 1}`;
-          return {
-            constraint_id: constraintId,
-            text,
-            record_ids: board.records.filter((record2) => record2.constraint_ids.includes(constraintId) || record2.constraint_ids.includes(text)).map((record2) => record2.id)
-          };
-        }),
+        ...measureConstraints(board),
         unmatched_constraint_ids: board.records.map((record2) => ({
           record_id: record2.id,
           constraint_ids: record2.constraint_ids.filter((id) => !knownConstraints.has(id))
         })).filter((item) => item.constraint_ids.length),
         ...outstandingWork(board),
+        open_hypotheses: openHypotheses(board),
+        lifecycle_collisions: measureLifecycleCollisions(board),
         by_standing: byStanding,
         decisions_with_hypothesis_basis: decisionsWithHypothesisBasis(board),
         atlas: {

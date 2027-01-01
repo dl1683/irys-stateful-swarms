@@ -3,15 +3,18 @@ import type {
   Blackboard,
   BlackboardEvent,
   BlackboardRecord,
+  ConstraintCoverage,
   FileCheck,
   Grounding,
   GroundingResult,
   GroundingSummary,
+  LifecycleCollisions,
   RecordStanding,
   RecordStatus,
   RecordType,
   StalenessSummary,
   StoreError,
+  SupportTier,
 } from "./types.js";
 import { SCHEMA_VERSION } from "./types.js";
 
@@ -479,71 +482,247 @@ export function groundRecords(
   return results;
 }
 
-/** Records whose own state allows them to support a conclusion, before their dependencies are considered. */
-function canSupport(record: BlackboardRecord): boolean {
-  return record.status === "active" && !COORDINATION_TYPES.has(record.type) && record.standing !== "hypothesis";
+function directSupportTier(result: GroundingResult): SupportTier | null {
+  if (result.grounding === "verified" && result.check_reason === "file_quote_verified") return "verified";
+  if (result.grounding === "declared") return "declared";
+  return null;
 }
 
 /**
- * Finds the records whose closure_basis is nonempty and sound all the way down to verified quotes.
- * Bottom-up and iterative: a record is decided once all of its dependencies are, so members of a cycle and
- * everything resting on one are never decided and never sound. Links are navigation, not evidence.
+ * Summarizes evidence grounding separately from epistemic standing.
+ * Direct verified/declared records with acyclic existing closure_basis are never marked ungrounded purely due
+ * to standing="hypothesis" or citing a resolved challenge. Unquoted records inherit verified-only or declared
+ * support bottom-up through closure_basis only; cycles, missing refs, and failed/disputed/withdrawn leaves fail closed.
  */
-function recordsWithSoundBasis(records: BlackboardRecord[], groundings: Map<BlackboardRecord, GroundingResult>): Set<BlackboardRecord> {
+export function summarizeGrounding(
+  board: Blackboard,
+  groundings: Map<BlackboardRecord, GroundingResult>,
+): GroundingSummary {
+  const records = board.records;
   const byId = new Map(records.map(record => [record.id, record]));
   const dependents = new Map<BlackboardRecord, BlackboardRecord[]>();
   const undecided = new Map<BlackboardRecord, number>();
-  const broken = new Set<BlackboardRecord>();
   for (const record of records) {
     const basis = new Set(record.closure_basis);
     undecided.set(record, basis.size);
     for (const id of basis) {
       const dependency = byId.get(id);
-      if (!dependency) continue; // Never decided, so neither is anything resting on it.
+      if (!dependency) continue; // Missing references never resolve, keeping dependents out of dagValid.
       const list = dependents.get(dependency);
       if (list) list.push(record);
       else dependents.set(dependency, [record]);
     }
   }
-  const sound = new Set<BlackboardRecord>();
+  const tiers = new Map<BlackboardRecord, SupportTier>();
+  const exemptHypotheses = new Set<BlackboardRecord>();
   const ready = records.filter(record => !record.closure_basis.length);
   while (ready.length) {
     const record = ready.pop()!;
     const direct = groundings.get(record)!;
-    const hasSoundBasis = record.closure_basis.length > 0 && !broken.has(record);
-    if (hasSoundBasis) sound.add(record);
-    const supports = canSupport(record) && direct.grounding !== "failed" && (hasSoundBasis
-      || !record.closure_basis.length && direct.grounding === "verified" && direct.check_reason === "file_quote_verified");
+    const validNode = !COORDINATION_TYPES.has(record.type)
+      && (record.status === "active" || record.status === "resolved")
+      && direct.grounding !== "failed";
+    if (validNode) {
+      const own = directSupportTier(direct);
+      const deps = [...new Set(record.closure_basis)].map(id => byId.get(id)!);
+      if (record.status === "active" && own !== null) {
+        // Non-failed resolved challenges cited by a directly grounded record do not poison its grounding;
+        // resolved questions, failed premises, and ungrounded active premises still fail closed.
+        const requiredDeps = deps.filter(dep =>
+          !(dep.status === "resolved" && dep.type === "challenge" && groundings.get(dep)!.grounding !== "failed"));
+        if (requiredDeps.every(dep => tiers.has(dep))) {
+          const allVerified = own === "verified" && requiredDeps.every(dep => tiers.get(dep) === "verified");
+          tiers.set(record, allVerified ? "verified" : "declared");
+        }
+      } else if (record.standing !== "hypothesis" && deps.length > 0 && deps.every(dep => tiers.has(dep))) {
+        tiers.set(record, deps.every(dep => tiers.get(dep) === "verified") ? "verified" : "declared");
+      } else if (
+        record.status === "active"
+        && record.standing === "hypothesis"
+        && deps.every(dep => tiers.has(dep) || exemptHypotheses.has(dep))
+      ) {
+        // Isolated unquoted hypotheses live in open_hypotheses and cannot transmit evidence support.
+        exemptHypotheses.add(record);
+      }
+    }
     for (const dependent of dependents.get(record) || []) {
-      if (!supports) broken.add(dependent);
       const remaining = undecided.get(dependent)! - 1;
       undecided.set(dependent, remaining);
       if (!remaining) ready.push(dependent);
     }
   }
-  return sound;
-}
 
-export function summarizeGrounding(
-  board: Blackboard,
-  groundings: Map<BlackboardRecord, GroundingResult>,
-): GroundingSummary {
-  const sound = recordsWithSoundBasis(board.records, groundings);
-  const counted = board.records.filter(record => !COORDINATION_TYPES.has(record.type) && activeEnough(record));
+  const counted = records.filter(record => !COORDINATION_TYPES.has(record.type) && activeEnough(record));
   const isUnknown = (record: BlackboardRecord) => groundings.get(record)!.grounding === "unknown";
-  const ungrounded = counted.filter(record => !canSupport(record)
-    || (record.closure_basis.length ? !sound.has(record) : isUnknown(record)));
-  const blocked = new Set(ungrounded);
-  const supported = counted.filter(record => isUnknown(record) && !blocked.has(record));
-  const has = (grounding: Grounding) => counted.some(record => groundings.get(record)!.grounding === grounding);
-  const ids = (records: BlackboardRecord[]) => [...new Set(records.map(record => record.id))];
+  const isFailed = (record: BlackboardRecord) => groundings.get(record)!.grounding === "failed";
+
+  const ungrounded = counted.filter(record => {
+    if (record.status !== "active") return true; // disputed or reopened
+    if (exemptHypotheses.has(record) || isFailed(record)) return false;
+    return !tiers.has(record);
+  });
+  const supported = counted.filter(record =>
+    record.status === "active" && isUnknown(record) && tiers.get(record) === "verified");
+  const hasFailed = counted.some(isFailed);
+  const hasDeclared = counted.some(record =>
+    groundings.get(record)!.grounding === "declared"
+    || (record.status === "active" && isUnknown(record) && tiers.get(record) === "declared"));
+  const substantive = counted.filter(record => !exemptHypotheses.has(record));
+  const ids = (list: BlackboardRecord[]) => [...new Set(list.map(record => record.id))];
+
   return {
-    grounding_status: has("failed") ? "failed"
-      : !counted.length || ungrounded.length ? "unknown"
-        : has("declared") ? "declared"
+    grounding_status: hasFailed ? "failed"
+      : !substantive.length || ungrounded.length ? "unknown"
+        : hasDeclared ? "declared"
           : supported.length ? "supported" : "verified",
     supported_by_verified: ids(supported),
     ungrounded_record_ids: ids(ungrounded),
+  };
+}
+
+const SUPERSEDE_KINDS = new Set(["supersedes", "replaces", "obsoletes"]);
+const CONFLICT_KINDS = new Set(["supersedes", "replaces", "obsoletes", "contradicts"]);
+
+function normalizeAnchors(anchors: string[]): string[] {
+  return [...new Set(anchors.map(anchor => anchor.trim().toLowerCase()).filter(Boolean))].sort();
+}
+
+export function measureLinks(board: Blackboard) {
+  const records = board.records.filter(activeEnough).sort((a, b) => a.id.localeCompare(b.id));
+  const explicitlyLinked = new Set<string>();
+  for (const record of board.records) {
+    for (const link of record.links) explicitlyLinked.add([record.id, link.target_id].sort().join("|"));
+    for (const basisId of record.closure_basis) explicitlyLinked.add([record.id, basisId].sort().join("|"));
+  }
+  const linkable = records.filter(record => !COORDINATION_TYPES.has(record.type));
+  const anchorsById = new Map(linkable.map(record => [record.id, normalizeAnchors(record.anchors)]));
+  const pairs = [];
+  for (let left = 0; left < linkable.length; left++) {
+    for (let right = left + 1; right < linkable.length; right++) {
+      const a = linkable[left];
+      const b = linkable[right];
+      const key = [a.id, b.id].sort().join("|");
+      if (explicitlyLinked.has(key)) continue;
+      const anchorsB = new Set(anchorsById.get(b.id)!);
+      const shared = anchorsById.get(a.id)!.filter(anchor => anchorsB.has(anchor));
+      if (!shared.length) continue;
+      const srcA = a.provenance.source_id.trim();
+      const srcB = b.provenance.source_id.trim();
+      const distinctSources = Boolean(srcA || srcB) && srcA !== srcB;
+      const distinctTargets = a.target_ids.slice().sort().join("|") !== b.target_ids.slice().sort().join("|");
+      if (!distinctSources && !distinctTargets) continue;
+      pairs.push({ record_a: a.id, record_b: b.id, shared_anchors: shared, distinct_sources: distinctSources, distinct_targets: distinctTargets });
+    }
+  }
+  const byId = new Map(board.records.map(record => [record.id, record]));
+  const consumed = new Set<string>();
+  const queue: BlackboardRecord[] = [];
+  for (const record of board.records) {
+    const isSeed = (record.type === "decision" && (record.status === "active" || record.status === "reopened"))
+      || ((record.type === "question" || record.type === "challenge") && activeEnough(record));
+    if (isSeed) {
+      consumed.add(record.id);
+      queue.push(record);
+    }
+  }
+  for (let i = 0; i < queue.length; i++) {
+    const current = queue[i];
+    for (const id of [...current.closure_basis, ...current.links.map(link => link.target_id), ...current.target_ids]) {
+      const next = byId.get(id);
+      if (next && next.status !== "withdrawn" && !consumed.has(next.id)) {
+        consumed.add(next.id);
+        queue.push(next);
+      }
+    }
+  }
+  const unconsumed = board.records
+    .filter(record => record.status === "active" && (record.type === "observation" || record.type === "claim") && !consumed.has(record.id))
+    .map(record => record.id);
+  return {
+    unlinked_shared_anchor_pairs: pairs,
+    active_disputes: records.filter(record => record.status === "disputed").map(record => record.id),
+    reopened_decisions: outstandingWork(board).reopened_decisions,
+    orphan_assertions: board.records.filter(record => ["claim", "decision"].includes(record.type) && !record.anchors.length && !record.provenance.source_id).map(record => record.id),
+    unconsumed_assertions: unconsumed,
+  };
+}
+
+export function openHypotheses(board: Blackboard): string[] {
+  return board.records
+    .filter(record => record.status === "active" && !COORDINATION_TYPES.has(record.type) && record.standing === "hypothesis")
+    .map(record => record.id);
+}
+
+export function measureLifecycleCollisions(board: Blackboard): LifecycleCollisions {
+  const supersededIds = new Set<string>();
+  for (const record of board.records) {
+    if (record.status !== "active") continue;
+    for (const link of record.links) {
+      if (link.target_id !== record.id && SUPERSEDE_KINDS.has(link.kind.trim().toLowerCase())) {
+        supersededIds.add(link.target_id);
+      }
+    }
+  }
+  const supersededActive = board.records
+    .filter(record => activeEnough(record) && supersededIds.has(record.id))
+    .map(record => record.id);
+
+  const activeDecisions = board.records.filter(record => record.type === "decision" && record.status === "active");
+  const competingIds = new Set<string>();
+  for (let left = 0; left < activeDecisions.length; left++) {
+    for (let right = left + 1; right < activeDecisions.length; right++) {
+      const a = activeDecisions[left];
+      const b = activeDecisions[right];
+      const abLinkKinds = [
+        ...a.links.filter(link => link.target_id === b.id).map(link => link.kind.trim().toLowerCase()),
+        ...b.links.filter(link => link.target_id === a.id).map(link => link.kind.trim().toLowerCase()),
+      ];
+      const hasConflict = abLinkKinds.some(kind => CONFLICT_KINDS.has(kind));
+      const composed = a.closure_basis.includes(b.id) || b.closure_basis.includes(a.id)
+        || abLinkKinds.some(kind => !CONFLICT_KINDS.has(kind));
+      const sameGlobalScope = !a.target_ids.length && !b.target_ids.length;
+      const sharesTarget = a.target_ids.some(id => b.target_ids.includes(id));
+      const anchorsB = new Set(normalizeAnchors(b.anchors));
+      const sharesAnchor = normalizeAnchors(a.anchors).some(anchor => anchorsB.has(anchor));
+      if (hasConflict || (!composed && (sameGlobalScope || sharesTarget || sharesAnchor))) {
+        competingIds.add(a.id);
+        competingIds.add(b.id);
+      }
+    }
+  }
+  const competingDecisions = activeDecisions.filter(record => competingIds.has(record.id)).map(record => record.id);
+  const priorActiveHandoffs = board.records
+    .filter(record => record.type === "handoff" && activeEnough(record))
+    .slice(0, -1)
+    .map(record => record.id);
+
+  return {
+    superseded_active_records: supersededActive,
+    competing_decisions: competingDecisions,
+    prior_active_handoffs: priorActiveHandoffs,
+  };
+}
+
+export function measureConstraints(board: Blackboard): {
+  constraints: ConstraintCoverage[];
+  uncovered_constraint_ids: string[];
+} {
+  const covers = (record: BlackboardRecord) =>
+    record.status === "active" && !COORDINATION_TYPES.has(record.type) && record.standing !== "hypothesis";
+  const constraints = board.constraints.map((text, index) => {
+    const constraintId = `constraint_${index + 1}`;
+    const matching = board.records.filter(record =>
+      record.constraint_ids.includes(constraintId) || record.constraint_ids.includes(text));
+    return {
+      constraint_id: constraintId,
+      text,
+      record_ids: matching.map(record => record.id),
+      active_record_ids: matching.filter(covers).map(record => record.id),
+    };
+  });
+  return {
+    constraints,
+    uncovered_constraint_ids: constraints.filter(item => !item.active_record_ids.length).map(item => item.constraint_id),
   };
 }
 

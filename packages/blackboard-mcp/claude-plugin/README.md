@@ -1,6 +1,6 @@
 # Blackboard MCP Claude Code plugin
 
-Version 1.2.0. The plugin registers the six-tool Blackboard MCP server from the self-contained `server/index.mjs` bundle. It requires Node.js 18 or later and needs no local dependency installation.
+Version 1.3.0. The plugin registers the six-tool Blackboard MCP server from the self-contained `server/index.mjs` bundle. It requires Node.js 18 or later and needs no local dependency installation.
 
 The plugin exposes `bb_open`, `bb_record`, `bb_links`, `bb_check`, `bb_packet`, and `bb_export`. See the [package API reference](../README.md#exact-six-tool-api) and [setup guide](../SETUP.md).
 

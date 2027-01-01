@@ -335,11 +335,13 @@ export async function runContracts(serverPath, label) {
   try {
     // Distribution: one version everywhere.
     const { version } = readJson("package.json");
-    assert.equal(version, "1.2.0");
+    assert.equal(version, "1.3.0");
     assert.equal(client.serverInfo.version, version);
     assert.equal(readJson("claude-plugin/.claude-plugin/plugin.json").version, version);
     assert.equal(readJson("package-lock.json").version, version);
     assert.equal(readJson("package-lock.json").packages[""].version, version);
+    assert(readFileSync(new URL("../README.md", import.meta.url), "utf8").startsWith(`# Blackboard MCP ${version}`));
+    assert(readFileSync(new URL("../claude-plugin/README.md", import.meta.url), "utf8").includes(`Version ${version}.`));
 
     // Distribution: every compiled file has a source, so nothing stale can be published.
     const files = dir => readdirSync(dir, { recursive: true, withFileTypes: true })
@@ -687,13 +689,20 @@ export async function runGrounding(serverPath, label) {
         await record(client, id, `case-${index}`, { type: "claim", target_ids: [`t${index}`], provenance: verified(source_id, overrides) });
       }
     };
-    const assertCases = async (client, id) => {
+    const assertCases = async (client, id, autoPinned = false) => {
       const before = await client.ok("bb_packet", { blackboard_id: id });
       const state = readFileSync(join(project, ".blackboard", id, "state.json"), "utf8");
       const result = await check(client, id);
+      const pinnedDeclaredIndexes = new Set([18, 19, 20, 21]);
       for (const [index, [source_id, , grounding, check_reason]] of cases.entries()) {
-        const { record_id, verification_status, ...measured } = result.evidence[index];
-        assert.deepEqual(measured, { grounding, check_reason, source_id }, `${id} case ${index}`);
+        const { record_id, verification_status, file_check, ...measured } = result.evidence[index];
+        const expectedReason = autoPinned && pinnedDeclaredIndexes.has(index) ? "file_hash_matched" : check_reason;
+        assert.deepEqual(measured, { grounding, check_reason: expectedReason, source_id }, `${id} case ${index}`);
+        if (autoPinned && (index <= 5 || pinnedDeclaredIndexes.has(index) || index >= 25)) {
+          assert.equal(file_check?.file_status, "matched", `${id} case ${index} auto-pin file_check`);
+        } else {
+          assert.equal(file_check, undefined, `${id} case ${index} must not auto-pin`);
+        }
         const canonicalVerified = source_id === "inner/nested.txt" ? "sub/nested.txt" : source_id;
         const support = result.target_support.find(item => item.target_id === `t${index}`);
         assert.deepEqual([support.support_status, support.verified_source_ids, support.declared_source_ids, support.distinct_source_count], [
@@ -730,10 +739,12 @@ export async function runGrounding(serverPath, label) {
       assert.equal(readFileSync(join(project, ".blackboard", id, "state.json"), "utf8"), stateAfterAlias);
       assert(!stateAfterAlias.includes("check_reason") && !stateAfterAlias.includes("canonical_source"));
     };
+    await fill(plain, "unpinned");
+    await assertCases(configured, "unpinned", false);
     await fill(plain, "by-atlas", { corpus_dir: corpus, gen_cursor: "1" });
-    await assertCases(plain, "by-atlas");
+    await assertCases(plain, "by-atlas", true);
     await fill(configured, "by-env");
-    await assertCases(configured, "by-env");
+    await assertCases(configured, "by-env", true);
 
     // The same board without a corpus: nothing is verified, whatever the agent declared.
     const unchecked = await check(plain, "by-env");
@@ -797,8 +808,8 @@ export async function runGrounding(serverPath, label) {
       ["diamond", [leaf, { basis: ["r1"] }, { basis: ["r1", "r1"] }, { basis: ["r2", "r3"], type: "decision" }], ["supported", ["r2", "r3", "r4"], []]],
       ["all direct", [leaf, { ...leaf, basis: ["r1"] }], ["verified", [], []]],
       ["declared elsewhere", [leaf, { basis: ["r1"] }, { source: "paper.pdf" }], ["declared", ["r2"], []]],
-      ["declared leaf", [leaf, { source: "paper.pdf" }, { basis: ["r1", "r2"] }], ["unknown", [], ["r3"]]],
-      ["external leaf", [{ source: "doi:10.1000/182" }, { basis: ["r1"] }], ["unknown", [], ["r2"]]],
+      ["declared leaf", [leaf, { source: "paper.pdf" }, { basis: ["r1", "r2"] }], ["declared", [], []]],
+      ["external leaf", [{ source: "doi:10.1000/182" }, { basis: ["r1"] }], ["declared", [], []]],
       ["failed leaf", [{ source: "missing.txt" }, { basis: ["r1"] }], ["failed", [], ["r2"]]],
       ["empty basis", [leaf, {}], ["unknown", [], ["r2"]]],
       ["unknown leaf", [leaf, {}, { basis: ["r1", "r2"] }], ["unknown", [], ["r2", "r3"]]],
@@ -806,7 +817,23 @@ export async function runGrounding(serverPath, label) {
       ["verified cycle", [{ ...leaf, basis: ["r1"] }], ["unknown", [], ["r1"]]],
       ["missing reference", [leaf, { basis: ["r1", "ghost"] }], ["unknown", [], ["r2"]]],
       ["quoted intermediate", [leaf, { ...leaf, basis: ["ghost"] }, { basis: ["r2"] }], ["unknown", [], ["r2", "r3"]]],
-      ["hypothesis", [{ ...leaf, standing: "hypothesis" }, { basis: ["r1"] }], ["unknown", [], ["r1", "r2"]]],
+      ["quoted hypothesis", [{ ...leaf, standing: "hypothesis" }, { basis: ["r1"] }], ["supported", ["r2"], []]],
+      ["isolated unquoted hypothesis", [leaf, { standing: "hypothesis" }], ["verified", [], []]],
+      ["unquoted hypothesis basis", [{ standing: "hypothesis" }, { basis: ["r1"] }], ["unknown", [], ["r2"]]],
+      ["quoted decision on unquoted hypothesis", [{ standing: "hypothesis" }, { ...leaf, type: "decision", basis: ["r1"] }], ["unknown", [], ["r2"]]],
+      ["unquoted hypothesis on verified leaf cannot transmit support", [leaf, { standing: "hypothesis", basis: ["r1"] }, { type: "decision", basis: ["r2"] }], ["unknown", [], ["r3"]]],
+      ["quoted claim on resolved question fails closed", [{ type: "question" }, { ...after("r1", "resolve"), source: "good.txt" }, { ...leaf, basis: ["r1"] }], ["unknown", [], ["r3"]]],
+      ["quoted claim on failed resolved challenge fails closed", [{ source: "missing.txt", type: "challenge" }, { ...after("r1", "resolve"), source: "good.txt" }, { ...leaf, basis: ["r1"] }], ["unknown", [], ["r3"]]],
+      ["quoted claim on withdrawn premise", [leaf, { ...leaf, basis: ["r1"] }, after("r1", "withdraw")], ["unknown", [], ["r2"]]],
+      ["quoted decision on open question", [{ type: "question" }, { ...leaf, type: "decision", basis: ["r1"] }], ["unknown", [], ["r2"]]],
+      ["hypothesis-only board", [{ standing: "hypothesis" }], ["unknown", [], []]],
+      ["resolved challenge cited by verified/external resolutions", [
+        leaf,
+        { ...leaf, type: "challenge", standing: "hypothesis" },
+        { ...after("r2", "resolve"), source: "good.txt", basis: ["r2"] },
+        { source: "doi:10.1000/182", type: "resolution", basis: ["r2"] },
+        { type: "decision", basis: ["r1", "r3", "r4"] },
+      ], ["declared", [], []]],
       ["derived standing alone", [leaf, { standing: "derived" }], ["unknown", [], ["r2"]]],
       ["disputed leaf", [leaf, { basis: ["r1"] }, after("r1", "dispute")], ["unknown", [], ["r1", "r2"]]],
       ["withdrawn leaf", [leaf, { basis: ["r1"] }, after("r1", "withdraw")], ["unknown", [], ["r2"]]],
@@ -886,7 +913,7 @@ export async function runGrounding(serverPath, label) {
       [{ source_id: "good.txt", file_sha256: absentHash }, "failed", "source_changed", "changed", goodHash],
       [{ source_id: "huge.bin", file_sha256: absentHash }, "unknown", "unverified", "unchecked"],
       [verified("good.txt", { file_sha256: absentHash, verification_status: "failed" }), "failed", "agent_marked_failed", "changed", goodHash],
-      [verified("drift.txt"), "verified", "file_quote_verified"],
+      [verified("drift.txt"), "verified", "file_quote_verified", "matched", textHash],
     ];
     await configured.ok("bb_open", { id: "matrix" });
     for (const [index, [provenance]] of identities.entries()) await record(configured, "matrix", `identity-${index}`, { provenance });
@@ -899,7 +926,7 @@ export async function runGrounding(serverPath, label) {
       ["r4", "source_changed", textHash], ["r9", "source_missing", undefined], ["r13", "source_changed", goodHash], ["r15", "source_changed", goodHash],
     ]);
     const uncheckedIdentity = await check(plain, "matrix");
-    assert(uncheckedIdentity.evidence.slice(0, -1).every(item => item.file_check.file_status === "unchecked"));
+    assert(uncheckedIdentity.evidence.every(item => item.file_check.file_status === "unchecked"));
     assert.deepEqual(uncheckedIdentity.stale_records, []);
     for (const name of ["huge.bin", "clip.mp4"]) rmSync(join(corpus, name));
 
@@ -974,7 +1001,83 @@ export async function runGrounding(serverPath, label) {
     assert.equal(snapAfter.records.find(r => r.id === d1).status, "active");
     assert.equal(snapAfter.records.find(r => r.id === d2).status, "reopened");
 
-    console.log(`${label}: ${cases.length} grounding cases per corpus source, precedence, aggregation, basis graphs, external citations, drift, and export passed`);
+    // Upgrade 2: Server-side auto-pinning of file_sha256 preserves retry idempotency after disk edits and offline replay.
+    const autoHash1 = put("autopin.txt", `${quote} initial`);
+    await configured.ok("bb_open", { id: "autopin" });
+    const autoReq = {
+      blackboard_id: "autopin", idempotency_key: "ap-1", type: "observation", content: "auto pinned fact",
+      provenance: verified("autopin.txt"),
+    };
+    const autoCreated = await configured.ok("bb_record", autoReq);
+    assert.equal(autoCreated.auto_pinned_file_sha256, autoHash1);
+    const autoPacketBefore = await configured.ok("bb_packet", { blackboard_id: "autopin" });
+    // Missing/escaping sources succeed cleanly without auto-pinning.
+    const noPin = await configured.ok("bb_record", {
+      blackboard_id: "autopin", idempotency_key: "ap-miss", type: "observation", content: "missing source",
+      provenance: verified("does-not-exist.txt"),
+    });
+    assert.equal(noPin.auto_pinned_file_sha256, undefined);
+    // Mutate file on disk: same idempotency_key must dedupe (not conflict!), while bb_check flags source_changed.
+    const autoHash2 = put("autopin.txt", `${quote} mutated`);
+    const autoRetry = await configured.ok("bb_record", autoReq);
+    assert.equal(autoRetry.deduped, true);
+    assert.equal(autoRetry.auto_pinned_file_sha256, autoHash1);
+    const autoCheck = await check(configured, "autopin");
+    assert.deepEqual(autoCheck.stale_records.map(item => [item.record_id, item.reason, item.expected_sha256, item.actual_sha256]), [
+      [autoCreated.record_id, "source_changed", autoHash1, autoHash2],
+    ]);
+    // Deleting the corpus file preserves offline replay packet_id byte-identically.
+    rmSync(join(corpus, "autopin.txt"));
+    const autoPacketAfter = await plain.ok("bb_packet", { blackboard_id: "autopin", record_ids: [autoCreated.record_id] });
+    assert.equal(autoPacketAfter.snapshot.records[0].provenance.file_sha256, autoHash1);
+    assert.equal(autoPacketBefore.snapshot.records[0].provenance.file_sha256, autoHash1);
+
+    // Upgrade 3 & 4: bb_links observation-vs-commitment collisions + unconsumed_assertions + bb_check hygiene signals.
+    await configured.ok("bb_open", { id: "hygiene", constraints: ["Constraint A", "Constraint B", "Constraint C"] });
+    const hObs = (await record(configured, "hygiene", "h-obs", {
+      type: "observation", standing: "established", content: "fact", anchors: [" Section 7.1 "],
+      provenance: verified("good.txt"), constraint_ids: ["constraint_1"],
+    })).record_id;
+    const hHyp = (await record(configured, "hygiene", "h-hyp", {
+      type: "claim", standing: "hypothesis", content: "open assumption", anchors: ["section 7.1"],
+      constraint_ids: ["constraint_2"],
+    })).record_id;
+    const hUnused = (await record(configured, "hygiene", "h-unused", {
+      type: "claim", standing: "derived", content: "unconsumed derived claim", closure_basis: [hObs],
+    })).record_id;
+    const hDec1 = (await record(configured, "hygiene", "h-d1", {
+      type: "decision", standing: "derived", content: "first decision", closure_basis: [hObs], constraint_ids: ["constraint_1"],
+    })).record_id;
+    const hDec2 = (await record(configured, "hygiene", "h-d2", {
+      type: "decision", standing: "derived", content: "competing global decision", closure_basis: [hObs],
+    })).record_id;
+    const hSup = (await record(configured, "hygiene", "h-sup", {
+      type: "claim", standing: "derived", content: "supersedes unused", closure_basis: [hObs],
+      links: [{ target_id: hUnused, kind: "supersedes" }],
+    })).record_id;
+    const hHand1 = (await record(configured, "hygiene", "h-hand1", { type: "handoff", content: "s1 handoff", constraint_ids: ["constraint_3"] })).record_id;
+    await record(configured, "hygiene", "h-hand2", { type: "handoff", content: "s2 handoff" });
+
+    const linksRes = await configured.ok("bb_links", { blackboard_id: "hygiene" });
+    assert(linksRes.unlinked_shared_anchor_pairs.some(p =>
+      p.record_a === hObs && p.record_b === hHyp && p.shared_anchors.includes("section 7.1") && p.distinct_sources === true),
+      "observation-vs-hypothesis collision must be detected");
+    assert(linksRes.unconsumed_assertions.includes(hUnused) && linksRes.unconsumed_assertions.includes(hSup));
+    assert(!linksRes.unconsumed_assertions.includes(hObs), "hObs is consumed by hDec1");
+
+    const hygCheck = await check(configured, "hygiene");
+    assert.deepEqual(hygCheck.open_hypotheses, [hHyp]);
+    assert.deepEqual(hygCheck.lifecycle_collisions, {
+      superseded_active_records: [hUnused],
+      competing_decisions: [hDec1, hDec2],
+      prior_active_handoffs: [hHand1],
+    });
+    assert.deepEqual(hygCheck.uncovered_constraint_ids, ["constraint_2", "constraint_3"]);
+    assert.deepEqual(hygCheck.constraints[0].active_record_ids, [hObs, hDec1]);
+    assert.deepEqual(hygCheck.constraints[1].active_record_ids, []);
+    assert.deepEqual(hygCheck.constraints[2].active_record_ids, []);
+
+    console.log(`${label}: ${cases.length} grounding cases per corpus source, precedence, aggregation, basis graphs, external citations, drift, auto-pin, links, hygiene, and export passed`);
   } finally {
     await Promise.all(clients.map(client => client.close().catch(() => {})));
   }

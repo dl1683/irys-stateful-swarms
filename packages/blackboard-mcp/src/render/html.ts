@@ -1,4 +1,4 @@
-import { decisionsWithHypothesisBasis, outstandingWork } from "../logic.js";
+import { decisionsWithHypothesisBasis, measureLifecycleCollisions, openHypotheses, outstandingWork } from "../logic.js";
 import type { Blackboard, BoardMeasurement, FileCheck } from "../types.js";
 
 export function escapeHtml(value: unknown): string {
@@ -37,6 +37,7 @@ export function renderBlackboardExportHtml(
 </dl></details></article>`).join("\n");
   const tags = (board.tags || []).map(tag => `<span class="badge">${escapeHtml(tag)}</span>`).join(" ");
   const work = outstandingWork(board);
+  const collisions = measureLifecycleCollisions(board);
   const idList = (sections: ReadonlyArray<readonly [string, string[]]>) => sections
     .map(([label, ids]) => `<dt>${label} (${ids.length})</dt><dd>${escapeHtml(ids.join(", ") || "none")}</dd>`).join("\n");
   const outstanding = idList([
@@ -44,7 +45,11 @@ export function renderBlackboardExportHtml(
     ["Handoffs", work.handoffs],
     ["Unresolved challenges", work.unresolved_challenges],
     ["Reopened decisions", work.reopened_decisions],
+    ["Open hypotheses", openHypotheses(board)],
     ["Decisions with hypothesis basis", decisionsWithHypothesisBasis(board)],
+    ["Superseded active records", collisions.superseded_active_records],
+    ["Competing decisions", collisions.competing_decisions],
+    ["Prior active handoffs", collisions.prior_active_handoffs],
   ]);
   const measured = idList([
     ["Supported by verified basis", summary.supported_by_verified],

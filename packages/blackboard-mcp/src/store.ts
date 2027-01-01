@@ -23,6 +23,7 @@ import { hostname } from "os";
 import { basename, dirname, isAbsolute, join, relative, resolve, sep } from "path";
 import {
   applyEvent,
+  classifySource,
   createBoard,
   EVENT_ACTIONS,
   groundRecords,
@@ -460,13 +461,14 @@ function newEvent(
   action: BlackboardEvent["action"],
   idempotencyKey: string,
   payload: Record<string, unknown>,
+  reqHash = requestHash(payload),
 ): BlackboardEvent {
   return {
     event_id: randomUUID(),
     revision: (board?.revision || 0) + 1,
     idempotency_key: idempotencyKey,
     action,
-    request_hash: requestHash(payload),
+    request_hash: reqHash,
     payload: structuredClone(payload),
     created_at: new Date().toISOString(),
   };
@@ -531,39 +533,106 @@ export function inspectBoard(id: string): StoreResult<Blackboard | null> {
   }
 }
 
+/**
+ * Computes a bounded streaming SHA-256 for server-side auto-pinning when the caller omitted file_sha256.
+ * Plain-text files claimed verified without a quote or atlas_ptr are intentionally NOT auto-pinned so
+ * unquoted text claims cannot upgrade to declared via hash-only matching.
+ */
+function hashLocalSourceForPin(corpusDir: string, provenance: Record<string, unknown>): string | undefined {
+  if (provenance.file_sha256 !== undefined) return undefined;
+  const sourceId = typeof provenance.source_id === "string" ? provenance.source_id : "";
+  if (!sourceId.trim() || classifySource(sourceId) !== "local") return undefined;
+  const configured = corpusDir.trim() || process.env.BLACKBOARD_CORPUS_DIR?.trim();
+  if (!configured) return undefined;
+  let root: string;
+  try {
+    root = realpathSync(configured);
+    if (!statSync(root).isDirectory()) return undefined;
+  } catch {
+    return undefined;
+  }
+  const file = resolveCorpusFile(root, sourceId);
+  if ("problem" in file) return undefined;
+  const measured = readCorpusFile(file, { text: false, hash: true });
+  if (measured.problem || !measured.sha256) return undefined;
+  const verification = String(provenance.verification_status || "unknown");
+  const quote = typeof provenance.quote === "string" ? provenance.quote.trim() : "";
+  const atlasPtr = typeof provenance.atlas_ptr === "string" ? provenance.atlas_ptr.trim() : "";
+  const locator = typeof provenance.locator === "string" ? provenance.locator.trim() : "";
+  if (verification === "verified" && !quote && !atlasPtr) {
+    return measured.text_problem !== undefined && Boolean(locator) ? measured.sha256 : undefined;
+  }
+  return measured.sha256;
+}
+
 export function transactBoard(
   id: string,
   idempotencyKey: string,
   action: BlackboardEvent["action"],
   payload: Record<string, unknown>,
   validate?: (board: Blackboard) => void,
+  options?: { autoPinSourceHash?: boolean },
 ): StoreResult<Transaction> {
   const resolved = resolveBoardDir(id);
   if (!resolved.ok) return resolved;
   try {
     if (!existsSync(resolved.value)) throw new StoreFailure("not_found", "Blackboard not found");
     if (!idempotencyKey) throw new StoreFailure("invalid_idempotency_key", "idempotency_key is required");
-    return {
-      ok: true,
-      value: withLock(resolved.value, () => {
+    const rawProv = options?.autoPinSourceHash && payload.provenance && typeof payload.provenance === "object"
+      ? payload.provenance as Record<string, unknown>
+      : null;
+    const needsAutoPin = Boolean(
+      rawProv && rawProv.file_sha256 === undefined && typeof rawProv.source_id === "string" && rawProv.source_id.trim(),
+    );
+    // Hash large local corpus files strictly OUTSIDE .lock so writers never time out.
+    // If atlas.corpus_dir changes concurrently, release the lock and re-hash outside .lock (bounded retries).
+    let preCorpusDir: string | null = null;
+    let preHash: string | undefined;
+    for (let attempt = 0; attempt < 3; attempt++) {
+      if (needsAutoPin && preCorpusDir === null) {
+        try {
+          const pre = recover(resolved.value, id, true);
+          if (pre && !pre.events.some(event => event.idempotency_key === idempotencyKey)) {
+            preCorpusDir = pre.board.atlas?.corpus_dir || "";
+            preHash = hashLocalSourceForPin(preCorpusDir, rawProv!);
+          }
+        } catch { /* fall through to locked recover for authoritative error handling */ }
+      }
+      const outcome = withLock(resolved.value, (): { tx: Transaction } | { retryCorpusDir: string } => {
         const recovered = recover(resolved.value, id);
         if (!recovered) throw new StoreFailure("not_found", "Blackboard not found");
+        // Hash strictly the caller's normalized payload BEFORE auto-pinning so retries after disk edits dedupe cleanly.
         const hash = requestHash(payload);
         const previous = recovered.events.find(event => event.idempotency_key === idempotencyKey);
         if (previous) {
           if (previous.request_hash !== hash || previous.action !== action) {
             throw new StoreFailure("idempotency_conflict", "Idempotency key was used for a different request");
           }
-          return { board: recovered.board, event: previous, deduped: true };
+          return { tx: { board: recovered.board, event: previous, deduped: true } };
         }
         validate?.(recovered.board);
-        const event = newEvent(recovered.board, action, idempotencyKey, payload);
+        let committedPayload = payload;
+        if (needsAutoPin) {
+          const currentCorpusDir = recovered.board.atlas?.corpus_dir || "";
+          if (preCorpusDir !== currentCorpusDir && attempt < 2) {
+            return { retryCorpusDir: currentCorpusDir };
+          }
+          if (preCorpusDir === currentCorpusDir && preHash) {
+            committedPayload = { ...payload, provenance: { ...rawProv!, file_sha256: preHash } };
+          }
+        }
+        const event = newEvent(recovered.board, action, idempotencyKey, committedPayload, hash);
         const board = applyEvent(recovered.board, event);
         appendEvent(resolved.value, event);
         saveSnapshot(resolved.value, board);
-        return { board, event, deduped: false };
-      }),
-    };
+        return { tx: { board, event, deduped: false } };
+      });
+      if ("tx" in outcome) return { ok: true, value: outcome.tx };
+      // Re-hash outside .lock against the updated corpus_dir on the next iteration.
+      preCorpusDir = outcome.retryCorpusDir;
+      preHash = hashLocalSourceForPin(preCorpusDir, rawProv!);
+    }
+    throw new StoreFailure("lock_timeout", "Timed out committing blackboard transaction");
   } catch (error) {
     return { ok: false, error: publicError(error) };
   }
@@ -621,11 +690,16 @@ function readCorpusFile(file: CorpusFile, want: { text: boolean; hash: boolean }
       const chunk = Buffer.allocUnsafe(HASH_CHUNK_BYTES);
       const kept: Buffer[] = [];
       let total = 0;
+      let sniffed = 0;
       for (let length; (length = readSync(fd, chunk, 0, chunk.length, null)) > 0;) {
         total += length;
         // Growth past the measured size also bounds the read by the limits above.
         if (total > before.size) return { problem: "source_unreadable" };
         const bytes = chunk.subarray(0, length);
+        if (!textProblem && sniffed < BINARY_SNIFF_BYTES) {
+          if (bytes.subarray(0, BINARY_SNIFF_BYTES - sniffed).includes(0)) textProblem = "binary_source_unparsed";
+          sniffed += length;
+        }
         hash?.update(bytes);
         if (keepText) kept.push(Buffer.from(bytes));
       }
@@ -635,7 +709,6 @@ function readCorpusFile(file: CorpusFile, want: { text: boolean; hash: boolean }
         return { problem: "source_unreadable" };
       }
       const contents = Buffer.concat(kept);
-      if (contents.subarray(0, BINARY_SNIFF_BYTES).includes(0)) textProblem = "binary_source_unparsed";
       return {
         ...(hash ? { sha256: hash.digest("hex") } : {}),
         ...(keepText && !textProblem ? { text: contents.toString("utf8") } : { text_problem: textProblem }),

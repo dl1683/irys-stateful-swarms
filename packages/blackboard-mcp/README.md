@@ -1,4 +1,4 @@
-# Blackboard MCP 1.2.0
+# Blackboard MCP 1.3.0
 
 A local, event-sourced MCP server for typed records, provenance, dependency tracking, and revisioned exports. It makes no model or API calls.
 
@@ -103,7 +103,7 @@ Append a typed record or atomically apply a lifecycle event.
 
 Two optional fields pin a source more precisely. Both require a `source_id`:
 
-- `file_sha256`: the SHA-256 of a local corpus file's bytes, as 64 hexadecimal characters. It works for any file type and lets `bb_check` detect later changes. It is rejected on external citations.
+- `file_sha256`: the SHA-256 of a local corpus file's bytes, as 64 hexadecimal characters. It works for any file type and lets `bb_check` detect later changes. When omitted on a local corpus source with a quote, `atlas_ptr`, non-verified status, or a binary/over-limit source with a `locator`, the server automatically computes and pins `file_sha256` at write time (returned as `auto_pinned_file_sha256`) while keeping `idempotency_key` retries keyed strictly on the caller's input. It is rejected on external citations.
 - `locator`: a position in the source, such as a page or time range. It is stored as given and proves nothing by itself.
 
 `standing` is separate from verification: `established` means verified from a primary source, `derived` means computed or inferred, and `hypothesis` means unconfirmed. Omitted standing stays unclassified.
@@ -114,7 +114,7 @@ Close a `question` with `action: "resolve"`. A `handoff` summarizes state at a s
 
 Input: `{ "blackboard_id": "..." }`.
 
-Reports unlinked shared-anchor pairs, active disputes, reopened decisions, and orphan assertions at the current revision.
+Reports unlinked shared-anchor pairs (normalized case-insensitively, respecting `closure_basis` edges, and surfacing observation-vs-commitment collisions when one record has no `source_id`), active disputes, reopened decisions, orphan assertions, and `unconsumed_assertions` (active observations and claims unreachable backward from active/reopened decisions, open questions, or unresolved challenges) at the current revision.
 
 ### `bb_check`
 
@@ -145,10 +145,10 @@ The corpus is the board's `atlas.corpus_dir`, or `BLACKBOARD_CORPUS_DIR` when th
 | `supported` | At least one unknown assertion, each resting on a sound basis; the rest are verified |
 | `verified` | Every assertion is verified |
 
-A basis is sound when following `closure_basis` always ends at active records with server-verified quotes. Cycles, missing references, and hypothesis, disputed, withdrawn, resolved, failed, or declared-only leaves break it, even if a record in between has its own verified quote. `links` are navigation and never count as support.
+A basis is sound when following `closure_basis` always ends at active grounded records (`file_quote_verified` for verified-only `"supported"`, or mixed with `"declared"` leaves for aggregate `"declared"`). Direct verified/declared grounding is measured separately from epistemic `standing` (isolated `hypothesis` records live in `open_hypotheses` and active decisions resting on them are flagged in `decisions_with_hypothesis_basis`). Cycles, missing references, and failed, disputed, or withdrawn leaves break the basis. `links` are navigation and never count as support.
 
-- `supported_by_verified`: unknown assertions with a sound basis. Their own `grounding` stays `unknown`: a verified quote does not prove an inference drawn from it.
-- `ungrounded_record_ids`: other unknown assertions, plus any that are disputed, reopened, hypotheses, or resting on an unsound basis.
+- `supported_by_verified`: unknown assertions resting strictly on `file_quote_verified` leaves. Their own `grounding` stays `unknown`: a verified quote does not prove an inference drawn from it.
+- `ungrounded_record_ids`: other unknown assertions (excluding isolated unquoted hypotheses), plus any disputed/reopened assertions or records with broken `closure_basis`.
 
 `distinct_verified_sources` and `verified_source_ids` contain only server-verified sources; `distinct_declared_sources` and `declared_source_ids` list the unchecked ones.
 
@@ -159,7 +159,10 @@ Records with a `file_sha256` also get a `file_check` in their `evidence` item: `
 
 It also reports:
 
+- `constraints`: each board constraint with both `record_ids` (all matching records) and `active_record_ids` (active non-coordination, non-hypothesis records), plus top-level `uncovered_constraint_ids`.
 - `unmatched_constraint_ids`: constraint references that match no constraint on the board, on records of any status.
+- `open_hypotheses`: active non-coordination records with `standing: "hypothesis"`.
+- `lifecycle_collisions`: read-time hygiene flags for `superseded_active_records`, `competing_decisions`, and `prior_active_handoffs`.
 - `by_standing`: active records grouped by standing.
 - `decisions_with_hypothesis_basis`: active decisions that depend on an active hypothesis, directly or transitively, through `closure_basis`.
 
