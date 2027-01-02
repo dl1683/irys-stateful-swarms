@@ -21106,6 +21106,75 @@ import { join as join2 } from "path";
 // src/logic.ts
 import { createHash } from "crypto";
 
+// src/quotes.ts
+var LIGATURES = {
+  "\uFB00": "ff",
+  "\uFB01": "fi",
+  "\uFB02": "fl",
+  "\uFB03": "ffi",
+  "\uFB04": "ffl",
+  "\uFB05": "st",
+  "\uFB06": "st"
+};
+var BREAK = "\uFDD0";
+var LINE_BREAK_HYPHEN = /(?<=[\p{L}\p{M}\p{Nd}])-[ \t]*\r?\n[ \t]*(?=[\p{L}\p{Nd}])/gu;
+function foldTypography(text) {
+  return text.normalize("NFC").replace(/[\uFB00-\uFB06]/g, (ligature) => LIGATURES[ligature]).replace(/\u00AD(?:[ \t]*\r?\n[ \t]*)?|[\u200B\u2060\uFEFF\uFDD0]/g, "").replace(/[\u2018\u2019\u201B]/g, "'").replace(/[\u201C-\u201F]/g, '"').replace(/[\u2010-\u2013\u2212]/g, "-").replace(/\s*\u2014\s*/g, " - ");
+}
+function foldText(text) {
+  return foldTypography(text).replace(LINE_BREAK_HYPHEN, BREAK).replace(/\s+/g, " ").trim();
+}
+var UNSPACED = /[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}\p{Script=Hangul}\p{Script=Thai}\p{Script=Lao}\p{Script=Khmer}\p{Script=Myanmar}]/u;
+var WORD_END = /[\p{L}\p{M}\p{Nd}]$/u;
+var WORD_START = /^[\p{L}\p{M}\p{Nd}]/u;
+function splitsToken(left, right) {
+  if (UNSPACED.test([...left].at(-1) || "") || UNSPACED.test([...right][0] || "")) return false;
+  return WORD_END.test(left) && WORD_START.test(right) || new RegExp("\\p{Nd}$", "u").test(left) && new RegExp("^(?:[.,]\\p{Nd}|\\p{No})", "u").test(right) || new RegExp("\\p{Nd}[.,]$", "u").test(left) && new RegExp("^\\p{Nd}", "u").test(right) || new RegExp("\\p{L}$", "u").test(left) && new RegExp("^[-\\uFDD0]\\p{L}", "u").test(right) || new RegExp("\\p{L}[-\\uFDD0]$", "u").test(left) && new RegExp("^\\p{L}", "u").test(right) || /(?:^|[^\p{L}\p{N}])-$/u.test(left) && new RegExp("^\\p{Nd}", "u").test(right) || /n$/i.test(left) && new RegExp("^'t(?!\\p{L})", "iu").test(right);
+}
+var LETTER = /^[\p{L}\p{M}]$/u;
+function spellings(quote) {
+  const chars = [...quote];
+  let pattern = "";
+  for (let index = 0; index < chars.length; index++) {
+    const [previous, char, next] = [chars[index - 1] ?? "", chars[index], chars[index + 1] ?? ""];
+    const joinsLetters = LETTER.test(previous) && LETTER.test(next);
+    if (char === BREAK) pattern += `(?:${BREAK}|- ?${joinsLetters ? "|" : ""})`;
+    else if (char === "-" && next === " ") {
+      pattern += `(?:- |${BREAK})`;
+      index++;
+    } else if (char === "-") pattern += `[-${BREAK}]`;
+    else pattern += (LETTER.test(previous) && LETTER.test(char) ? `${BREAK}?` : "") + char.replace(/[\\^$.*+?()[\]{}|\/]/, "\\$&");
+  }
+  return new RegExp(pattern, "gu");
+}
+function* occurrences(source, quote) {
+  if (!source.includes(BREAK) && !quote.includes(BREAK)) {
+    for (let start = source.indexOf(quote); start >= 0; start = source.indexOf(quote, start + 1)) yield [start, start + quote.length];
+    return;
+  }
+  const pattern = spellings(quote);
+  for (let match = pattern.exec(source); match; match = pattern.exec(source)) {
+    yield [match.index, match.index + match[0].length];
+    pattern.lastIndex = match.index + 1;
+  }
+}
+var CONTEXT = 8;
+var isAsciiWord = (code) => code >= 48 && code <= 57 || code >= 65 && code <= 90 || code >= 97 && code <= 122;
+function splitsAt(source, at) {
+  if (isAsciiWord(source.charCodeAt(at - 1)) && isAsciiWord(source.charCodeAt(at))) return true;
+  return splitsToken(source.slice(Math.max(0, at - CONTEXT), at), source.slice(at, at + CONTEXT));
+}
+function matchQuote(source, quote) {
+  const wanted = foldText(quote);
+  if (!wanted) return "absent";
+  let result = "absent";
+  for (const [start, end] of occurrences(source, wanted)) {
+    if (!splitsAt(source, start) && !splitsAt(source, end)) return "found";
+    result = "partial";
+  }
+  return result;
+}
+
 // src/types.ts
 var SCHEMA_VERSION = 3;
 
@@ -21387,7 +21456,6 @@ function migrateLegacy(snapshot, event) {
   base.next_record_num = Number.isSafeInteger(savedNext) && savedNext > 0 ? Math.max(migratedNext, savedNext) : migratedNext;
   return base;
 }
-var normalizeWhitespace = (text) => text.replace(/\s+/g, " ").trim();
 var EXTERNAL_SCHEME = /^(?:https?:\/\/|doi:|urn:|arxiv:)/i;
 var URI_LIKE = /^[\s\x00-\x1f\x7f]*(?:(?:https?|doi|urn|arxiv|file):|[a-z][a-z0-9+.-]*:\/\/)/i;
 var MAX_ENCODING_DEPTH = 8;
@@ -21443,7 +21511,8 @@ function groundAgainstFile(record2, measured, text, canonicalSource) {
   if (text === void 0 || !needsText(record2)) {
     return { grounding: "declared", check_reason: expected !== void 0 ? "file_hash_matched" : measured.text_problem };
   }
-  return text.includes(normalizeWhitespace(record2.provenance.quote)) ? { grounding: "verified", check_reason: "file_quote_verified", canonical_source: canonicalSource } : { grounding: "failed", check_reason: "quote_mismatch" };
+  const match = matchQuote(text, record2.provenance.quote);
+  return match === "found" ? { grounding: "verified", check_reason: "file_quote_verified", canonical_source: canonicalSource } : { grounding: "failed", check_reason: match === "partial" ? "quote_splits_word_or_number" : "quote_mismatch" };
 }
 function checkFile(expected, measured) {
   if (measured.problem) return { file_status: measured.problem === "source_missing" ? "missing" : "unchecked" };
@@ -21483,7 +21552,7 @@ function groundRecords(records, corpus) {
       text: group.some(needsText),
       hash: group.some((record2) => record2.provenance.file_sha256 !== void 0)
     });
-    const text = measured.text === void 0 ? void 0 : normalizeWhitespace(measured.text);
+    const text = measured.text === void 0 ? void 0 : foldText(measured.text);
     for (const record2 of group) settle(record2, measured, text, file.canonical_source);
   }
   return results;

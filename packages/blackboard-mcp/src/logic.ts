@@ -16,6 +16,7 @@ import type {
   StoreError,
   SupportTier,
 } from "./types.js";
+import { matchQuote, foldText } from "./quotes.js";
 import { SCHEMA_VERSION } from "./types.js";
 
 const RECORD_TYPES = new Set<RecordType>([
@@ -324,7 +325,6 @@ export function migrateLegacy(snapshot: unknown, event: BlackboardEvent): Blackb
   return base;
 }
 
-const normalizeWhitespace = (text: string): string => text.replace(/\s+/g, " ").trim();
 
 const EXTERNAL_SCHEME = /^(?:https?:\/\/|doi:|urn:|arxiv:)/i;
 // Anything shaped like a URI, including padded or incomplete forms of the accepted schemes.
@@ -406,7 +406,7 @@ function ungroundedByFile(record: BlackboardRecord, hasCorpus: boolean): Groundi
   return null;
 }
 
-/** Grounds one record against its measured file. `text` is the measurement's text, already normalized. */
+/** Grounds one record against its measured file. `text` is the measurement's text, as `foldText` gives it. */
 function groundAgainstFile(
   record: BlackboardRecord,
   measured: SourceMeasurement,
@@ -423,9 +423,10 @@ function groundAgainstFile(
   if (text === undefined || !needsText(record)) {
     return { grounding: "declared", check_reason: expected !== undefined ? "file_hash_matched" : measured.text_problem! };
   }
-  return text.includes(normalizeWhitespace(record.provenance.quote))
+  const match = matchQuote(text, record.provenance.quote);
+  return match === "found"
     ? { grounding: "verified", check_reason: "file_quote_verified", canonical_source: canonicalSource }
-    : { grounding: "failed", check_reason: "quote_mismatch" };
+    : { grounding: "failed", check_reason: match === "partial" ? "quote_splits_word_or_number" : "quote_mismatch" };
 }
 
 function checkFile(expected: string, measured: SourceMeasurement): FileCheck {
@@ -476,7 +477,7 @@ export function groundRecords(
       text: group.some(needsText),
       hash: group.some(record => record.provenance.file_sha256 !== undefined),
     });
-    const text = measured.text === undefined ? undefined : normalizeWhitespace(measured.text);
+    const text = measured.text === undefined ? undefined : foldText(measured.text);
     for (const record of group) settle(record, measured, text, file.canonical_source);
   }
   return results;
