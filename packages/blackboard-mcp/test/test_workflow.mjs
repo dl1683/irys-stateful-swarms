@@ -639,8 +639,8 @@ export async function runGrounding(serverPath, label) {
   writeFileSync(join(corpus, "sub", "nested.txt"), quote);
   writeFileSync(join(corpus, "paper.pdf"), quote);
   writeFileSync(join(corpus, "nul.txt"), `${quote}\0`);
-  writeFileSync(join(corpus, "limit.txt"), quote.padEnd(10 * 1024 * 1024, "x"));
-  writeFileSync(join(corpus, "large.txt"), quote.padEnd(10 * 1024 * 1024 + 1, "x"));
+  writeFileSync(join(corpus, "limit.txt"), quote.padEnd(10 * 1024 * 1024, " x"));
+  writeFileSync(join(corpus, "large.txt"), quote.padEnd(10 * 1024 * 1024 + 1, " x"));
   writeFileSync(join(outside, "secret.txt"), quote);
   writeFileSync(join(project, "outside.txt"), quote);
   symlinkSync(outside, join(corpus, "junction"), "junction");

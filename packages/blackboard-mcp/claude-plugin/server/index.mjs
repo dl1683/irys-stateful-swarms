@@ -21106,6 +21106,64 @@ import { join as join2 } from "path";
 // src/logic.ts
 import { createHash } from "crypto";
 
+// src/quotes.ts
+var LIGATURES = {
+  "\uFB00": "ff",
+  "\uFB01": "fi",
+  "\uFB02": "fl",
+  "\uFB03": "ffi",
+  "\uFB04": "ffl",
+  "\uFB05": "st",
+  "\uFB06": "st"
+};
+var LINE_BREAK_HYPHEN = new RegExp("(\\p{L})-[ \\t]*\\r?\\n[ \\t]*(?=\\p{L})", "gu");
+function foldTypography(text) {
+  return text.normalize("NFC").replace(/[\uFB00-\uFB06]/g, (ligature) => LIGATURES[ligature]).replace(/\u00AD(?:[ \t]*\r?\n[ \t]*)?|[\u200B\u2060\uFEFF]/g, "").replace(/[\u2018\u2019\u201B]/g, "'").replace(/[\u201C-\u201F]/g, '"').replace(/[\u2010-\u2013\u2212]/g, "-").replace(/\s*\u2014\s*/g, " - ");
+}
+var collapseWhitespace = (text) => text.replace(/\s+/g, " ").trim();
+function quoteReadings(text) {
+  const folded = foldTypography(text);
+  const readings = [folded];
+  if (folded.search(LINE_BREAK_HYPHEN) >= 0) {
+    readings.push(folded.replace(LINE_BREAK_HYPHEN, "$1"), folded.replace(LINE_BREAK_HYPHEN, "$1-"));
+  }
+  return readings.map(collapseWhitespace);
+}
+var UNSPACED = /[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}\p{Script=Hangul}\p{Script=Thai}\p{Script=Lao}\p{Script=Khmer}\p{Script=Myanmar}]/u;
+var WORD_END = /[\p{L}\p{M}\p{Nd}]$/u;
+var WORD_START = /^[\p{L}\p{M}\p{Nd}]/u;
+function splitsToken(left, right) {
+  if (UNSPACED.test([...left].at(-1) || "") || UNSPACED.test([...right][0] || "")) return false;
+  return WORD_END.test(left) && WORD_START.test(right) || new RegExp("\\p{Nd}$", "u").test(left) && new RegExp("^(?:[.,]\\p{Nd}|\\p{No})", "u").test(right) || new RegExp("\\p{Nd}[.,]$", "u").test(left) && new RegExp("^\\p{Nd}", "u").test(right) || new RegExp("\\p{L}$", "u").test(left) && new RegExp("^-\\p{L}", "u").test(right) || new RegExp("\\p{L}-$", "u").test(left) && new RegExp("^\\p{L}", "u").test(right) || /(?:^|[^\p{L}\p{N}])-$/u.test(left) && new RegExp("^\\p{Nd}", "u").test(right) || /n$/i.test(left) && new RegExp("^'t(?!\\p{L})", "iu").test(right);
+}
+var CONTEXT = 8;
+function matchReading(source, quote) {
+  if (!quote) return "absent";
+  let result = "absent";
+  for (let start = source.indexOf(quote); start >= 0; start = source.indexOf(quote, start + 1)) {
+    const end = start + quote.length;
+    const before = source.slice(Math.max(0, start - CONTEXT), start);
+    const after = source.slice(end, end + CONTEXT);
+    const startsInside = splitsToken(before, source.slice(start, start + CONTEXT));
+    const endsInside = splitsToken(source.slice(Math.max(0, end - CONTEXT), end), after);
+    if (!startsInside && !endsInside) return "found";
+    result = "partial";
+  }
+  return result;
+}
+function matchQuote(source, quote) {
+  const quotes = quoteReadings(quote);
+  const count = Math.max(source.length, quotes.length);
+  let result = "absent";
+  for (let index = 0; index < count; index++) {
+    if (index === 0 && source.length > 1 && !quotes[0].includes("- ")) continue;
+    const match = matchReading(source[index] ?? source[0], quotes[index] ?? quotes[0]);
+    if (match === "found") return match;
+    if (match === "partial") result = match;
+  }
+  return result;
+}
+
 // src/types.ts
 var SCHEMA_VERSION = 3;
 
@@ -21387,7 +21445,6 @@ function migrateLegacy(snapshot, event) {
   base.next_record_num = Number.isSafeInteger(savedNext) && savedNext > 0 ? Math.max(migratedNext, savedNext) : migratedNext;
   return base;
 }
-var normalizeWhitespace = (text) => text.replace(/\s+/g, " ").trim();
 var EXTERNAL_SCHEME = /^(?:https?:\/\/|doi:|urn:|arxiv:)/i;
 var URI_LIKE = /^[\s\x00-\x1f\x7f]*(?:(?:https?|doi|urn|arxiv|file):|[a-z][a-z0-9+.-]*:\/\/)/i;
 var MAX_ENCODING_DEPTH = 8;
@@ -21443,7 +21500,8 @@ function groundAgainstFile(record2, measured, text, canonicalSource) {
   if (text === void 0 || !needsText(record2)) {
     return { grounding: "declared", check_reason: expected !== void 0 ? "file_hash_matched" : measured.text_problem };
   }
-  return text.includes(normalizeWhitespace(record2.provenance.quote)) ? { grounding: "verified", check_reason: "file_quote_verified", canonical_source: canonicalSource } : { grounding: "failed", check_reason: "quote_mismatch" };
+  const match = matchQuote(text, record2.provenance.quote);
+  return match === "found" ? { grounding: "verified", check_reason: "file_quote_verified", canonical_source: canonicalSource } : { grounding: "failed", check_reason: match === "partial" ? "quote_splits_word_or_number" : "quote_mismatch" };
 }
 function checkFile(expected, measured) {
   if (measured.problem) return { file_status: measured.problem === "source_missing" ? "missing" : "unchecked" };
@@ -21483,7 +21541,7 @@ function groundRecords(records, corpus) {
       text: group.some(needsText),
       hash: group.some((record2) => record2.provenance.file_sha256 !== void 0)
     });
-    const text = measured.text === void 0 ? void 0 : normalizeWhitespace(measured.text);
+    const text = measured.text === void 0 ? void 0 : quoteReadings(measured.text);
     for (const record2 of group) settle(record2, measured, text, file.canonical_source);
   }
   return results;

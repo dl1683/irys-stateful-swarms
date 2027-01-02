@@ -130,10 +130,18 @@ Grounding is measured on each call and never stored. Every `evidence` item has a
 
 | `grounding` | Meaning |
 | --- | --- |
-| `verified` | The server found the quote in the source file, ignoring whitespace differences |
+| `verified` | The server found the quote in the source file (see [quote matching](#quote-matching)) |
 | `declared` | The agent declared it verified, but the server could not check: no corpus, no quote, an external citation, or a binary, unreadable, or over-10 MiB source |
 | `failed` | The source is missing, outside the corpus, or changed since its recorded hash, the quote is not in it, or the agent marked it failed |
 | `unknown` | Not declared verified, or missing a source or a quote/pointer |
+
+#### Quote matching
+
+Letter case, words, numbers, and punctuation must match the source. Only typography is folded: whitespace, curly quotes, dash styles, ligatures, accent encoding, soft hyphens, and hyphens at line ends.
+
+A quote must also start and end on a word or number boundary. Otherwise a fragment can state something the source does not: `30 days` occurs inside `130 days`, `$1,250` inside `$1,250,000`, and `enforceable` inside `unenforceable`. Such quotes are `failed` with `check_reason: "quote_splits_word_or_number"`; a quote that does not occur at all is `quote_mismatch`. Chinese, Japanese, Korean, Thai, Lao, Khmer, and Burmese text has no such boundary check.
+
+A verified quote can still mislead: `terminate without cause` is found in `may not terminate without cause`.
 
 The corpus is the board's `atlas.corpus_dir`, or `BLACKBOARD_CORPUS_DIR` when the board has none. A local `source_id` must be a file path relative to it, without `..`. The `atlas` input is only compared with the recorded cursor; it does not select the corpus.
 
