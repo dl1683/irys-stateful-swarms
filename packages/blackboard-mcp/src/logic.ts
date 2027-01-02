@@ -16,7 +16,7 @@ import type {
   StoreError,
   SupportTier,
 } from "./types.js";
-import { matchQuote, quoteReadings } from "./quotes.js";
+import { matchQuote, foldText } from "./quotes.js";
 import { SCHEMA_VERSION } from "./types.js";
 
 const RECORD_TYPES = new Set<RecordType>([
@@ -406,11 +406,11 @@ function ungroundedByFile(record: BlackboardRecord, hasCorpus: boolean): Groundi
   return null;
 }
 
-/** Grounds one record against its measured file. `text` is the measurement's text, as `quoteReadings`. */
+/** Grounds one record against its measured file. `text` is the measurement's text, as `foldText` gives it. */
 function groundAgainstFile(
   record: BlackboardRecord,
   measured: SourceMeasurement,
-  text: string[] | undefined,
+  text: string | undefined,
   canonicalSource?: string,
 ): GroundingResult {
   const expected = record.provenance.file_sha256;
@@ -445,7 +445,7 @@ export function groundRecords(
   const results = new Map<BlackboardRecord, GroundingResult>();
   const resolved = new Map<string, CorpusFile | { problem: SourceProblem }>();
   const byFile = new Map<string, { file: CorpusFile; records: BlackboardRecord[] }>();
-  const settle = (record: BlackboardRecord, measured: SourceMeasurement, text?: string[], canonicalSource?: string) => {
+  const settle = (record: BlackboardRecord, measured: SourceMeasurement, text?: string, canonicalSource?: string) => {
     const declared = ungroundedByFile(record, true);
     const against = groundAgainstFile(record, measured, text, canonicalSource);
     // An undeclared record stays unknown unless its recorded identity is contradicted.
@@ -477,7 +477,7 @@ export function groundRecords(
       text: group.some(needsText),
       hash: group.some(record => record.provenance.file_sha256 !== undefined),
     });
-    const text = measured.text === undefined ? undefined : quoteReadings(measured.text);
+    const text = measured.text === undefined ? undefined : foldText(measured.text);
     for (const record of group) settle(record, measured, text, file.canonical_source);
   }
   return results;

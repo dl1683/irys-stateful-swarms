@@ -46,6 +46,19 @@ const CASES = [
   ["Early ter-\nmination is allowed.", "Early ter- mination is allowed.", FOUND],
   ["A non-\nexclusive licence.", "A non-exclusive licence.", FOUND],
   ["A non-\nexclusive licence.", "exclusive licence", SPLIT],
+  ["A non-\nexclusive licence.", "A non", SPLIT],
+  // Each line-end hyphen is read on its own.
+  ["A non-\nexclusive right and a pre-\nexisting one.", "A nonexclusive right and a pre-existing one.", FOUND],
+  ["A non-\nexclusive right and early ter-\nmination.", "A non-exclusive right and early termination.", FOUND],
+  ["A non-exclusive right.", "A non-\nexclusive right.", FOUND],
+  ["Early termination.", "Early ter-\nmination.", FOUND],
+  // After or before a digit it is always a hyphen.
+  ["Give 30-\nday notice of COVID-\n19.", "Give 30-day notice of COVID-19.", FOUND],
+  ["Give 30-\nday notice.", "30day notice", ABSENT],
+  ["Pay within 10-\n20 days.", "Pay within 10-20 days.", FOUND],
+  ["Pay within 10-\n20 days.", "Pay within 1020 days.", ABSENT],
+  ["Pay within 1020 days.", "Pay within 10-\n20 days.", ABSENT],
+  ["Is a (b) ter-\nm [x]* due?", "a (b) term [x]* due?", FOUND],
   // Wording is not.
   ["The supplier may not leave.", "The supplier may leave.", ABSENT],
   ["The Supplier may leave.", "The supplier may leave.", ABSENT],

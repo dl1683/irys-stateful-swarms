@@ -9,32 +9,25 @@ export type QuoteMatch = "found" | "partial" | "absent";
 const LIGATURES: Record<string, string> = {
   "\uFB00": "ff", "\uFB01": "fi", "\uFB02": "fl", "\uFB03": "ffi", "\uFB04": "ffl", "\uFB05": "st", "\uFB06": "st",
 };
-const LINE_BREAK_HYPHEN = /(\p{L})-[ \t]*\r?\n[ \t]*(?=\p{L})/gu;
+// A hyphen at a line end is ambiguous: "ter-/mination" is one word and "non-/exclusive" keeps its hyphen. Each one
+// becomes this mark (a Unicode noncharacter), which a quote may spell either way.
+const BREAK = "\uFDD0";
+const LINE_BREAK_HYPHEN = /(?<=[\p{L}\p{M}\p{Nd}])-[ \t]*\r?\n[ \t]*(?=[\p{L}\p{Nd}])/gu;
 
 /** NFC rather than NFKC, which would turn 10² into 102. */
 function foldTypography(text: string): string {
   return text.normalize("NFC")
     .replace(/[\uFB00-\uFB06]/g, ligature => LIGATURES[ligature])
-    .replace(/\u00AD(?:[ \t]*\r?\n[ \t]*)?|[\u200B\u2060\uFEFF]/g, "")
+    .replace(/\u00AD(?:[ \t]*\r?\n[ \t]*)?|[\u200B\u2060\uFEFF\uFDD0]/g, "")
     .replace(/[\u2018\u2019\u201B]/g, "'")
     .replace(/[\u201C-\u201F]/g, '"')
     .replace(/[\u2010-\u2013\u2212]/g, "-")
     .replace(/\s*\u2014\s*/g, " - ");
 }
 
-const collapseWhitespace = (text: string): string => text.replace(/\s+/g, " ").trim();
-
-/**
- * Readings of a text, compared pairwise. A hyphen at a line end is ambiguous, so it is read as written,
- * as a split word ("ter-/mination") and as a compound ("non-/exclusive").
- */
-export function quoteReadings(text: string): string[] {
-  const folded = foldTypography(text);
-  const readings = [folded];
-  if (folded.search(LINE_BREAK_HYPHEN) >= 0) {
-    readings.push(folded.replace(LINE_BREAK_HYPHEN, "$1"), folded.replace(LINE_BREAK_HYPHEN, "$1-"));
-  }
-  return readings.map(collapseWhitespace);
+/** Text as quotes are compared: typography folded, white space collapsed, line-end hyphens marked. */
+export function foldText(text: string): string {
+  return foldTypography(text).replace(LINE_BREAK_HYPHEN, BREAK).replace(/\s+/g, " ").trim();
 }
 
 // Scripts written without spaces between words, or with particles attached, have no boundary to check.
@@ -50,42 +43,60 @@ function splitsToken(left: string, right: string): boolean {
     || /\p{Nd}$/u.test(left) && /^(?:[.,]\p{Nd}|\p{No})/u.test(right)
     || /\p{Nd}[.,]$/u.test(left) && /^\p{Nd}/u.test(right)
     // non|-refundable  non-|refundable
-    || /\p{L}$/u.test(left) && /^-\p{L}/u.test(right)
-    || /\p{L}-$/u.test(left) && /^\p{L}/u.test(right)
+    || /\p{L}$/u.test(left) && /^[-\uFDD0]\p{L}/u.test(right)
+    || /\p{L}[-\uFDD0]$/u.test(left) && /^\p{L}/u.test(right)
     // -|5, but not 10-|20
     || /(?:^|[^\p{L}\p{N}])-$/u.test(left) && /^\p{Nd}/u.test(right)
     // can|'t
     || /n$/i.test(left) && /^'t(?!\p{L})/iu.test(right);
 }
 
-const CONTEXT = 8;
+const LETTER = /^[\p{L}\p{M}]$/u;
 
-function matchReading(source: string, quote: string): QuoteMatch {
-  if (!quote) return "absent";
-  let result: QuoteMatch = "absent";
-  for (let start = source.indexOf(quote); start >= 0; start = source.indexOf(quote, start + 1)) {
-    const end = start + quote.length;
-    const before = source.slice(Math.max(0, start - CONTEXT), start);
-    const after = source.slice(end, end + CONTEXT);
-    const startsInside = splitsToken(before, source.slice(start, start + CONTEXT));
-    const endsInside = splitsToken(source.slice(Math.max(0, end - CONTEXT), end), after);
-    if (!startsInside && !endsInside) return "found";
-    result = "partial";
+/** A pattern for a folded quote, in which each line-end hyphen of the source or the quote may be spelled either way. */
+function spellings(quote: string): RegExp {
+  const chars = [...quote];
+  let pattern = "";
+  for (let index = 0; index < chars.length; index++) {
+    const [previous, char, next] = [chars[index - 1] ?? "", chars[index], chars[index + 1] ?? ""];
+    const joinsLetters = LETTER.test(previous) && LETTER.test(next);
+    if (char === BREAK) pattern += `(?:${BREAK}|- ?${joinsLetters ? "|" : ""})`; // never 1020 for 10-/20
+    else if (char === "-" && next === " ") { pattern += `(?:- |${BREAK})`; index++; }
+    else if (char === "-") pattern += `[-${BREAK}]`;
+    else pattern += (LETTER.test(previous) && LETTER.test(char) ? `${BREAK}?` : "") + char.replace(/[\\^$.*+?()[\]{}|\/]/, "\\$&");
   }
-  return result;
+  return new RegExp(pattern, "gu");
 }
 
-/** Looks for a quote in a source prepared by `quoteReadings`. */
-export function matchQuote(source: string[], quote: string): QuoteMatch {
-  const quotes = quoteReadings(quote);
-  const count = Math.max(source.length, quotes.length);
+function* occurrences(source: string, quote: string): Generator<[number, number]> {
+  if (!source.includes(BREAK) && !quote.includes(BREAK)) {
+    for (let start = source.indexOf(quote); start >= 0; start = source.indexOf(quote, start + 1)) yield [start, start + quote.length];
+    return;
+  }
+  const pattern = spellings(quote);
+  for (let match = pattern.exec(source); match; match = pattern.exec(source)) {
+    yield [match.index, match.index + match[0].length];
+    pattern.lastIndex = match.index + 1;
+  }
+}
+
+const CONTEXT = 8;
+const isAsciiWord = (code: number): boolean => code >= 48 && code <= 57 || code >= 65 && code <= 90 || code >= 97 && code <= 122;
+
+function splitsAt(source: string, at: number): boolean {
+  // The common case, decided without slicing: a long run of letters or digits can hold millions of occurrences.
+  if (isAsciiWord(source.charCodeAt(at - 1)) && isAsciiWord(source.charCodeAt(at))) return true;
+  return splitsToken(source.slice(Math.max(0, at - CONTEXT), at), source.slice(at, at + CONTEXT));
+}
+
+/** Looks for a quote in a source prepared by `foldText`. */
+export function matchQuote(source: string, quote: string): QuoteMatch {
+  const wanted = foldText(quote);
+  if (!wanted) return "absent";
   let result: QuoteMatch = "absent";
-  for (let index = 0; index < count; index++) {
-    // As written, a word split across lines looks like two; only a quote copied with its hyphen needs that reading.
-    if (index === 0 && source.length > 1 && !quotes[0].includes("- ")) continue;
-    const match = matchReading(source[index] ?? source[0], quotes[index] ?? quotes[0]);
-    if (match === "found") return match;
-    if (match === "partial") result = match;
+  for (const [start, end] of occurrences(source, wanted)) {
+    if (!splitsAt(source, start) && !splitsAt(source, end)) return "found";
+    result = "partial";
   }
   return result;
 }
